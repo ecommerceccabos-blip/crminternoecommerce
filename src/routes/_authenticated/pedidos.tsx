@@ -1,0 +1,92 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DreStrip } from "@/components/app/DreStrip";
+import { OrderDrawer } from "@/components/app/OrderDrawer";
+import { usePeriod } from "@/lib/hooks";
+import { CHANNEL_LABEL, computeDre, currentMonth, fmtBRL, fmtDate, lineProfit, type Order } from "@/lib/finance";
+
+export const Route = createFileRoute("/_authenticated/pedidos")({
+  head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }] }),
+  component: Pedidos,
+});
+
+function Pedidos() {
+  const [fromD, setFromD] = useState(`${currentMonth()}-01`);
+  const [toD, setToD] = useState("");
+  const [q, setQ] = useState("");
+  const [channel, setChannel] = useState("all");
+  const [status, setStatus] = useState("all");
+  const [open, setOpen] = useState<Order | null>(null);
+  const from = fromD ? `${fromD}T00:00:00-03:00` : undefined;
+  const to = toD ? new Date(new Date(`${toD}T00:00:00-03:00`).getTime() + 86400000).toISOString() : undefined;
+  const { orders, costs, dre, loading } = usePeriod(from, to);
+
+  const filtered = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    const sd = s.replace(/\D/g, "");
+    return orders.filter((o) =>
+      (channel === "all" || o.channel === channel) &&
+      (status === "all" || (status === "cancelled") === o.is_cancelled) &&
+      (!s || o.external_id.includes(s) || o.buyer_name.toLowerCase().includes(s) || o.sku.toLowerCase().includes(s) ||
+        (sd.length >= 3 && o.document.includes(sd))),
+    );
+  }, [orders, q, channel, status]);
+  const fdre = useMemo(() => (filtered.length === orders.length ? dre : computeDre(filtered, costs, 0)), [filtered, orders, costs, dre]);
+
+  return (
+    <div className="space-y-4">
+      <h1 className="text-lg font-semibold">Pedidos</h1>
+      <DreStrip dre={fdre} />
+      {fdre !== dre && <p className="text-xs text-muted-foreground">Com filtros ativos, o ADS do período não é descontado.</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Input placeholder="Buscar ID, cliente, CPF/CNPJ ou SKU" value={q} onChange={(e) => setQ(e.target.value)} className="w-72" />
+        <Select value={channel} onValueChange={setChannel}>
+          <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="all">Todos os canais</SelectItem>
+            {Object.entries(CHANNEL_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+        </Select>
+        <Select value={status} onValueChange={setStatus}>
+          <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="all">Todos status</SelectItem><SelectItem value="active">Ativos</SelectItem><SelectItem value="cancelled">Cancelados</SelectItem></SelectContent>
+        </Select>
+        <span className="text-sm text-muted-foreground">De</span>
+        <Input type="date" value={fromD} onChange={(e) => setFromD(e.target.value)} className="w-40" />
+        <span className="text-sm text-muted-foreground">até</span>
+        <Input type="date" value={toD} onChange={(e) => setToD(e.target.value)} className="w-40" />
+        <span className="ml-auto text-sm text-muted-foreground">{loading ? "Carregando…" : `${filtered.length} linha(s)`}</span>
+      </div>
+      <div className="overflow-x-auto rounded-md border bg-card">
+        <table className="tabular w-full text-sm">
+          <thead className="bg-muted text-left text-xs text-muted-foreground">
+            <tr>{["Data", "Canal", "ID", "Status", "SKU", "Produto", "Cliente", "UF", "Qtd", "Bruto", "Deduções", "Lucro"].map((h) => <th key={h} className="px-2 py-2 font-medium">{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {filtered.map((o) => {
+              const ded = Number(o.platform_fees) + Number(o.shipping_fees) + Number(o.reverse_shipping) + Number(o.other_fees);
+              const p = lineProfit(o, costs);
+              return (
+                <tr key={o.id} onClick={() => setOpen(o)} className="cursor-pointer border-t hover:bg-muted/60">
+                  <td className="whitespace-nowrap px-2 py-1.5">{fmtDate(o.sale_date)}</td>
+                  <td className="px-2">{CHANNEL_LABEL[o.channel]}</td>
+                  <td className="px-2 font-mono text-xs">{o.external_id}</td>
+                  <td className={`max-w-36 truncate px-2 ${o.is_cancelled ? "text-destructive" : ""}`} title={o.status}>{o.status}</td>
+                  <td className="px-2 font-mono text-xs">{o.sku}</td>
+                  <td className="max-w-64 truncate px-2" title={o.title}>{o.title}</td>
+                  <td className="max-w-40 truncate px-2" title={o.buyer_name}>{o.buyer_name}</td>
+                  <td className="px-2">{o.state}</td>
+                  <td className="px-2 text-right">{Number(o.quantity)}</td>
+                  <td className="px-2 text-right">{fmtBRL(Number(o.gross))}</td>
+                  <td className="px-2 text-right">{fmtBRL(ded)}</td>
+                  <td className={`px-2 text-right ${p < 0 ? "text-destructive" : ""}`}>{fmtBRL(p)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <OrderDrawer order={open} costs={costs} onClose={() => setOpen(null)} />
+    </div>
+  );
+}

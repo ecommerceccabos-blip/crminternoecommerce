@@ -1,0 +1,62 @@
+import { describe, it, expect } from "vitest";
+import { computeDre, type Order } from "./finance";
+import { parseDate, parseMercadoLivreRows, parseShopeeRows, planSync } from "./parsers";
+
+const o = (p: Partial<Order>): Order => ({
+  id: "x", order_key: "k", channel: "mercadolivre", external_id: "1", sale_date: "", status: "", is_cancelled: false,
+  sku: "A", title: "", quantity: 1, gross: 0, platform_fees: 0, shipping_fees: 0, reverse_shipping: 0, other_fees: 0,
+  bonuses: 0, refunds: 0, is_ad_sale: false, buyer_name: "", document: "", doc_type: "", city: "", state: "", cep: "",
+  notes: "", created_at: "", updated_at: "", ...p,
+});
+
+describe("DRE", () => {
+  it("lucro = líquido - deduções + bônus - Custo G3 - ADS", () => {
+    const d = computeDre(
+      [o({ external_id: "1", gross: 100, platform_fees: 15, shipping_fees: 10, bonuses: 5, quantity: 2 }),
+       o({ external_id: "2", gross: 50, refunds: 50, is_cancelled: true, reverse_shipping: 8 })],
+      { A: 20 }, 7,
+    );
+    expect(d.gross).toBe(150);
+    expect(d.net).toBe(100);
+    expect(d.deductions).toBe(33);
+    expect(d.cmv).toBe(40); // cancelled line has no CMV
+    expect(d.profit).toBe(100 - 33 + 5 - 40 - 7);
+    expect(d.salesCount).toBe(2);
+    expect(d.ticket).toBe(75);
+  });
+});
+
+describe("parsers", () => {
+  it("parses Mercado Livre Portuguese dates", () => {
+    expect(parseDate("12 de novembro de 2026 10:59 hs.")).toBe("2026-11-12T10:59:00-03:00");
+  });
+  it("maps ML row, header on line 6", () => {
+    const header = ["N.º de venda","Data de venda","Estado","Descrição do status","Unidades","Receita por produtos (BRL)","Tarifa de venda e impostos (BRL)","Tarifas de envio (BRL)","Cancelamentos e reembolsos (BRL)","SKU","CPF","Cidade","Estado","CEP"];
+    const rows = [[],[],[],[],[], header, ["2000","12 de novembro de 2026 08:21 hs.","Cancelada","",1,839.99,-138.6,-65.85,-839.99,"120100","08009235000156","Açu","Rio Grande do Norte","59650000"]];
+    const r = parseMercadoLivreRows(rows)[0]!;
+    expect(r.is_cancelled).toBe(true);
+    expect(r.refunds).toBe(839.99);
+    expect(r.platform_fees).toBe(138.6);
+    expect(r.doc_type).toBe("CNPJ");
+    expect(r.state).toBe("RN");
+  });
+  it("Shopee order-level values counted once per order", () => {
+    const rows = [["ID do pedido","Status do pedido","Número de referência SKU","Quantidade","Valor Total","Taxa de comissão líquida"],
+      ["S1","Concluído","A",1,200,20],["S1","Concluído","B",2,200,20]];
+    const r = parseShopeeRows(rows);
+    expect(r.reduce((s, x) => s + x.gross, 0)).toBe(200);
+    expect(r.reduce((s, x) => s + x.platform_fees, 0)).toBe(20);
+  });
+  it("sync blocks duplicates, flags new cancellations, never un-cancels", () => {
+    const base = parseShopeeRows([["ID do pedido","Status do pedido","Número de referência SKU","Valor Total"],["S1","Cancelado","A",10],["S1","Cancelado","A",10],["S2","Concluído","A",5],["S3","Concluído","A",5]]);
+    const existing = new Map([
+      ["shopee|S1|A", { is_cancelled: false, status: "Concluído", gross: 10, refunds: 0 }],
+      ["shopee|S2|A", { is_cancelled: true, status: "Cancelado", gross: 5, refunds: 5 }],
+    ]);
+    const p = planSync(base, existing);
+    expect(p.cancelled).toBe(1);
+    expect(p.created).toBe(1);
+    expect(p.skipped).toBe(2);
+    expect(p.toWrite.map((x) => x.external_id).sort()).toEqual(["S1", "S3"]);
+  });
+});
