@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Input } from "@/components/ui/input";
 import { DreStrip } from "@/components/app/DreStrip";
@@ -18,7 +18,7 @@ const WEEK = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 const WEEK_EN: Record<string, number> = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
 const brlTick = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v));
 
-function Panel({ title, children, className = "" }: { title: string; children: React.ReactNode; className?: string }) {
+function Panel({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
   return (
     <section className={`rounded-md border bg-card p-3 ${className}`}>
       <h2 className="mb-2 text-sm font-medium">{title}</h2>
