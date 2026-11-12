@@ -14,7 +14,144 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      ad_expenses: {
+        Row: {
+          amount: number
+          channel: string
+          created_at: string
+          description: string
+          id: string
+          month: string
+        }
+        Insert: {
+          amount?: number
+          channel?: string
+          created_at?: string
+          description?: string
+          id?: string
+          month: string
+        }
+        Update: {
+          amount?: number
+          channel?: string
+          created_at?: string
+          description?: string
+          id?: string
+          month?: string
+        }
+        Relationships: []
+      }
+      orders: {
+        Row: {
+          bonuses: number
+          buyer_name: string
+          cep: string
+          channel: string
+          city: string
+          created_at: string
+          doc_type: string
+          document: string
+          external_id: string
+          gross: number
+          id: string
+          is_ad_sale: boolean
+          is_cancelled: boolean
+          notes: string
+          order_key: string
+          other_fees: number
+          platform_fees: number
+          quantity: number
+          refunds: number
+          reverse_shipping: number
+          sale_date: string
+          shipping_fees: number
+          sku: string
+          state: string
+          status: string
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          bonuses?: number
+          buyer_name?: string
+          cep?: string
+          channel: string
+          city?: string
+          created_at?: string
+          doc_type?: string
+          document?: string
+          external_id: string
+          gross?: number
+          id?: string
+          is_ad_sale?: boolean
+          is_cancelled?: boolean
+          notes?: string
+          order_key: string
+          other_fees?: number
+          platform_fees?: number
+          quantity?: number
+          refunds?: number
+          reverse_shipping?: number
+          sale_date?: string
+          shipping_fees?: number
+          sku?: string
+          state?: string
+          status?: string
+          title?: string
+          updated_at?: string
+        }
+        Update: {
+          bonuses?: number
+          buyer_name?: string
+          cep?: string
+          channel?: string
+          city?: string
+          created_at?: string
+          doc_type?: string
+          document?: string
+          external_id?: string
+          gross?: number
+          id?: string
+          is_ad_sale?: boolean
+          is_cancelled?: boolean
+          notes?: string
+          order_key?: string
+          other_fees?: number
+          platform_fees?: number
+          quantity?: number
+          refunds?: number
+          reverse_shipping?: number
+          sale_date?: string
+          shipping_fees?: number
+          sku?: string
+          state?: string
+          status?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      sku_costs: {
+        Row: {
+          description: string
+          sku: string
+          unit_cost: number
+          updated_at: string
+        }
+        Insert: {
+          description?: string
+          sku: string
+          unit_cost?: number
+          updated_at?: string
+        }
+        Update: {
+          description?: string
+          sku?: string
+          unit_cost?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
