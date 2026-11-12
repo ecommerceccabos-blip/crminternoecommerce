@@ -42,14 +42,15 @@ function Dashboard() {
     const top: Record<string, { sku: string; title: string; qty: number; valor: number }> = {};
     for (const o of orders) {
       const k = o.doc_type === "CNPJ" ? "B2B" : "B2C";
-      b2[k].clientes.add(o.document || o.buyer_name);
-      b2[k].valor += Number(o.gross);
+      const bk = b2[k]!;
+      bk.clientes.add(o.document || o.buyer_name);
+      bk.valor += Number(o.gross);
       const d = dayKey(o.sale_date);
       const e = days.get(d) ?? { bruto: 0, cancel: 0 };
       e.bruto += Number(o.gross); e.cancel += Number(o.refunds); days.set(d, e);
       if (o.is_cancelled) continue;
-      const w = WEEK_EN[new Date(o.sale_date).toLocaleDateString("en-US", { weekday: "short", timeZone: TZ })];
-      week[w].vendas++; week[w].valor += Number(o.gross);
+      const wd = week[WEEK_EN[new Date(o.sale_date).toLocaleDateString("en-US", { weekday: "short", timeZone: TZ })] ?? 0]!;
+      wd.vendas++; wd.valor += Number(o.gross);
       plat[o.channel] = (plat[o.channel] ?? 0) + Number(o.gross);
       const reg = BR_STATES[o.state]?.region ?? "N/I";
       region[reg] = (region[reg] ?? 0) + Number(o.gross);

@@ -42,7 +42,7 @@ function AuthPage() {
     setError("");
     const { error } = await supabase.auth.signInWithPassword({ email: loginToEmail(login), password });
     setBusy(false);
-    if (error) return setError("Usuário ou senha inválidos.");
+    if (error) { setError("Usuário ou senha inválidos."); return; }
     navigate({ to: "/dashboard" });
   }
 

@@ -74,7 +74,7 @@ export const fmtDate = (iso: string) =>
 export const dayKey = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: TZ });
 
 export function monthRange(ym: string): [string, string] {
-  const [y, m] = ym.split("-").map(Number);
+  const [y = 2000, m = 1] = ym.split("-").map(Number);
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
   return [`${ym}-01T00:00:00-03:00`, `${next}-01T00:00:00-03:00`];
 }

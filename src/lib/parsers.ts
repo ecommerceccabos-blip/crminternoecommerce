@@ -45,7 +45,7 @@ export function parseDate(v: unknown): string {
   }
   const s = str(v);
   let m = s.match(/(\d{1,2}) de ([a-zç]+) de (\d{4})(?:\D+(\d{1,2}):(\d{2}))?/i);
-  if (m) return `${m[3]}-${PT_MONTHS[m[2].toLowerCase()] ?? "01"}-${p(+m[1])}T${p(+(m[4] ?? 0))}:${m[5] ?? "00"}:00-03:00`;
+  if (m) return `${m[3]}-${PT_MONTHS[(m[2] ?? "").toLowerCase()] ?? "01"}-${p(+(m[1] ?? 1))}T${p(+(m[4] ?? 0))}:${m[5] ?? "00"}:00-03:00`;
   m = s.match(/(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
   if (m) return `${m[1]}-${m[2]}-${m[3]}T${m[4] ?? "00"}:${m[5] ?? "00"}:00-03:00`;
   m = s.match(/(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?/);
@@ -66,7 +66,9 @@ const at = (row: unknown[], i: number) => (i >= 0 && i < row.length ? row[i] : u
 
 function sheetRows(buf: ArrayBuffer, name: string): unknown[][] {
   const wb = XLSX.read(buf, { type: "array" });
-  const ws = wb.Sheets[name] ?? wb.Sheets[wb.SheetNames.find((n) => n.toLowerCase() === name.toLowerCase()) ?? wb.SheetNames[0]];
+  const sheetName = wb.SheetNames.find((n) => n.toLowerCase() === name.toLowerCase()) ?? wb.SheetNames[0] ?? "";
+  const ws = wb.Sheets[sheetName];
+  if (!ws) return [];
   return XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" });
 }
 

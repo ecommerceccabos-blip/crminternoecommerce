@@ -15,7 +15,8 @@ export function BrazilMap({ orders }: { orders: Order[] }) {
     for (const o of orders) {
       if (o.is_cancelled || !o.state) continue;
       const key = `${o.state}|${normCity(o.city)}`;
-      const c = cities[key] ?? (BR_STATES[o.state] ? [BR_STATES[o.state].lat, BR_STATES[o.state].lng] : null);
+      const st = BR_STATES[o.state];
+      const c = cities[key] ?? (st ? [st.lat, st.lng] : null);
       if (!c) continue;
       const e = m.get(key) ?? { name: `${o.city || "?"} - ${o.state}`, count: 0, lat: c[0], lng: c[1] };
       e.count++;

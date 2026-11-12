@@ -46,10 +46,11 @@ function Custos() {
 
   async function saveCost(sku: string, description: string, value: string) {
     if (value.trim() === "") return;
+    void 0;
     const unit_cost = Number(value.replace(",", "."));
-    if (!isFinite(unit_cost) || unit_cost < 0) return toast.error("Custo inválido");
+    if (!isFinite(unit_cost) || unit_cost < 0) { toast.error("Custo inválido"); return; }
     const { error } = await supabase.from("sku_costs").upsert({ sku, description, unit_cost, updated_at: new Date().toISOString() });
-    if (error) return toast.error("Erro ao salvar custo");
+    if (error) { toast.error("Erro ao salvar custo"); return; }
     toast.success(`Custo de ${sku} salvo`);
     qc.invalidateQueries({ queryKey: ["costs"] });
   }
@@ -57,9 +58,9 @@ function Custos() {
   const [ad, setAd] = useState({ month: currentMonth(), channel: "mercadolivre", amount: "", description: "" });
   async function addAd() {
     const amount = Number(ad.amount.replace(",", "."));
-    if (!amount) return toast.error("Informe o valor");
+    if (!amount) { toast.error("Informe o valor"); return; }
     const { error } = await supabase.from("ad_expenses").insert({ month: `${ad.month}-01`, channel: ad.channel, amount, description: ad.description });
-    if (error) return toast.error("Erro ao salvar");
+    if (error) { toast.error("Erro ao salvar"); return; }
     setAd({ ...ad, amount: "", description: "" });
     qc.invalidateQueries({ queryKey: ["ads"] });
   }

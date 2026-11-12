@@ -27,7 +27,10 @@ export function OrderDrawer({ order, costs, onClose }: { order: Order | null; co
   ];
   async function save() {
     const { error } = await supabase.from("orders").update({ notes, updated_at: new Date().toISOString() }).eq("id", order!.id);
-    if (error) return toast.error("Erro ao salvar observação");
+    if (error) {
+      toast.error("Erro ao salvar observação");
+      return;
+    }
     toast.success("Observação salva");
     qc.invalidateQueries({ queryKey: ["orders"] });
   }

@@ -33,7 +33,7 @@ describe("parsers", () => {
   it("maps ML row, header on line 6", () => {
     const header = ["N.º de venda","Data de venda","Estado","Descrição do status","Unidades","Receita por produtos (BRL)","Tarifa de venda e impostos (BRL)","Tarifas de envio (BRL)","Cancelamentos e reembolsos (BRL)","SKU","CPF","Cidade","Estado","CEP"];
     const rows = [[],[],[],[],[], header, ["2000","12 de novembro de 2026 08:21 hs.","Cancelada","",1,839.99,-138.6,-65.85,-839.99,"120100","08009235000156","Açu","Rio Grande do Norte","59650000"]];
-    const [r] = parseMercadoLivreRows(rows);
+    const r = parseMercadoLivreRows(rows)[0]!;
     expect(r.is_cancelled).toBe(true);
     expect(r.refunds).toBe(839.99);
     expect(r.platform_fees).toBe(138.6);

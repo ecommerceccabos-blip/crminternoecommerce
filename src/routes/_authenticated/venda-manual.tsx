@@ -29,7 +29,7 @@ function VendaManual() {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!total) return toast.error("Informe quantidade e preço");
+    if (!total) { toast.error("Informe quantidade e preço"); return; }
     const id = `M${Date.now()}`;
     const document = f.document.replace(/\D/g, "");
     const { error } = await supabase.from("orders").insert({
@@ -38,7 +38,7 @@ function VendaManual() {
       shipping_fees: n(f.shipping), other_fees: n(f.fees), buyer_name: f.buyer, document, doc_type: docType(document),
       city: f.city, state: toUF(f.state), cep: f.cep.replace(/\D/g, ""), notes: f.notes,
     });
-    if (error) return toast.error("Erro ao salvar venda");
+    if (error) { toast.error("Erro ao salvar venda"); return; }
     toast.success(`Venda ${id} registrada`);
     qc.invalidateQueries({ queryKey: ["orders"] });
     setF(empty());
@@ -70,7 +70,7 @@ function VendaManual() {
       <datalist id="skus">{costs.data?.rows.map((r) => <option key={r.sku} value={r.sku}>{r.description}</option>)}</datalist>
       <div className="flex items-center gap-4">
         <Button type="submit">Registrar venda</Button>
-        <span className="tabular text-sm">Total: <b>{fmtBRL(total)}</b>{costs.data?.map[f.sku] !== undefined && <> · Custo G3: {fmtBRL(n(f.qty) * costs.data.map[f.sku])}</>}</span>
+        <span className="tabular text-sm">Total: <b>{fmtBRL(total)}</b>{costs.data?.map[f.sku] !== undefined && <> · Custo G3: {fmtBRL(n(f.qty) * (costs.data.map[f.sku] ?? 0))}</>}</span>
       </div>
     </form>
   );
