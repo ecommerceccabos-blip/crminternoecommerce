@@ -1,0 +1,33 @@
+import { supabase } from "@/integrations/supabase/client";
+import type { CostMap, Order } from "./finance";
+
+export async function fetchOrders(from?: string, to?: string): Promise<Order[]> {
+  const all: Order[] = [];
+  for (let page = 0; ; page++) {
+    let q = supabase.from("orders").select("*").order("sale_date", { ascending: false }).range(page * 1000, page * 1000 + 999);
+    if (from) q = q.gte("sale_date", from);
+    if (to) q = q.lt("sale_date", to);
+    const { data, error } = await q;
+    if (error) throw error;
+    all.push(...data);
+    if (data.length < 1000) break;
+  }
+  return all;
+}
+
+export async function fetchCosts(): Promise<{ rows: { sku: string; description: string; unit_cost: number }[]; map: CostMap }> {
+  const { data, error } = await supabase.from("sku_costs").select("*").order("sku");
+  if (error) throw error;
+  const map: CostMap = {};
+  for (const r of data) map[r.sku] = Number(r.unit_cost);
+  return { rows: data, map };
+}
+
+export async function fetchAds(from?: string, to?: string) {
+  let q = supabase.from("ad_expenses").select("*").order("month", { ascending: false });
+  if (from) q = q.gte("month", from.slice(0, 10));
+  if (to) q = q.lt("month", to.slice(0, 10));
+  const { data, error } = await q;
+  if (error) throw error;
+  return data;
+}
