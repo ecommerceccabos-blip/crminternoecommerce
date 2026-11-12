@@ -63,8 +63,8 @@ function Importar() {
         Vendas já existentes (mesmo ID + SKU) não são duplicadas. Se uma venda passou para cancelada, reembolsada ou devolvida, o status e os estornos são atualizados. Uma planilha antiga nunca desfaz um cancelamento.
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Picker kind="ml" label="Mercado Livre" hint="Relatório de Vendas (.xlsx), aba 'Vendas BR', cabeçalho na linha 6." />
-        <Picker kind="shopee" label="Shopee" hint="Exportação de pedidos (.xlsx), aba 'orders', cabeçalho na linha 1." />
+        {Picker({ kind: "ml", label: "Mercado Livre", hint: "Relatório de Vendas (.xlsx), aba 'Vendas BR', cabeçalho na linha 6." })}
+        {Picker({ kind: "shopee", label: "Shopee", hint: "Exportação de pedidos (.xlsx), aba 'orders', cabeçalho na linha 1." })}
       </div>
       {busy && <p className="text-sm">Processando…</p>}
       {results.length > 0 && (
