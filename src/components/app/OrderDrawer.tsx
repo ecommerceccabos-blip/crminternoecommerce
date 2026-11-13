@@ -21,8 +21,9 @@ export function OrderDrawer({ order, costs, onClose }: { order: Order | null; co
     ["Frete", -Number(order.shipping_fees)],
     ["Frete reverso", -Number(order.reverse_shipping)],
     ["Outras taxas / descontos do vendedor", -Number(order.other_fees)],
+    ["Descontos", -Number(order.discounts)],
     ["Bonificações", Number(order.bonuses)],
-    [`Custo G3 (${order.quantity} × ${fmtBRL(costs[order.sku] ?? 0)})`, -lineCmv(order, costs)],
+    [order.g3_cost != null ? "Custo G3 (planilha interna)" : `Custo G3 (${order.quantity} × ${fmtBRL(costs[order.sku] ?? 0)})`, -lineCmv(order, costs)],
     ["Lucro da venda", lineProfit(order, costs), "b"],
   ];
   async function save() {
@@ -48,6 +49,13 @@ export function OrderDrawer({ order, costs, onClose }: { order: Order | null; co
             <dt className="text-muted-foreground">{order.doc_type || "Documento"}</dt><dd className="font-mono">{order.document || "—"}</dd>
             <dt className="text-muted-foreground">Local</dt><dd>{[order.city, order.state, order.cep].filter(Boolean).join(" · ") || "—"}</dd>
             <dt className="text-muted-foreground">Publicidade</dt><dd>{order.is_ad_sale ? "Sim" : "Não"}</dd>
+            <dt className="text-muted-foreground">NF-e saída</dt><dd className="font-mono">{order.invoice_number || "—"}</dd>
+            <dt className="text-muted-foreground">NF-e devolução</dt><dd className="font-mono">{order.cancel_invoice_number || "—"}</dd>
+            <dt className="text-muted-foreground">Pedido G3</dt><dd className="font-mono">{order.internal_order_id || "—"}</dd>
+            <dt className="text-muted-foreground">Metro real</dt><dd>{Number(order.total_meters) ? `${Number(order.total_meters)} m` : "—"}</dd>
+            <dt className="text-muted-foreground">Estoque</dt><dd>{order.stock_source === "full" ? "Full" : "Ccabos"}</dd>
+            <dt className="text-muted-foreground">Cliente</dt><dd>{order.is_repeat_customer ? "Recompra" : "1º pedido"}</dd>
+            {order.purpose && <><dt className="text-muted-foreground">Finalidade</dt><dd>{order.purpose}</dd></>}
           </dl>
           <table className="tabular w-full">
             <tbody>{rows.map(([l, v, b]) => (
