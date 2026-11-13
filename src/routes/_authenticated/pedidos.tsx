@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DreStrip } from "@/components/app/DreStrip";
 import { OrderDrawer } from "@/components/app/OrderDrawer";
 import { usePeriod } from "@/lib/hooks";
-import { CHANNEL_LABEL, computeDre, currentMonth, fmtBRL, fmtDate, lineProfit, type Order } from "@/lib/finance";
+import { CHANNEL_LABEL, computeDre, currentMonth, fmtBRL, fmtDate, lineDeductions, lineProfit, type Order } from "@/lib/finance";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
   head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }] }),
@@ -30,7 +30,8 @@ function Pedidos() {
       (channel === "all" || o.channel === channel) &&
       (status === "all" || (status === "cancelled") === o.is_cancelled) &&
       (!s || o.external_id.includes(s) || o.buyer_name.toLowerCase().includes(s) || o.sku.toLowerCase().includes(s) ||
-        (sd.length >= 3 && o.document.includes(sd))),
+        (sd.length >= 3 && o.document.includes(sd)) || (!!o.invoice_number && o.invoice_number.includes(s)) ||
+        o.internal_order_id.toLowerCase().includes(s)),
     );
   }, [orders, q, channel, status]);
   const fdre = useMemo(() => (filtered.length === orders.length ? dre : computeDre(filtered, costs, 0)), [filtered, orders, costs, dre]);
@@ -41,7 +42,7 @@ function Pedidos() {
       <DreStrip dre={fdre} />
       {fdre !== dre && <p className="text-xs text-muted-foreground">Com filtros ativos, o ADS do período não é descontado.</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <Input placeholder="Buscar ID, cliente, CPF/CNPJ ou SKU" value={q} onChange={(e) => setQ(e.target.value)} className="w-72" />
+        <Input placeholder="Buscar ID, cliente, CPF/CNPJ, SKU, NF-e ou Pedido G3" value={q} onChange={(e) => setQ(e.target.value)} className="w-72" />
         <Select value={channel} onValueChange={setChannel}>
           <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="all">Todos os canais</SelectItem>
@@ -60,11 +61,11 @@ function Pedidos() {
       <div className="overflow-x-auto rounded-md border bg-card">
         <table className="tabular w-full text-sm">
           <thead className="bg-muted text-left text-xs text-muted-foreground">
-            <tr>{["Data", "Canal", "ID", "Status", "SKU", "Produto", "Cliente", "UF", "Qtd", "Bruto", "Deduções", "Lucro"].map((h) => <th key={h} className="px-2 py-2 font-medium">{h}</th>)}</tr>
+            <tr>{["Data", "Canal", "ID", "Status", "SKU", "Produto", "Cliente", "NF-e", "Estoque", "Recompra", "UF", "Qtd", "Bruto", "Deduções", "Lucro"].map((h) => <th key={h} className="px-2 py-2 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody>
             {filtered.map((o) => {
-              const ded = Number(o.platform_fees) + Number(o.shipping_fees) + Number(o.reverse_shipping) + Number(o.other_fees);
+              const ded = lineDeductions(o);
               const p = lineProfit(o, costs);
               return (
                 <tr key={o.id} onClick={() => setOpen(o)} className="cursor-pointer border-t hover:bg-muted/60">
@@ -75,6 +76,9 @@ function Pedidos() {
                   <td className="px-2 font-mono text-xs">{o.sku}</td>
                   <td className="max-w-64 truncate px-2" title={o.title}>{o.title}</td>
                   <td className="max-w-40 truncate px-2" title={o.buyer_name}>{o.buyer_name}</td>
+                  <td className="px-2 font-mono text-xs">{o.invoice_number}</td>
+                  <td className="px-2">{o.stock_source === "full" ? "Full" : "Ccabos"}</td>
+                  <td className="px-2">{o.is_repeat_customer ? "Sim" : ""}</td>
                   <td className="px-2">{o.state}</td>
                   <td className="px-2 text-right">{Number(o.quantity)}</td>
                   <td className="px-2 text-right">{fmtBRL(Number(o.gross))}</td>

@@ -45,21 +45,28 @@ export type Database = {
         Row: {
           bonuses: number
           buyer_name: string
+          cancel_invoice_number: string
           cep: string
           channel: string
           city: string
           created_at: string
+          discounts: number
           doc_type: string
           document: string
           external_id: string
+          g3_cost: number | null
           gross: number
           id: string
+          internal_order_id: string
+          invoice_number: string
           is_ad_sale: boolean
           is_cancelled: boolean
+          is_repeat_customer: boolean
           notes: string
           order_key: string
           other_fees: number
           platform_fees: number
+          purpose: string
           quantity: number
           refunds: number
           reverse_shipping: number
@@ -68,27 +75,36 @@ export type Database = {
           sku: string
           state: string
           status: string
+          stock_source: string
           title: string
+          total_meters: number
           updated_at: string
         }
         Insert: {
           bonuses?: number
           buyer_name?: string
+          cancel_invoice_number?: string
           cep?: string
           channel: string
           city?: string
           created_at?: string
+          discounts?: number
           doc_type?: string
           document?: string
           external_id: string
+          g3_cost?: number | null
           gross?: number
           id?: string
+          internal_order_id?: string
+          invoice_number?: string
           is_ad_sale?: boolean
           is_cancelled?: boolean
+          is_repeat_customer?: boolean
           notes?: string
           order_key: string
           other_fees?: number
           platform_fees?: number
+          purpose?: string
           quantity?: number
           refunds?: number
           reverse_shipping?: number
@@ -97,27 +113,36 @@ export type Database = {
           sku?: string
           state?: string
           status?: string
+          stock_source?: string
           title?: string
+          total_meters?: number
           updated_at?: string
         }
         Update: {
           bonuses?: number
           buyer_name?: string
+          cancel_invoice_number?: string
           cep?: string
           channel?: string
           city?: string
           created_at?: string
+          discounts?: number
           doc_type?: string
           document?: string
           external_id?: string
+          g3_cost?: number | null
           gross?: number
           id?: string
+          internal_order_id?: string
+          invoice_number?: string
           is_ad_sale?: boolean
           is_cancelled?: boolean
+          is_repeat_customer?: boolean
           notes?: string
           order_key?: string
           other_fees?: number
           platform_fees?: number
+          purpose?: string
           quantity?: number
           refunds?: number
           reverse_shipping?: number
@@ -126,7 +151,9 @@ export type Database = {
           sku?: string
           state?: string
           status?: string
+          stock_source?: string
           title?: string
+          total_meters?: number
           updated_at?: string
         }
         Relationships: []

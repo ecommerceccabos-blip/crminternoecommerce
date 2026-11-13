@@ -6,7 +6,8 @@ const o = (p: Partial<Order>): Order => ({
   id: "x", order_key: "k", channel: "mercadolivre", external_id: "1", sale_date: "", status: "", is_cancelled: false,
   sku: "A", title: "", quantity: 1, gross: 0, platform_fees: 0, shipping_fees: 0, reverse_shipping: 0, other_fees: 0,
   bonuses: 0, refunds: 0, is_ad_sale: false, buyer_name: "", document: "", doc_type: "", city: "", state: "", cep: "",
-  notes: "", created_at: "", updated_at: "", ...p,
+  notes: "", created_at: "", updated_at: "", invoice_number: "", cancel_invoice_number: "", internal_order_id: "",
+  total_meters: 0, g3_cost: null, stock_source: "ccabos", is_repeat_customer: false, discounts: 0, purpose: "", ...p,
 });
 
 describe("DRE", () => {

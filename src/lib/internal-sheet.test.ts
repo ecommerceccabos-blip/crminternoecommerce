@@ -1,0 +1,29 @@
+import { describe, it, expect } from "vitest";
+import { parseInternalRows, planInternal } from "./internal-sheet";
+
+const H = ["NF-e Saída", "NF-e Devolução", "PEDIDO G3", "Status Venda", "Valor Estornado", "VENDA", "Mês", "DIA DA SEMANA", "PLATAFORMA", "FINALIDADE", "DESTINO", "SKU", "LANCE", "VENDA BRUTA", "DESCONTOS", "TARIFA", "ENVIO", "BONIFICAÇÃO", "LIQUÍDO", "METRO REAL", "TOTAL G3", "GORDURA Full", "Recompra"];
+
+describe("planilha interna", () => {
+  it("coluna Full grava full; vazia ou sem coluna grava ccabos", () => {
+    const rows = parseInternalRows([H,
+      ["1", "", "G1", "", "", "100", "", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, "Full", "Sim"],
+      ["2", "", "G2", "", "", "200", "", "", "Manual", "", "RJ", "B", 1, 50, 0, 0, 0, 0, 50, 5, 10, "", ""]]);
+    expect(rows[0]!.stock_source).toBe("full");
+    expect(rows[0]!.is_repeat_customer).toBe(true);
+    expect(rows[1]!.stock_source).toBe("ccabos");
+    const noCol = parseInternalRows([["VENDA", "SKU"], ["3", "C"]]);
+    expect(noCol[0]!.stock_source).toBe("ccabos");
+  });
+  it("complementa venda existente e aplica cancelamento com NF de devolução", () => {
+    const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, "", ""]]);
+    const plan = planInternal(rows, [{ order_key: "mercadolivre|100|A", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 }]);
+    expect(plan.inserts).toHaveLength(0);
+    expect(plan.updates[0]).toMatchObject({ order_key: "mercadolivre|100|A", is_cancelled: true, refunds: 30, cancel_invoice_number: "99", g3_cost: 20 });
+    expect(plan.cancelled).toBe(1);
+  });
+  it("cria venda que não existe no sistema", () => {
+    const rows = parseInternalRows([H, ["1", "", "", "", "", "555", "", "", "", "", "MG", "X", 2, 80, 0, 0, 0, 0, 80, 20, 30, "", ""]]);
+    const plan = planInternal(rows, []);
+    expect(plan.inserts[0]).toMatchObject({ order_key: "manual|555|X", gross: 80, g3_cost: 30 });
+  });
+});
