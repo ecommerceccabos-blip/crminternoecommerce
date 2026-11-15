@@ -6,7 +6,7 @@ import { DreStrip } from "@/components/app/DreStrip";
 import { BrazilMap } from "@/components/app/BrazilMap";
 import { usePeriod } from "@/lib/hooks";
 import { BR_STATES } from "@/lib/br-geo";
-import { CHANNEL_LABEL, TZ, currentMonth, dayKey, fmtBRL, fmtNum, monthRange } from "@/lib/finance";
+import { CHANNEL_LABEL, TZ, currentMonth, dayKey, fmtBRL, fmtNum, monthRange, yearRange } from "@/lib/finance";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
   head: () => ({ meta: [{ title: "Prévia Executiva do Mês — Ccabos Gestão" }, { name: "description", content: "Indicadores e DRE do mês." }] }),
@@ -27,9 +27,13 @@ function Panel({ title, children, className = "" }: { title: string; children: R
   );
 }
 
+const MESES = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+
 function Dashboard() {
   const [month, setMonth] = useState(currentMonth());
-  const [from, to] = monthRange(month);
+  const [mode, setMode] = useState<"mes" | "ano">("mes");
+  const [year, setYear] = useState(currentMonth().slice(0, 4));
+  const [from, to] = mode === "ano" ? yearRange(year) : monthRange(month);
   const { orders, dre, loading } = usePeriod(from, to);
 
   const agg = useMemo(() => {
@@ -45,7 +49,7 @@ function Dashboard() {
       const bk = b2[k]!;
       bk.clientes.add(o.document || o.buyer_name);
       bk.valor += Number(o.gross);
-      const d = dayKey(o.sale_date);
+      const d = mode === "ano" ? dayKey(o.sale_date).slice(0, 7) : dayKey(o.sale_date);
       const e = days.get(d) ?? { bruto: 0, cancel: 0 };
       e.bruto += Number(o.gross); e.cancel += Number(o.refunds); days.set(d, e);
       if (o.is_cancelled) continue;
@@ -60,24 +64,31 @@ function Dashboard() {
     }
     return {
       b2: Object.entries(b2).map(([name, x]) => ({ name, clientes: x.clientes.size, valor: x.valor })),
-      days: [...days.entries()].sort().map(([d, x]) => ({ dia: d.slice(8), ...x, liquido: x.bruto - x.cancel })),
+      days: [...days.entries()].sort().map(([d, x]) => ({ dia: mode === "ano" ? MESES[Number(d.slice(5, 7)) - 1]! : d.slice(8), ...x, liquido: x.bruto - x.cancel })),
       week,
       plat: Object.entries(plat).map(([k, v]) => ({ name: CHANNEL_LABEL[k] ?? k, value: v })),
       region: Object.entries(region).map(([name, valor]) => ({ name, valor })).sort((a, b) => b.valor - a.valor),
       uf: Object.entries(uf).sort((a, b) => b[1].v - a[1].v),
       top: Object.values(top).sort((a, b) => b.qty - a.qty).slice(0, 10),
     };
-  }, [orders]);
+  }, [orders, mode]);
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <h1 className="text-lg font-semibold">Prévia Executiva do Mês</h1>
-        <Input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="w-44" />
+      <div className="flex flex-wrap items-center gap-3">
+        <h1 className="text-lg font-semibold">{mode === "ano" ? "Resumo Anual" : "Prévia Executiva do Mês"}</h1>
+        <div className="flex rounded-md border bg-card p-0.5 text-sm">
+          {(["mes", "ano"] as const).map((m) => (
+            <button key={m} type="button" onClick={() => setMode(m)} className={`rounded px-3 py-1 ${mode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground"}`}>{m === "mes" ? "Mês" : "Ano"}</button>
+          ))}
+        </div>
+        {mode === "mes"
+          ? <Input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="w-44" />
+          : <Input type="number" min={2015} max={2100} value={year} onChange={(e) => /^\d{4}$/.test(e.target.value) && setYear(e.target.value)} className="w-28" />}
         {loading && <span className="text-sm text-muted-foreground">Carregando…</span>}
       </div>
       <DreStrip dre={dre} />
-      {!loading && orders.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma venda neste mês. Importe planilhas ou lance uma venda manual.</p>}
+      {!loading && orders.length === 0 && <p className="text-sm text-muted-foreground">Nenhuma venda neste período. Importe planilhas.</p>}
       <div className="grid gap-4 lg:grid-cols-3">
         <Panel title="Faturamento Bruto x Cancelamentos (por dia)" className="lg:col-span-2">
           <div className="h-64"><ResponsiveContainer>
