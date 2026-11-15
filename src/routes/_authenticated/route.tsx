@@ -15,8 +15,8 @@ const NAV = [
   { to: "/dashboard", label: "Prévia do Mês" },
   { to: "/pedidos", label: "Pedidos" },
   { to: "/importar", label: "Importar" },
-  { to: "/custos", label: "Custo G3 e ADS" },
-  { to: "/venda-manual", label: "Venda Manual" },
+  { to: "/custos", label: "Custo G3" },
+  { to: "/ads", label: "ADS" },
 ] as const;
 
 function Layout() {
