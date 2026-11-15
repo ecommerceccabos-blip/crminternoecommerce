@@ -61,3 +61,10 @@ describe("parsers", () => {
     expect(p.toWrite.map((x) => x.external_id).sort()).toEqual(["S1", "S3"]);
   });
 });
+
+import { yearRange as yr } from "./finance";
+describe("resumo anual", () => {
+  it("cobre o ano inteiro no horário de Brasília", () => {
+    expect(yr("2024")).toEqual(["2024-01-01T00:00:00-03:00", "2025-01-01T00:00:00-03:00"]);
+  });
+});

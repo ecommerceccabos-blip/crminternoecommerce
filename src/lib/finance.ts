@@ -80,6 +80,9 @@ export function monthRange(ym: string): [string, string] {
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
   return [`${ym}-01T00:00:00-03:00`, `${next}-01T00:00:00-03:00`];
 }
+export function yearRange(y: string): [string, string] {
+  return [`${y}-01-01T00:00:00-03:00`, `${Number(y) + 1}-01-01T00:00:00-03:00`];
+}
 export function currentMonth() {
   return new Date().toLocaleDateString("en-CA", { timeZone: TZ }).slice(0, 7);
 }
