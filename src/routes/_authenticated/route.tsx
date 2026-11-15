@@ -23,16 +23,16 @@ function Layout() {
   const navigate = useNavigate();
   return (
     <div className="min-h-screen bg-background">
-      <header className="border-b bg-card">
+      <header className="border-b-4 border-primary bg-sidebar text-sidebar-foreground">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-1 px-4 py-2">
-          <span className="mr-4 text-sm font-semibold">Ccabos Gestão</span>
+          <span className="mr-4 text-sm font-bold uppercase tracking-wider"><span className="text-primary">■</span> Ccabos Gestão</span>
           {NAV.map((n) => (
-            <Link key={n.to} to={n.to} className="rounded px-3 py-1.5 text-sm text-muted-foreground hover:bg-muted"
-              activeProps={{ className: "rounded px-3 py-1.5 text-sm bg-accent text-accent-foreground font-medium" }}>
+            <Link key={n.to} to={n.to} className="rounded px-3 py-1.5 text-sm text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+              activeProps={{ className: "rounded px-3 py-1.5 text-sm bg-primary text-primary-foreground font-medium" }}>
               {n.label}
             </Link>
           ))}
-          <Button variant="ghost" size="sm" className="ml-auto" onClick={async () => { await supabase.auth.signOut(); navigate({ to: "/auth" }); }}>
+          <Button variant="ghost" size="sm" className="ml-auto text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground" onClick={async () => { await supabase.auth.signOut(); navigate({ to: "/auth" }); }}>
             Sair
           </Button>
         </div>
