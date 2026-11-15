@@ -5,19 +5,17 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { fetchAds, fetchCosts } from "@/lib/data";
-import { CHANNEL_LABEL, currentMonth, fmtBRL } from "@/lib/finance";
+import { fetchCosts } from "@/lib/data";
+import { downloadCostSheet, readCostFile } from "@/lib/cost-sheet";
 
 export const Route = createFileRoute("/_authenticated/custos")({
-  head: () => ({ meta: [{ title: "Custo G3 e ADS — Ccabos Gestão" }, { name: "description", content: "Custos por SKU e investimento em publicidade." }] }),
+  head: () => ({ meta: [{ title: "Custo G3 — Ccabos Gestão" }, { name: "description", content: "Custo da mercadoria por SKU, manual ou por planilha." }] }),
   component: Custos,
 });
 
 function Custos() {
   const qc = useQueryClient();
   const costs = useQuery({ queryKey: ["costs"], queryFn: fetchCosts });
-  const ads = useQuery({ queryKey: ["ads", "all"], queryFn: () => fetchAds() });
   const sold = useQuery({
     queryKey: ["sold-skus"],
     queryFn: async () => {
@@ -46,7 +44,6 @@ function Custos() {
 
   async function saveCost(sku: string, description: string, value: string) {
     if (value.trim() === "") return;
-    void 0;
     const unit_cost = Number(value.replace(",", "."));
     if (!isFinite(unit_cost) || unit_cost < 0) { toast.error("Custo inválido"); return; }
     const { error } = await supabase.from("sku_costs").upsert({ sku, description, unit_cost, updated_at: new Date().toISOString() });
@@ -55,22 +52,26 @@ function Custos() {
     qc.invalidateQueries({ queryKey: ["costs"] });
   }
 
-  const [ad, setAd] = useState({ month: currentMonth(), channel: "mercadolivre", amount: "", description: "" });
-  async function addAd() {
-    const amount = Number(ad.amount.replace(",", "."));
-    if (!amount) { toast.error("Informe o valor"); return; }
-    const { error } = await supabase.from("ad_expenses").insert({ month: `${ad.month}-01`, channel: ad.channel, amount, description: ad.description });
-    if (error) { toast.error("Erro ao salvar"); return; }
-    setAd({ ...ad, amount: "", description: "" });
-    qc.invalidateQueries({ queryKey: ["ads"] });
-  }
-  async function delAd(id: string) {
-    await supabase.from("ad_expenses").delete().eq("id", id);
-    qc.invalidateQueries({ queryKey: ["ads"] });
+  const [busy, setBusy] = useState(false);
+  async function importSheet(file: File) {
+    setBusy(true);
+    try {
+      const { items, skipped } = await readCostFile(file);
+      if (!items.length) { toast.error("Nenhum custo válido encontrado na planilha"); return; }
+      const now = new Date().toISOString();
+      for (let i = 0; i < items.length; i += 500) {
+        const { error } = await supabase.from("sku_costs").upsert(items.slice(i, i + 500).map((r) => ({ ...r, updated_at: now })));
+        if (error) throw error;
+      }
+      toast.success(`${items.length} custos atualizados${skipped ? ` · ${skipped} linhas ignoradas` : ""}`);
+      qc.invalidateQueries({ queryKey: ["costs"] });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Erro ao importar planilha");
+    } finally { setBusy(false); }
   }
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
+    <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
       <section className="space-y-3">
         <h1 className="text-lg font-semibold">Custo G3 (CMV) por SKU</h1>
         <p className="text-sm text-muted-foreground">Custo unitário da mercadoria. SKUs vendidos sem custo aparecem primeiro. Edite o valor e saia do campo para salvar.</p>
@@ -99,26 +100,16 @@ function Custos() {
           {rows.length === 0 && <p className="p-3 text-sm text-muted-foreground">Nenhum SKU ainda. Importe vendas ou adicione manualmente.</p>}
         </div>
       </section>
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold">Investimento em Publicidade (ADS)</h2>
-        <p className="text-sm text-muted-foreground">Lançado por mês e canal; descontado no Lucro Final do período.</p>
-        <div className="grid grid-cols-2 gap-2 rounded-md border bg-card p-3">
-          <Input type="month" value={ad.month} onChange={(e) => setAd({ ...ad, month: e.target.value })} />
-          <Select value={ad.channel} onValueChange={(v) => setAd({ ...ad, channel: v })}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent>{Object.entries(CHANNEL_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
-          </Select>
-          <Input placeholder="Valor (R$)" value={ad.amount} onChange={(e) => setAd({ ...ad, amount: e.target.value })} />
-          <Input placeholder="Descrição" value={ad.description} onChange={(e) => setAd({ ...ad, description: e.target.value })} />
-          <Button size="sm" className="col-span-2" onClick={addAd}>Lançar ADS</Button>
-        </div>
-        <table className="tabular w-full rounded-md border bg-card text-sm">
-          <tbody>{(ads.data ?? []).map((a) => (
-            <tr key={a.id} className="border-t"><td className="p-2">{a.month.slice(0, 7)}</td><td>{CHANNEL_LABEL[a.channel]}</td><td className="truncate">{a.description}</td>
-              <td className="text-right">{fmtBRL(Number(a.amount))}</td><td className="w-10 text-right"><Button variant="ghost" size="sm" onClick={() => delAd(a.id)}>×</Button></td></tr>
-          ))}</tbody>
-        </table>
-      </section>
+      <aside className="space-y-3 rounded-md border bg-card p-4">
+        <h2 className="text-sm font-semibold">Atualizar de uma vez (planilha)</h2>
+        <p className="text-xs text-muted-foreground">1. Baixe a planilha com todos os SKUs. 2. Preencha a coluna Custo. 3. Envie de volta — os custos são atualizados por SKU.</p>
+        <Button size="sm" variant="secondary" className="w-full" onClick={() => downloadCostSheet(rows)}>Baixar planilha de custos</Button>
+        <label className="block">
+          <span className="sr-only">Enviar planilha</span>
+          <Input type="file" accept=".xlsx,.xls,.csv" disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) void importSheet(f); e.target.value = ""; }} />
+        </label>
+        {busy && <p className="text-xs text-muted-foreground">Importando...</p>}
+      </aside>
     </div>
   );
 }

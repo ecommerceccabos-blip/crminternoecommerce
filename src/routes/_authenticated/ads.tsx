@@ -1,0 +1,60 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { fetchAds } from "@/lib/data";
+import { CHANNEL_LABEL, currentMonth, fmtBRL } from "@/lib/finance";
+
+export const Route = createFileRoute("/_authenticated/ads")({
+  head: () => ({ meta: [{ title: "ADS — Ccabos Gestão" }, { name: "description", content: "Investimento em publicidade por mês e canal." }] }),
+  component: Ads,
+});
+
+function Ads() {
+  const qc = useQueryClient();
+  const ads = useQuery({ queryKey: ["ads", "all"], queryFn: () => fetchAds() });
+  const [ad, setAd] = useState({ month: currentMonth(), channel: "mercadolivre", amount: "", description: "" });
+  async function addAd() {
+    const amount = Number(ad.amount.replace(/\./g, "").replace(",", "."));
+    if (!amount) { toast.error("Informe o valor"); return; }
+    const { error } = await supabase.from("ad_expenses").insert({ month: `${ad.month}-01`, channel: ad.channel, amount, description: ad.description });
+    if (error) { toast.error("Erro ao salvar"); return; }
+    setAd({ ...ad, amount: "", description: "" });
+    qc.invalidateQueries({ queryKey: ["ads"] });
+  }
+  async function delAd(id: string) {
+    await supabase.from("ad_expenses").delete().eq("id", id);
+    qc.invalidateQueries({ queryKey: ["ads"] });
+  }
+  const total = (ads.data ?? []).reduce((s, a) => s + Number(a.amount), 0);
+  return (
+    <div className="max-w-3xl space-y-3">
+      <h1 className="text-lg font-semibold">Investimento em Publicidade (ADS)</h1>
+      <p className="text-sm text-muted-foreground">Lançado por mês e canal; descontado no Lucro Final do período.</p>
+      <div className="grid grid-cols-2 gap-2 rounded-md border bg-card p-3 sm:grid-cols-5">
+        <Input type="month" value={ad.month} onChange={(e) => setAd({ ...ad, month: e.target.value })} />
+        <Select value={ad.channel} onValueChange={(v) => setAd({ ...ad, channel: v })}>
+          <SelectTrigger><SelectValue /></SelectTrigger>
+          <SelectContent>{Object.entries(CHANNEL_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+        </Select>
+        <Input placeholder="Valor (R$)" value={ad.amount} onChange={(e) => setAd({ ...ad, amount: e.target.value })} />
+        <Input placeholder="Descrição" value={ad.description} onChange={(e) => setAd({ ...ad, description: e.target.value })} />
+        <Button size="sm" className="col-span-2 sm:col-span-1" onClick={addAd}>Lançar ADS</Button>
+      </div>
+      <div className="overflow-x-auto rounded-md border bg-card">
+        <table className="tabular w-full text-sm">
+          <thead className="bg-muted text-left text-xs text-muted-foreground"><tr><th className="p-2">Mês</th><th>Canal</th><th>Descrição</th><th className="text-right">Valor</th><th /></tr></thead>
+          <tbody>{(ads.data ?? []).map((a) => (
+            <tr key={a.id} className="border-t"><td className="p-2">{a.month.slice(0, 7)}</td><td>{CHANNEL_LABEL[a.channel]}</td><td className="truncate">{a.description}</td>
+              <td className="text-right">{fmtBRL(Number(a.amount))}</td><td className="w-10 text-right"><Button variant="ghost" size="sm" onClick={() => delAd(a.id)}>×</Button></td></tr>
+          ))}</tbody>
+          <tfoot><tr className="border-t font-semibold"><td className="p-2" colSpan={3}>Total</td><td className="text-right">{fmtBRL(total)}</td><td /></tr></tfoot>
+        </table>
+      </div>
+    </div>
+  );
+}
