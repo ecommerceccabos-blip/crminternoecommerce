@@ -13,7 +13,7 @@ export const Route = createFileRoute("/_authenticated/pedidos")({
 });
 
 function Pedidos() {
-  const [fromD, setFromD] = useState(`${currentMonth()}-01`);
+  const [fromD, setFromD] = useState("");
   const [toD, setToD] = useState("");
   const [q, setQ] = useState("");
   const [channel, setChannel] = useState("all");
