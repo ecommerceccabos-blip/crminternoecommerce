@@ -1,6 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Input } from "@/components/ui/input";
+import { useQuery } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
 import { DreStrip } from "@/components/app/DreStrip";
 import { BrazilMap } from "@/components/app/BrazilMap";
 import { usePeriod } from "@/lib/hooks";
@@ -10,6 +12,18 @@ import { CHANNEL_LABEL, TZ, currentMonth, dayKey, fmtBRL, fmtNum, monthRange } f
 const COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 const WEEK = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 const WEEK_EN: Record<string, number> = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+const MONTHS = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+
+async function fetchYears(): Promise<string[]> {
+  const first = await supabase.from("orders").select("sale_date").order("sale_date", { ascending: true }).limit(1);
+  const last = await supabase.from("orders").select("sale_date").order("sale_date", { ascending: false }).limit(1);
+  const a = first.data?.[0]?.sale_date, b = last.data?.[0]?.sale_date;
+  if (!a || !b) return [];
+  const y0 = Number(dayKey(a).slice(0, 4)), y1 = Number(dayKey(b).slice(0, 4));
+  const out: string[] = [];
+  for (let y = y1; y >= y0; y--) out.push(String(y));
+  return out;
+}
 const brlTick = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(0)}k` : String(v));
 
 function Panel({ title, children, className = "" }: { title: string; children: ReactNode; className?: string }) {
@@ -27,6 +41,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
   const [year, setYear] = useState(currentMonth().slice(0, 4));
   const [from, to] = yearly ? [`${year}-01-01T00:00:00-03:00`, `${Number(year) + 1}-01-01T00:00:00-03:00`] as [string, string] : monthRange(month);
   const { orders, dre, loading } = usePeriod(from, to);
+  const years = useQuery({ queryKey: ["order-years"], queryFn: fetchYears, enabled: yearly });
 
   const agg = useMemo(() => {
     const b2: Record<string, { clientes: Set<string>; valor: number }> = { B2C: { clientes: new Set(), valor: 0 }, B2B: { clientes: new Set(), valor: 0 } };
@@ -54,7 +69,14 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       const t = (top[o.sku || o.title] ??= { sku: o.sku, title: o.title, qty: 0, valor: 0 });
       t.qty += Number(o.quantity); t.valor += Number(o.gross);
     }
+    const months = MONTHS.map((m) => ({ mes: m, vendas: 0, valor: 0 }));
+    for (const o of orders) {
+      if (o.is_cancelled) continue;
+      const mm = months[Number(dayKey(o.sale_date).slice(5, 7)) - 1];
+      if (mm) { mm.vendas++; mm.valor += Number(o.gross); }
+    }
     return {
+      months,
       b2: Object.entries(b2).map(([name, x]) => ({ name, clientes: x.clientes.size, valor: x.valor })),
       days: [...days.entries()].sort().map(([d, x]) => ({ dia: yearly ? d.slice(5) : d.slice(8), ...x, liquido: x.bruto - x.cancel })),
       week,
@@ -70,12 +92,24 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       <div className="flex items-center gap-3">
         <h1 className="text-lg font-semibold">{yearly ? "Fechamento Anual" : "Prévia Executiva do Mês"}</h1>
         {yearly
-          ? <Input type="number" min={2000} max={2100} value={year} onChange={(e) => e.target.value.length === 4 && setYear(e.target.value)} className="w-28" />
+          ? <select value={year} onChange={(e) => setYear(e.target.value)} className="h-9 w-28 rounded-md border bg-card px-2 text-sm">
+              {[...new Set([...(years.data ?? []), year])].sort().reverse().map((y) => <option key={y} value={y}>{y}</option>)}
+            </select>
           : <Input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="w-44" />}
         {loading && <span className="text-sm text-muted-foreground">Carregando…</span>}
       </div>
       <DreStrip dre={dre} />
       {!loading && orders.length === 0 && <p className="text-sm text-muted-foreground">{yearly ? "Nenhuma venda neste ano." : "Nenhuma venda neste mês."} Importe planilhas ou lance uma venda manual.</p>}
+      {yearly && (
+        <Panel title="Total de Vendas por Mês">
+          <div className="h-72"><ResponsiveContainer>
+            <BarChart data={agg.months}><CartesianGrid strokeDasharray="3 3" stroke="var(--border)" /><XAxis dataKey="mes" fontSize={11} />
+              <YAxis yAxisId="v" fontSize={11} tickFormatter={brlTick} /><YAxis yAxisId="n" orientation="right" fontSize={11} allowDecimals={false} />
+              <Tooltip formatter={(v: number, n) => (n === "Faturamento" ? fmtBRL(v) : fmtNum(v))} /><Legend wrapperStyle={{ fontSize: 12 }} />
+              <Bar yAxisId="v" dataKey="valor" name="Faturamento" fill="var(--chart-1)" /><Bar yAxisId="n" dataKey="vendas" name="Nº de vendas" fill="var(--chart-2)" />
+            </BarChart></ResponsiveContainer></div>
+        </Panel>
+      )}
       <div className="grid gap-4 lg:grid-cols-3">
         <Panel title="Faturamento Bruto x Cancelamentos (por dia)" className="lg:col-span-2">
           <div className="h-64"><ResponsiveContainer>
