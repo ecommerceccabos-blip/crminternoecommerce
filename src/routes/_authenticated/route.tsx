@@ -13,11 +13,11 @@ export const Route = createFileRoute("/_authenticated")({
 
 const NAV = [
   { to: "/dashboard", label: "Prévia do Mês" },
-  { to: "/fechamento-anual", label: "Fechamento Anual" },
   { to: "/pedidos", label: "Pedidos" },
   { to: "/importar", label: "Importar" },
   { to: "/custos", label: "Custo G3" },
   { to: "/ads", label: "ADS" },
+  { to: "/fechamento-anual", label: "Fechamento Anual" },
 ] as const;
 
 function Layout() {
