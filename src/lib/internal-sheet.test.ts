@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseInternalRows, planInternal } from "./internal-sheet";
+import { parseInternalRows, planInternal, splitSaleCell } from "./internal-sheet";
 
 const H = ["NF-e Saída", "NF-e Devolução", "PEDIDO G3", "Status Venda", "Valor Estornado", "VENDA", "Mês", "DIA DA SEMANA", "PLATAFORMA", "FINALIDADE", "DESTINO", "SKU", "LANCE", "VENDA BRUTA", "DESCONTOS", "TARIFA", "ENVIO", "BONIFICAÇÃO", "LIQUÍDO", "METRO REAL", "TOTAL G3", "GORDURA Full", "Recompra"];
 
@@ -25,5 +25,10 @@ describe("planilha interna", () => {
     const rows = parseInternalRows([H, ["1", "", "", "", "", "555", "", "", "", "", "MG", "X", 2, 80, 0, 0, 0, 0, 80, 20, 30, "", ""]]);
     const plan = planInternal(rows, []);
     expect(plan.inserts[0]).toMatchObject({ order_key: "manual|555|X", gross: 80, g3_cost: 30 });
+  });
+  it("separa ID e data da célula VENDA usando a coluna Ano", () => {
+    expect(splitSaleCell("#2000015826576379 #48410047384 2 nov 18:13 hs", 2024)).toEqual({ id: "2000015826576379", date: "2024-11-02T18:13:00-03:00" });
+    const rows = parseInternalRows([["VENDA", "Ano", "SKU"], ["#2000015826576379 #48410047384 2 nov 18:13 hs", 2023, "A"]]);
+    expect(rows[0]).toMatchObject({ external_id: "2000015826576379", sale_date: "2023-11-02T18:13:00-03:00" });
   });
 });

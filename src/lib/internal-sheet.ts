@@ -15,6 +15,20 @@ export type InternalRow = {
 const norm = (v: unknown) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase().replace(/\s+/g, " ");
 const str = (v: unknown) => (v == null ? "" : String(v).trim());
 const abs = (v: unknown) => Math.abs(num(v));
+const MON: Record<string, number> = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** "#2000015826576379 #48410047384 2 nov 18:13 hs" + ano -> id limpo e data ISO. */
+export function splitSaleCell(v: unknown, year?: unknown): { id: string; date: string | null } {
+  const s = str(v);
+  const id = (s.match(/\d{6,}/)?.[0] ?? s.replace(/\.0+$/, "")).trim();
+  const rest = s.replace(/#?\d{6,}/g, " ");
+  const m = norm(rest).match(/(\d{1,2})\s*(?:de\s+)?([a-z]{3})[a-z]*\.?(?:\s*(?:de\s+)?(\d{4}))?(?:\D+(\d{1,2}):(\d{2}))?/);
+  const mon = m ? MON[m[2]!] : undefined;
+  if (!m || !mon) return { id, date: null };
+  const y = Number(m[3] || String(year ?? "").match(/\d{4}/)?.[0] || new Date().getFullYear());
+  return { id, date: `${y}-${pad(mon)}-${pad(+m[1]!)}T${pad(+(m[4] ?? 0))}:${m[5] ?? "00"}:00-03:00` };
+}
 
 export function channelOf(v: unknown): InternalRow["channel"] {
   const s = norm(v);
@@ -33,7 +47,7 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
   const ix = (...names: string[]) => h.findIndex((x) => names.some((n) => x === n || x.startsWith(n)));
   const c = {
     nf: ix("nf-e saida", "nfe saida"), nfd: ix("nf-e devolucao", "nfe devolucao"), g3: ix("pedido g3"),
-    status: ix("status venda"), refund: ix("valor estornado"), id: h.indexOf("venda"), date: ix("data"), month: ix("mes"),
+    status: ix("status venda"), refund: ix("valor estornado"), id: h.indexOf("venda"), date: ix("data"), month: ix("mes"), year: ix("ano", "year", "exercicio"),
     plat: ix("plataforma"), purpose: ix("finalidade"), dest: ix("destino"), sku: h.indexOf("sku"), qty: ix("lance"),
     gross: ix("venda bruta"), disc: ix("descontos"), fee: ix("tarifa"), ship: ix("envio"), bonus: ix("bonificacao"),
     meters: ix("metro real"), totalG3: ix("total g3"), stock: ix("gordura", "estoque"), rep: ix("recompra"),
@@ -41,7 +55,8 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
   const at = (r: unknown[], i: number) => (i >= 0 ? r[i] : undefined);
   const out: InternalRow[] = [];
   for (const r of rows.slice(hi + 1)) {
-    const id = str(at(r, c.id)).replace(/\.0+$/, "");
+    const cell = splitSaleCell(at(r, c.id), at(r, c.year));
+    const id = cell.id;
     if (!id) continue;
     const status = str(at(r, c.status));
     const nfd = str(at(r, c.nfd));
@@ -51,7 +66,7 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
       external_id: id, sku: str(at(r, c.sku)), channel: channelOf(at(r, c.plat)),
       invoice_number: str(at(r, c.nf)), cancel_invoice_number: nfd, internal_order_id: str(at(r, c.g3)),
       status, is_cancelled: isCancelledStatus(status) || !!nfd, refunds: abs(at(r, c.refund)),
-      sale_date: dateRaw !== undefined && str(dateRaw) ? parseDate(dateRaw) : null,
+      sale_date: cell.date ?? (dateRaw !== undefined && str(dateRaw) ? parseDate(dateRaw) : null),
       purpose: str(at(r, c.purpose)), state: toUF(str(at(r, c.dest))), quantity: num(at(r, c.qty)) || 1,
       gross: num(at(r, c.gross)), discounts: abs(at(r, c.disc)), platform_fees: abs(at(r, c.fee)),
       shipping_fees: abs(at(r, c.ship)), bonuses: num(at(r, c.bonus)), total_meters: num(at(r, c.meters)),
