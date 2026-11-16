@@ -15,6 +15,7 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedAdsRouteImport } from './routes/_authenticated/ads'
 import { Route as AuthenticatedCustosRouteImport } from './routes/_authenticated/custos'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
+import { Route as AuthenticatedFechamentoAnualRouteImport } from './routes/_authenticated/fechamento-anual'
 import { Route as AuthenticatedImportarRouteImport } from './routes/_authenticated/importar'
 import { Route as AuthenticatedPedidosRouteImport } from './routes/_authenticated/pedidos'
 
@@ -47,6 +48,12 @@ const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedFechamentoAnualRoute =
+  AuthenticatedFechamentoAnualRouteImport.update({
+    id: '/fechamento-anual',
+    path: '/fechamento-anual',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedImportarRoute = AuthenticatedImportarRouteImport.update({
   id: '/importar',
   path: '/importar',
@@ -64,6 +71,7 @@ export interface FileRoutesByFullPath {
   '/ads': typeof AuthenticatedAdsRoute
   '/custos': typeof AuthenticatedCustosRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
+  '/fechamento-anual': typeof AuthenticatedFechamentoAnualRoute
   '/importar': typeof AuthenticatedImportarRoute
   '/pedidos': typeof AuthenticatedPedidosRoute
 }
@@ -73,6 +81,7 @@ export interface FileRoutesByTo {
   '/ads': typeof AuthenticatedAdsRoute
   '/custos': typeof AuthenticatedCustosRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
+  '/fechamento-anual': typeof AuthenticatedFechamentoAnualRoute
   '/importar': typeof AuthenticatedImportarRoute
   '/pedidos': typeof AuthenticatedPedidosRoute
 }
@@ -84,16 +93,31 @@ export interface FileRoutesById {
   '/_authenticated/ads': typeof AuthenticatedAdsRoute
   '/_authenticated/custos': typeof AuthenticatedCustosRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
+  '/_authenticated/fechamento-anual': typeof AuthenticatedFechamentoAnualRoute
   '/_authenticated/importar': typeof AuthenticatedImportarRoute
   '/_authenticated/pedidos': typeof AuthenticatedPedidosRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
-    '/' | '/auth' | '/ads' | '/custos' | '/dashboard' | '/importar' | '/pedidos'
+    | '/'
+    | '/auth'
+    | '/ads'
+    | '/custos'
+    | '/dashboard'
+    | '/fechamento-anual'
+    | '/importar'
+    | '/pedidos'
   fileRoutesByTo: FileRoutesByTo
   to:
-    '/' | '/auth' | '/ads' | '/custos' | '/dashboard' | '/importar' | '/pedidos'
+    | '/'
+    | '/auth'
+    | '/ads'
+    | '/custos'
+    | '/dashboard'
+    | '/fechamento-anual'
+    | '/importar'
+    | '/pedidos'
   id:
     | '__root__'
     | '/'
@@ -102,6 +126,7 @@ export interface FileRouteTypes {
     | '/_authenticated/ads'
     | '/_authenticated/custos'
     | '/_authenticated/dashboard'
+    | '/_authenticated/fechamento-anual'
     | '/_authenticated/importar'
     | '/_authenticated/pedidos'
   fileRoutesById: FileRoutesById
@@ -156,6 +181,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedDashboardRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/fechamento-anual': {
+      id: '/_authenticated/fechamento-anual'
+      path: '/fechamento-anual'
+      fullPath: '/fechamento-anual'
+      preLoaderRoute: typeof AuthenticatedFechamentoAnualRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/importar': {
       id: '/_authenticated/importar'
       path: '/importar'
@@ -177,6 +209,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedAdsRoute: typeof AuthenticatedAdsRoute
   AuthenticatedCustosRoute: typeof AuthenticatedCustosRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
+  AuthenticatedFechamentoAnualRoute: typeof AuthenticatedFechamentoAnualRoute
   AuthenticatedImportarRoute: typeof AuthenticatedImportarRoute
   AuthenticatedPedidosRoute: typeof AuthenticatedPedidosRoute
 }
@@ -185,6 +218,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAdsRoute: AuthenticatedAdsRoute,
   AuthenticatedCustosRoute: AuthenticatedCustosRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
+  AuthenticatedFechamentoAnualRoute: AuthenticatedFechamentoAnualRoute,
   AuthenticatedImportarRoute: AuthenticatedImportarRoute,
   AuthenticatedPedidosRoute: AuthenticatedPedidosRoute,
 }
