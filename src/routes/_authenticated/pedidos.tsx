@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DreStrip } from "@/components/app/DreStrip";
 import { OrderDrawer } from "@/components/app/OrderDrawer";
 import { usePeriod } from "@/lib/hooks";
-import { CHANNEL_LABEL, computeDre, currentMonth, fmtBRL, fmtDate, lineDeductions, lineProfit, type Order } from "@/lib/finance";
+import { CHANNEL_LABEL, computeDre, fmtBRL, fmtDate, lineDeductions, lineProfit, type Order } from "@/lib/finance";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
   head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }] }),
@@ -13,7 +13,7 @@ export const Route = createFileRoute("/_authenticated/pedidos")({
 });
 
 function Pedidos() {
-  const [fromD, setFromD] = useState(`${currentMonth()}-01`);
+  const [fromD, setFromD] = useState("");
   const [toD, setToD] = useState("");
   const [q, setQ] = useState("");
   const [channel, setChannel] = useState("all");
