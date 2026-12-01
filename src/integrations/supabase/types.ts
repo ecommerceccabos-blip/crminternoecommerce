@@ -23,6 +23,7 @@ export type Database = {
           id: string
           month: string
         }
+        ComputedFields: never
         Insert: {
           amount?: number
           channel?: string
@@ -80,6 +81,7 @@ export type Database = {
           total_meters: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           bonuses?: number
           buyer_name?: string
@@ -165,6 +167,7 @@ export type Database = {
           unit_cost: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           description?: string
           sku: string
