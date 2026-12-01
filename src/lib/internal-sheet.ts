@@ -113,8 +113,8 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       if (!e || seen.has(e.order_key)) continue;
       seen.add(e.order_key);
       const add: Record<string, unknown> = { order_key: e.order_key, channel: e.channel, external_id: e.external_id };
-      if (r.internal_order_id) add.internal_order_id = r.internal_order_id;
-      if (r.total_meters) add.total_meters = r.total_meters;
+      if (r.internal_order_id) add["internal_order_id"] = r.internal_order_id;
+      if (r.total_meters) add["total_meters"] = r.total_meters;
       updates.push(add);
       continue;
     }
