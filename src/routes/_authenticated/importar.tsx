@@ -52,7 +52,7 @@ function Importar() {
     setBusy(true);
     try {
       const rows = parseInternal(await file.arrayBuffer());
-      if (!rows.length) throw new Error("Nenhuma linha encontrada. A planilha precisa ter as colunas VENDA e SKU.");
+      if (!rows.length) throw new Error("Nenhuma linha encontrada. A planilha precisa ter a coluna N.º de venda (ou VENDA) e METRAGEM, N° Pedido G3 ou SKU.");
       const ids = [...new Set(rows.map((r) => r.external_id))];
       const existing: Existing[] = [];
       for (let i = 0; i < ids.length; i += 200) {

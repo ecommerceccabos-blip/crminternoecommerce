@@ -10,6 +10,8 @@ export type InternalRow = {
   purpose: string; state: string; quantity: number; gross: number; discounts: number;
   platform_fees: number; shipping_fees: number; bonuses: number; total_meters: number;
   g3_cost: number | null; stock_source: "full" | "ccabos"; is_repeat_customer: boolean;
+  /** Planilha de complemento (N.º de venda + METRAGEM + N° Pedido G3): só localiza e acrescenta. */
+  compact?: boolean;
 };
 
 const norm = (v: unknown) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -41,16 +43,19 @@ export const stockOf = (v: unknown): "full" | "ccabos" => (/full/.test(norm(v)) 
 export const yes = (v: unknown) => v === true || /^(sim|s|x|yes|1|true|recompra)$/.test(norm(v));
 
 export function parseInternalRows(rows: unknown[][]): InternalRow[] {
-  const hi = rows.findIndex((r) => r.map(norm).includes("venda") && r.map(norm).includes("sku"));
+  const isId = (x: string) => x === "venda" || /^n\S*\s*(de )?venda$/.test(x);
+  const isExtra = (x: string) => x === "sku" || x.startsWith("metragem") || x.includes("pedido g3");
+  const hi = rows.findIndex((r) => r.map(norm).some(isId) && r.map(norm).some(isExtra));
   if (hi < 0) return [];
   const h = (rows[hi] ?? []).map(norm);
+  const compact = !h.includes("sku");
   const ix = (...names: string[]) => h.findIndex((x) => names.some((n) => x === n || x.startsWith(n)));
   const c = {
-    nf: ix("nf-e saida", "nfe saida"), nfd: ix("nf-e devolucao", "nfe devolucao"), g3: ix("pedido g3"),
-    status: ix("status venda"), refund: ix("valor estornado"), id: h.indexOf("venda"), date: ix("data"), month: ix("mes"), year: ix("ano", "year", "exercicio"),
+    nf: ix("nf-e saida", "nfe saida"), nfd: ix("nf-e devolucao", "nfe devolucao"), g3: h.findIndex((x) => x.includes("pedido g3")),
+    status: ix("status venda"), refund: ix("valor estornado"), id: h.findIndex(isId), date: ix("data"), month: ix("mes"), year: ix("ano", "year", "exercicio"),
     plat: ix("plataforma"), purpose: ix("finalidade"), dest: ix("destino"), sku: h.indexOf("sku"), qty: ix("lance"),
     gross: ix("venda bruta"), disc: ix("descontos"), fee: ix("tarifa"), ship: ix("envio"), bonus: ix("bonificacao"),
-    meters: ix("metro real"), totalG3: ix("total g3"), stock: ix("gordura", "estoque"), rep: ix("recompra"),
+    meters: ix("metro real", "metragem"), totalG3: ix("total g3"), stock: ix("gordura", "estoque"), rep: ix("recompra"),
   };
   const at = (r: unknown[], i: number) => (i >= 0 ? r[i] : undefined);
   const out: InternalRow[] = [];
@@ -70,7 +75,7 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
       purpose: str(at(r, c.purpose)), state: toUF(str(at(r, c.dest))), quantity: num(at(r, c.qty)) || 1,
       gross: num(at(r, c.gross)), discounts: abs(at(r, c.disc)), platform_fees: abs(at(r, c.fee)),
       shipping_fees: abs(at(r, c.ship)), bonuses: num(at(r, c.bonus)), total_meters: num(at(r, c.meters)),
-      g3_cost: g3 ? abs(g3) : null, stock_source: stockOf(at(r, c.stock)), is_repeat_customer: yes(at(r, c.rep)),
+      g3_cost: g3 ? abs(g3) : null, stock_source: stockOf(at(r, c.stock)), is_repeat_customer: yes(at(r, c.rep)), compact,
     });
   }
   return out;
@@ -99,11 +104,20 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
   const seen = new Set<string>();
   for (const r of rows) {
     const cands = (byId.get(r.external_id) ?? []).filter((e) => !r.channel || e.channel === r.channel);
-    const e = cands.find((x) => x.sku === r.sku) ?? (cands.length === 1 ? cands[0] : undefined);
+    const e = cands.find((x) => x.sku === r.sku) ?? (cands.length === 1 || r.compact ? cands[0] : undefined);
     const extra = {
       invoice_number: r.invoice_number, cancel_invoice_number: r.cancel_invoice_number, internal_order_id: r.internal_order_id,
       total_meters: r.total_meters, g3_cost: r.g3_cost, stock_source: r.stock_source, is_repeat_customer: r.is_repeat_customer, purpose: r.purpose,
     };
+    if (r.compact) {
+      if (!e || seen.has(e.order_key)) continue;
+      seen.add(e.order_key);
+      const add: Record<string, unknown> = { order_key: e.order_key, channel: e.channel, external_id: e.external_id };
+      if (r.internal_order_id) add.internal_order_id = r.internal_order_id;
+      if (r.total_meters) add.total_meters = r.total_meters;
+      updates.push(add);
+      continue;
+    }
     if (e) {
       if (seen.has(e.order_key)) continue;
       seen.add(e.order_key);

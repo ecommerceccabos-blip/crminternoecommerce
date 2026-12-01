@@ -32,3 +32,12 @@ describe("planilha interna", () => {
     expect(rows[0]).toMatchObject({ external_id: "2000015826576379", sale_date: "2023-11-02T18:13:00-03:00" });
   });
 });
+
+describe("planilha de complemento (3 colunas)", () => {
+  it("localiza a venda e só acrescenta metragem e Pedido G3", () => {
+    const rows = parseInternalRows([["N.º de venda", "METRAGEM", "N° Pedido G3"], ["2000015826576379", 25, "G3-77"], ["999", 5, "X"]]);
+    const plan = planInternal(rows, [{ order_key: "k1", external_id: "2000015826576379", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 100 }]);
+    expect(plan.inserts).toHaveLength(0);
+    expect(plan.updates).toEqual([{ order_key: "k1", channel: "mercadolivre", external_id: "2000015826576379", internal_order_id: "G3-77", total_meters: 25 }]);
+  });
+});

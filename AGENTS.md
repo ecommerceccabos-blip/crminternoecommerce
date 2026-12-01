@@ -28,3 +28,4 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+- Compact complement sheet (sale id + METRAGEM + Pedido G3, no SKU) only updates existing orders with those two fields, never inserts; avoids creating fake sales.
