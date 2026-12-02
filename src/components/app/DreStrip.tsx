@@ -1,27 +1,62 @@
-import { fmtBRL, fmtNum, fmtPct, type Dre } from "@/lib/finance";
+import { useEffect, useState } from "react";
+import { fmtBRL, fmtNum, fmtPct, type Dre, type Order } from "@/lib/finance";
 
-export function DreStrip({ dre }: { dre: Dre }) {
-  const items: [string, string, string?][] = [
-    ["Faturamento Bruto", fmtBRL(dre.gross)],
-    ["Ticket Médio", fmtBRL(dre.ticket)],
-    ["Vendas Totais", fmtNum(dre.salesCount)],
-    ["Fat. Líquido de Vendas", fmtBRL(dre.net), `Cancelamentos ${fmtBRL(dre.refunds)}`],
-    ["Deduções Operacionais", `− ${fmtBRL(dre.deductions)}`],
-    ["Bonificações", `+ ${fmtBRL(dre.bonuses)}`],
-    ["Custo G3 (CMV)", `− ${fmtBRL(dre.cmv)}`],
-    ["Publicidade (ADS)", `− ${fmtBRL(dre.ads)}`],
-    ["Lucro Final", fmtBRL(dre.profit), `Margem ${fmtPct(dre.margin)}`],
+function Cell({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: string }) {
+  return (
+    <div className="bg-card px-3 py-2.5">
+      <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className={`tabular mt-0.5 text-base font-semibold ${tone ?? ""}`}>{value}</div>
+      {sub && <div className="tabular text-xs text-muted-foreground">{sub}</div>}
+    </div>
+  );
+}
+
+function Goal({ gross, goalKey }: { gross: number; goalKey: string }) {
+  const [goal, setGoal] = useState(0);
+  useEffect(() => { setGoal(Number(localStorage.getItem(`meta:${goalKey}`) ?? 0)); }, [goalKey]);
+  const save = (v: string) => { const n = Number(v.replace(/\./g, "").replace(",", ".")) || 0; setGoal(n); localStorage.setItem(`meta:${goalKey}`, String(n)); };
+  const pct = goal > 0 ? gross / goal : 0;
+  const left = Math.max(goal - gross, 0);
+  return (
+    <div className="bg-accent px-3 py-2.5">
+      <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Meta Mensal</div>
+      <input aria-label="Meta Mensal" defaultValue={goal || ""} key={`${goalKey}-${goal}`} onBlur={(e) => save(e.target.value)} placeholder="Definir meta (R$)"
+        className="tabular mt-0.5 w-full rounded border bg-card px-1.5 py-0.5 text-sm" />
+      {goal > 0 && <>
+        <div className="mt-1 h-1.5 overflow-hidden rounded bg-border"><div className="h-full bg-primary" style={{ width: `${Math.min(pct * 100, 100)}%` }} /></div>
+        <div className="tabular mt-1 text-xs">{fmtPct(pct)} atingido · {left > 0 ? `faltam ${fmtBRL(left)}` : "meta batida"}</div>
+      </>}
+    </div>
+  );
+}
+
+export function DreStrip({ dre, orders, goalKey }: { dre: Dre; orders: Order[]; goalKey?: string }) {
+  let taxas = 0, fretes = 0, cupons = 0;
+  for (const o of orders) {
+    taxas += Number(o.platform_fees) + Number(o.other_fees);
+    fretes += Number(o.shipping_fees) + Number(o.reverse_shipping);
+    cupons += Number(o.discounts ?? 0);
+  }
+  const second: [string, string, string?, string?][] = [
+    ["Custos com Taxas", `− ${fmtBRL(taxas)}`],
+    ["Custos com Fretes", `− ${fmtBRL(fretes)}`],
+    ["Desconto Cupons", `− ${fmtBRL(cupons)}`],
+    ["Bônus nas Vendas", `+ ${fmtBRL(dre.bonuses)}`],
+    ["Cancelamento", `− ${fmtBRL(dre.refunds)}`],
+    ["Integração G3", `− ${fmtBRL(dre.cmv)}`],
+    ["ADS", `− ${fmtBRL(dre.ads)}`],
+    ["Gordura", fmtBRL(dre.profit), `Margem ${fmtPct(dre.margin)}`, dre.profit < 0 ? "text-destructive" : "text-positive"],
   ];
   return (
     <div className="space-y-2">
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-3 lg:grid-cols-9">
-        {items.map(([label, value, sub], i) => (
-          <div key={label} className={`bg-card px-3 py-2.5 ${i === items.length - 1 ? "bg-accent" : ""}`}>
-            <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
-            <div className={`tabular mt-0.5 text-base font-semibold ${i === items.length - 1 ? (dre.profit < 0 ? "text-destructive" : "text-positive") : ""}`}>{value}</div>
-            {sub && <div className="tabular text-xs text-muted-foreground">{sub}</div>}
-          </div>
-        ))}
+      <div className={`grid grid-cols-2 gap-px overflow-hidden rounded-md border bg-border ${goalKey ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
+        <Cell label="Faturamento Bruto" value={fmtBRL(dre.gross)} />
+        <Cell label="Ticket Médio Bruto" value={fmtBRL(dre.ticket)} />
+        <Cell label="Nº de Vendas Bruto" value={fmtNum(dre.salesCount)} />
+        {goalKey && <Goal gross={dre.gross} goalKey={goalKey} />}
+      </div>
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-4 lg:grid-cols-8">
+        {second.map(([l, v, s, t]) => <Cell key={l} label={l} value={v} sub={s} tone={t} />)}
       </div>
       {dre.missingCostSkus.length > 0 && (
         <p className="text-xs text-destructive">

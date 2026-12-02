@@ -98,7 +98,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
           : <Input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="w-44" />}
         {loading && <span className="text-sm text-muted-foreground">Carregando…</span>}
       </div>
-      <DreStrip dre={dre} />
+      <DreStrip dre={dre} orders={orders} goalKey={yearly ? undefined : month} />
       {!loading && orders.length === 0 && <p className="text-sm text-muted-foreground">{yearly ? "Nenhuma venda neste ano." : "Nenhuma venda neste mês."} Importe planilhas ou lance uma venda manual.</p>}
       {yearly && (
         <Panel title="Total de Vendas por Mês">

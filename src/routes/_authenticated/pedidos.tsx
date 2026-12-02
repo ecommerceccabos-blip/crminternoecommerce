@@ -39,7 +39,7 @@ function Pedidos() {
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold">Pedidos</h1>
-      <DreStrip dre={fdre} />
+      <DreStrip dre={fdre} orders={filtered} />
       {fdre !== dre && <p className="text-xs text-muted-foreground">Com filtros ativos, o ADS do período não é descontado.</p>}
       <div className="flex flex-wrap items-center gap-2">
         <Input placeholder="Buscar ID, cliente, CPF/CNPJ, SKU, NF-e ou Pedido G3" value={q} onChange={(e) => setQ(e.target.value)} className="w-72" />
