@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { fmtBRL, fmtNum, fmtPct, type Dre, type Order } from "@/lib/finance";
 
-function Cell({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: string }) {
+function Cell({ label, value, sub, tone }: { label: string; value: string; sub?: string | undefined; tone?: string | undefined }) {
   return (
     <div className="bg-card px-3 py-2.5">
       <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
@@ -30,7 +30,7 @@ function Goal({ gross, goalKey }: { gross: number; goalKey: string }) {
   );
 }
 
-export function DreStrip({ dre, orders, goalKey }: { dre: Dre; orders: Order[]; goalKey?: string }) {
+export function DreStrip({ dre, orders, goalKey }: { dre: Dre; orders: Order[]; goalKey?: string | undefined }) {
   let taxas = 0, fretes = 0, cupons = 0;
   for (const o of orders) {
     taxas += Number(o.platform_fees) + Number(o.other_fees);
