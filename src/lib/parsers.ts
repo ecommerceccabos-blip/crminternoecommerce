@@ -37,6 +37,23 @@ const PT_MONTHS: Record<string, string> = {
   julho: "07", agosto: "08", setembro: "09", outubro: "10", novembro: "11", dezembro: "12",
 };
 
+const MON3: Record<string, number> = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
+
+/**
+ * Datas com mês por nome, com ou sem dia da semana e hora:
+ * "sábado, 20 de janeiro de 2024", "30 jan 2024 20h58.", "2 nov 18:13 hs", "12 de novembro de 2026 10:59 hs."
+ * O dia da semana é ignorado (recalculado pela data). Ano ausente usa `year` ou o ano atual.
+ */
+export function parsePtDate(v: unknown, year?: unknown): string | null {
+  const s = String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const m = s.match(/(\d{1,2})\s*(?:de\s+)?([a-z]{3})[a-z]*\.?(?:[\s,/-]*(?:de\s+)?(\d{4}))?(?:\D+?(\d{1,2})\s*[:h]\s*(\d{2})?)?/);
+  const mon = m ? MON3[m[2]!] : undefined;
+  if (!m || !mon) return null;
+  const y = Number(m[3] || String(year ?? "").match(/\d{4}/)?.[0] || new Date().getFullYear());
+  const hh = Math.min(23, +(m[4] ?? 0)), mm = Math.min(59, +(m[5] ?? 0));
+  return `${y}-${p(mon)}-${p(+m[1]!)}T${p(hh)}:${p(mm)}:00-03:00`;
+}
+
 /** Accepts "12 de novembro de 2026 10:59 hs.", "2026-11-08 10:22", "08/11/2026 10:22" or an Excel serial. */
 export function parseDate(v: unknown): string {
   if (typeof v === "number") {
@@ -44,9 +61,9 @@ export function parseDate(v: unknown): string {
     return `${d.y}-${p(d.m)}-${p(d.d)}T${p(d.H)}:${p(d.M)}:00-03:00`;
   }
   const s = str(v);
-  let m = s.match(/(\d{1,2}) de ([a-zç]+) de (\d{4})(?:\D+(\d{1,2}):(\d{2}))?/i);
-  if (m) return `${m[3]}-${PT_MONTHS[(m[2] ?? "").toLowerCase()] ?? "01"}-${p(+(m[1] ?? 1))}T${p(+(m[4] ?? 0))}:${m[5] ?? "00"}:00-03:00`;
-  m = s.match(/(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+  const pt = parsePtDate(s);
+  if (pt) return pt;
+  let m = s.match(/(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
   if (m) return `${m[1]}-${m[2]}-${m[3]}T${m[4] ?? "00"}:${m[5] ?? "00"}:00-03:00`;
   m = s.match(/(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?/);
   if (m) return `${m[3]}-${m[2]}-${m[1]}T${m[4] ?? "00"}:${m[5] ?? "00"}:00-03:00`;

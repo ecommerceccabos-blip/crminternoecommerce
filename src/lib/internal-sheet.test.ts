@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { parseDate } from "./parsers";
 import { parseInternalRows, planInternal, splitSaleCell } from "./internal-sheet";
 
 const H = ["NF-e Saída", "NF-e Devolução", "PEDIDO G3", "Status Venda", "Valor Estornado", "VENDA", "Mês", "DIA DA SEMANA", "PLATAFORMA", "FINALIDADE", "DESTINO", "SKU", "LANCE", "VENDA BRUTA", "DESCONTOS", "TARIFA", "ENVIO", "BONIFICAÇÃO", "LIQUÍDO", "METRO REAL", "TOTAL G3", "GORDURA", "Full", "Recompra"];
@@ -47,5 +48,11 @@ describe("modelo novo da planilha manual", () => {
     const rows = parseInternalRows([["NF-e", "PEDIDO", "ID DA VENDA", "CLIENTE", "DOCUMENTO", "CIDADE", "SKU", "CUPONS", "CUSTOS ENVIO", "BÔNUS", "METRO G3", "STATUS DO PEDIDO", "ESTORNO"],
       ["N1", "P1", "777", "Ana", "123.456.789-01", "Campinas", "A", 4, 6, 2, 12, "Cancelado", 50]]);
     expect(rows[0]).toMatchObject({ external_id: "777", invoice_number: "N1", internal_order_id: "P1", buyer_name: "Ana", document: "123.456.789-01", city: "Campinas", discounts: 4, shipping_fees: 6, bonuses: 2, total_meters: 12, is_cancelled: true, refunds: 50 });
+  });
+  it("reconhece dia da semana, mês por extenso ou abreviado, ano e hora com h", () => {
+    expect(parseDate("sábado, 20 de janeiro de 2024")).toBe("2024-01-20T00:00:00-03:00");
+    expect(parseDate("30 jan 2024 20h58.")).toBe("2024-01-30T20:58:00-03:00");
+    expect(splitSaleCell("Venda #2000005466506489 29 fev 2024 15h48.")).toEqual({ id: "2000005466506489", date: "2024-02-29T15:48:00-03:00" });
+    expect(splitSaleCell("#2000015826576379 segunda-feira, 2 de novembro de 2024 18:13 hs")).toEqual({ id: "2000015826576379", date: "2024-11-02T18:13:00-03:00" });
   });
 });

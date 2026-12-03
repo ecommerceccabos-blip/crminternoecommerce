@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import { docType, type OrderInput } from "./finance";
-import { isCancelledStatus, num, parseDate, toUF } from "./parsers";
+import { isCancelledStatus, num, parseDate, parsePtDate, toUF } from "./parsers";
 
 /** One line of the Ccabos internal control sheet (complemento). */
 export type InternalRow = {
@@ -18,19 +18,13 @@ export type InternalRow = {
 const norm = (v: unknown) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase().replace(/\s+/g, " ");
 const str = (v: unknown) => (v == null ? "" : String(v).trim());
 const abs = (v: unknown) => Math.abs(num(v));
-const MON: Record<string, number> = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
-const pad = (n: number) => String(n).padStart(2, "0");
 
 /** "#2000015826576379 #48410047384 2 nov 18:13 hs" + ano -> id limpo e data ISO. */
 export function splitSaleCell(v: unknown, year?: unknown): { id: string; date: string | null } {
   const s = str(v);
   const id = (s.match(/\d{6,}/)?.[0] ?? s.replace(/\.0+$/, "")).trim();
   const rest = s.replace(/#?\d{6,}/g, " ");
-  const m = norm(rest).match(/(\d{1,2})\s*(?:de\s+)?([a-z]{3})[a-z]*\.?(?:\s*(?:de\s+)?(\d{4}))?(?:\D+(\d{1,2}):(\d{2}))?/);
-  const mon = m ? MON[m[2]!] : undefined;
-  if (!m || !mon) return { id, date: null };
-  const y = Number(m[3] || String(year ?? "").match(/\d{4}/)?.[0] || new Date().getFullYear());
-  return { id, date: `${y}-${pad(mon)}-${pad(+m[1]!)}T${pad(+(m[4] ?? 0))}:${m[5] ?? "00"}:00-03:00` };
+  return { id, date: parsePtDate(rest, year) };
 }
 
 export function channelOf(v: unknown): InternalRow["channel"] {
