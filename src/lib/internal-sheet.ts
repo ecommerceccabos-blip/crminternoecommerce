@@ -10,6 +10,7 @@ export type InternalRow = {
   purpose: string; state: string; quantity: number; gross: number; discounts: number;
   platform_fees: number; shipping_fees: number; bonuses: number; total_meters: number;
   g3_cost: number | null; stock_source: "full" | "ccabos"; is_repeat_customer: boolean;
+  buyer_name: string; document: string; city: string;
   /** Planilha de complemento (N.º de venda + METRAGEM + N° Pedido G3): só localiza e acrescenta. */
   compact?: boolean;
 };
@@ -43,19 +44,22 @@ export const stockOf = (v: unknown): "full" | "ccabos" => (/full/.test(norm(v)) 
 export const yes = (v: unknown) => v === true || /^(sim|s|x|yes|1|true|recompra)$/.test(norm(v));
 
 export function parseInternalRows(rows: unknown[][]): InternalRow[] {
-  const isId = (x: string) => x === "venda" || /^n\S*\s*(de )?venda$/.test(x);
+  const isId = (x: string) => x === "venda" || x === "id da venda" || /^n\S*\s*(de )?venda$/.test(x);
   const isExtra = (x: string) => x === "sku" || x.startsWith("metragem") || x.includes("pedido g3");
   const hi = rows.findIndex((r) => r.map(norm).some(isId) && r.map(norm).some(isExtra));
   if (hi < 0) return [];
   const h = (rows[hi] ?? []).map(norm);
   const compact = !h.includes("sku");
+  const first = (...is: number[]) => is.find((i) => i >= 0) ?? -1;
   const ix = (...names: string[]) => h.findIndex((x) => names.some((n) => x === n || x.startsWith(n)));
   const c = {
-    nf: ix("nf-e saida", "nfe saida"), nfd: ix("nf-e devolucao", "nfe devolucao"), g3: h.findIndex((x) => x.includes("pedido g3")),
-    status: ix("status venda"), refund: ix("valor estornado"), id: h.findIndex(isId), date: ix("data"), month: ix("mes"), year: ix("ano", "year", "exercicio"),
+    nf: first(ix("nf-e saida", "nfe saida"), h.findIndex((x) => x === "nf-e" || x === "nfe")), nfd: ix("nf-e devolucao", "nfe devolucao"),
+    g3: first(h.findIndex((x) => x.includes("pedido g3")), h.indexOf("pedido")),
+    status: ix("status"), refund: ix("valor estornado", "estorno"),
+    client: ix("cliente"), doc: ix("documento"), city: ix("cidade"), id: h.findIndex(isId), date: ix("data"), month: ix("mes"), year: ix("ano", "year", "exercicio"),
     plat: ix("plataforma"), purpose: ix("finalidade"), dest: ix("destino"), sku: h.indexOf("sku"), qty: ix("lance"),
-    gross: ix("venda bruta"), disc: ix("descontos"), fee: ix("tarifa"), ship: ix("envio"), bonus: ix("bonificacao"),
-    meters: ix("metro real", "metragem"), totalG3: ix("total g3"), stock: ix("gordura", "estoque"), rep: ix("recompra"),
+    gross: ix("venda bruta"), disc: ix("descontos", "cupons"), fee: ix("tarifa"), ship: ix("envio", "custos envio"), bonus: ix("bonificacao", "bonus"),
+    meters: ix("metro real", "metro g3", "metragem"), totalG3: ix("total g3"), stock: h.findIndex((x) => x === "full" || x.endsWith(" full")), rep: ix("recompra"),
   };
   const at = (r: unknown[], i: number) => (i >= 0 ? r[i] : undefined);
   const out: InternalRow[] = [];
@@ -76,6 +80,7 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
       gross: num(at(r, c.gross)), discounts: abs(at(r, c.disc)), platform_fees: abs(at(r, c.fee)),
       shipping_fees: abs(at(r, c.ship)), bonuses: num(at(r, c.bonus)), total_meters: num(at(r, c.meters)),
       g3_cost: g3 ? abs(g3) : null, stock_source: stockOf(at(r, c.stock)), is_repeat_customer: yes(at(r, c.rep)), compact,
+      buyer_name: str(at(r, c.client)), document: str(at(r, c.doc)), city: str(at(r, c.city)),
     });
   }
   return out;
@@ -140,7 +145,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         status: r.status || "Concluída", is_cancelled: r.is_cancelled, sku: r.sku, title: "", quantity: r.quantity,
         gross: r.gross, platform_fees: r.platform_fees, shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,
         bonuses: r.bonuses, refunds: r.is_cancelled ? r.refunds || r.gross : r.refunds, discounts: r.discounts,
-        is_ad_sale: false, buyer_name: "", document: "", doc_type: docType(""), city: "", state: r.state, cep: "", ...extra,
+        is_ad_sale: false, buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...extra,
       });
     }
   }

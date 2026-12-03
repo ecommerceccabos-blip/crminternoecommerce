@@ -38,6 +38,7 @@ function Importar() {
         const { error } = await supabase.from("orders").upsert(chunk, { onConflict: "order_key" });
         if (error) throw error;
       }
+      await supabase.rpc("recompute_repeat_customers");
       setResults((r) => [{ ...plan, file: file.name, total: rows.length }, ...r]);
       toast.success(`${file.name}: ${plan.created} novas, ${plan.cancelled} cancelamentos`);
       qc.invalidateQueries({ queryKey: ["orders"] });
@@ -69,6 +70,7 @@ function Importar() {
           if (error) throw error;
         }
       }
+      await supabase.rpc("recompute_repeat_customers");
       setResults((r) => [{ toWrite: [], file: file.name, total: rows.length, created: plan.inserts.length, cancelled: plan.cancelled, updated: plan.updates.length, skipped: rows.length - plan.inserts.length - plan.updates.length }, ...r]);
       toast.success(`${file.name}: ${plan.updates.length} complementadas, ${plan.inserts.length} novas`);
       qc.invalidateQueries({ queryKey: ["orders"] });

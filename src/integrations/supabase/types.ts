@@ -188,6 +188,10 @@ export type Database = {
     }
     Functions: {
       is_staff: { Args: Record<PropertyKey, never>; Returns: boolean }
+      recompute_repeat_customers: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
     }
     Enums: {
       [_ in never]: never
