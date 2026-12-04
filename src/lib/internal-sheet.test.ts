@@ -22,6 +22,11 @@ describe("planilha interna", () => {
     expect(plan.updates[0]).toMatchObject({ order_key: "mercadolivre|100|A", is_cancelled: true, refunds: 30, cancel_invoice_number: "99", g3_cost: 20 });
     expect(plan.cancelled).toBe(1);
   });
+  it("atualiza a data de uma venda existente quando a planilha traz a data", () => {
+    const rows = parseInternalRows([["VENDA", "SKU", "PLATAFORMA"], ["100001 30 jan 2024 20h58.", "A", "Mercado Livre"]]);
+    const plan = planInternal(rows, [{ order_key: "mercadolivre|100001|A", external_id: "100001", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 }]);
+    expect(plan.updates[0]).toMatchObject({ order_key: "mercadolivre|100001|A", sale_date: "2024-01-30T20:58:00-03:00" });
+  });
   it("cria venda que não existe no sistema", () => {
     const rows = parseInternalRows([H, ["1", "", "", "", "", "555", "", "", "", "", "MG", "X", 2, 80, 0, 0, 0, 0, 80, 20, 30, 0, "", ""]]);
     const plan = planInternal(rows, []);

@@ -125,6 +125,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       const isC = e.is_cancelled || r.is_cancelled;
       updates.push({
         order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...extra, is_cancelled: isC,
+        ...(r.sale_date ? { sale_date: r.sale_date } : {}),
         status: becomesCancelled ? r.status || "Cancelado" : e.status,
         refunds: becomesCancelled ? r.refunds || Number(e.gross) : Number(e.refunds),
       });
