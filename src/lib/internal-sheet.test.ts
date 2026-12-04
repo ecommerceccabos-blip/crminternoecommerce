@@ -61,3 +61,10 @@ describe("modelo novo da planilha manual", () => {
     expect(splitSaleCell("#2000015826576379 segunda-feira, 2 de novembro de 2024 18:13 hs")).toEqual({ id: "2000015826576379", date: "2024-11-02T18:13:00-03:00" });
   });
 });
+
+describe("campos da estrutura oficial", () => {
+  it("LANCE e a metragem, METRO G3 e custo por metro e origem publicidade marca ADS", () => {
+    const rows = parseInternalRows([["ID DA VENDA", "SKU", "LANCE", "VENDA BRUTA", "METRO G3", "ORIGEM DA VENDA", "REGIÃO"], ["9", "A", 500, 1000, 1.2, "Publicidade", "SP"]]);
+    expect(rows[0]).toMatchObject({ total_meters: 500, quantity: 1, g3_cost: 600, is_ad_sale: true, state: "SP" });
+  });
+});

@@ -10,7 +10,7 @@ export type InternalRow = {
   purpose: string; state: string; quantity: number; gross: number; discounts: number;
   platform_fees: number; shipping_fees: number; bonuses: number; total_meters: number;
   g3_cost: number | null; stock_source: "full" | "ccabos"; is_repeat_customer: boolean;
-  buyer_name: string; document: string; city: string;
+  buyer_name: string; document: string; city: string; is_ad_sale: boolean | null;
   /** Planilha de complemento (N.º de venda + METRAGEM + N° Pedido G3): só localiza e acrescenta. */
   compact?: boolean;
 };
@@ -51,9 +51,9 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
     g3: first(h.findIndex((x) => x.includes("pedido g3")), h.indexOf("pedido")),
     status: ix("status"), refund: ix("valor estornado", "estorno"),
     client: ix("cliente"), doc: ix("documento"), city: ix("cidade"), id: h.findIndex(isId), date: ix("data"), month: ix("mes"), year: ix("ano", "year", "exercicio"),
-    plat: ix("plataforma"), purpose: ix("finalidade"), dest: ix("destino"), sku: h.indexOf("sku"), qty: ix("lance"),
+    plat: ix("plataforma"), origin: ix("origem"), unitG3: h.findIndex((x) => x === "metro g3"), purpose: ix("finalidade"), dest: ix("destino", "regiao", "uf"), sku: h.indexOf("sku"), qty: ix("lance"),
     gross: ix("venda bruta"), disc: ix("descontos", "cupons"), fee: ix("tarifa"), ship: ix("envio", "custos envio"), bonus: ix("bonificacao", "bonus"),
-    meters: ix("metro real", "metro g3", "metragem"), totalG3: ix("total g3"), stock: h.findIndex((x) => x === "full" || x.endsWith(" full")), rep: ix("recompra"),
+    meters: ix("metro real", "metragem"), totalG3: ix("total g3"), stock: h.findIndex((x) => x === "full" || x.endsWith(" full")), rep: ix("recompra"),
   };
   const at = (r: unknown[], i: number) => (i >= 0 ? r[i] : undefined);
   const out: InternalRow[] = [];
@@ -64,16 +64,22 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
     const status = str(at(r, c.status));
     const nfd = str(at(r, c.nfd));
     const dateRaw = at(r, c.date) ?? at(r, c.month);
-    const g3 = str(at(r, c.totalG3));
+    // LANCE = metragem vendida; METRO G3 = custo por metro (TOTAL G3 = METRO G3 x LANCE).
+    const lance = num(at(r, c.qty));
+    const meters = c.meters >= 0 ? num(at(r, c.meters)) : lance;
+    const unit = abs(at(r, c.unitG3));
+    const g3Raw = str(at(r, c.totalG3));
+    const g3 = g3Raw ? abs(g3Raw) : unit && meters ? Math.round(unit * meters * 100) / 100 : null;
+    const origin = norm(at(r, c.origin));
     out.push({
       external_id: id, sku: str(at(r, c.sku)), channel: channelOf(at(r, c.plat)),
       invoice_number: str(at(r, c.nf)), cancel_invoice_number: nfd, internal_order_id: str(at(r, c.g3)),
       status, is_cancelled: isCancelledStatus(status) || !!nfd, refunds: abs(at(r, c.refund)),
       sale_date: cell.date ?? (dateRaw !== undefined && str(dateRaw) ? parseDate(dateRaw) : null),
-      purpose: str(at(r, c.purpose)), state: toUF(str(at(r, c.dest))), quantity: num(at(r, c.qty)) || 1,
+      purpose: str(at(r, c.purpose)), state: toUF(str(at(r, c.dest))), quantity: c.meters >= 0 ? lance || 1 : 1,
       gross: num(at(r, c.gross)), discounts: abs(at(r, c.disc)), platform_fees: abs(at(r, c.fee)),
-      shipping_fees: abs(at(r, c.ship)), bonuses: num(at(r, c.bonus)), total_meters: num(at(r, c.meters)),
-      g3_cost: g3 ? abs(g3) : null, stock_source: stockOf(at(r, c.stock)), is_repeat_customer: yes(at(r, c.rep)), compact,
+      shipping_fees: abs(at(r, c.ship)), bonuses: num(at(r, c.bonus)), total_meters: meters,
+      g3_cost: g3, is_ad_sale: c.origin >= 0 ? /public|ads|anunc|patroc/.test(origin) : null, stock_source: stockOf(at(r, c.stock)), is_repeat_customer: yes(at(r, c.rep)), compact,
       buyer_name: str(at(r, c.client)), document: str(at(r, c.doc)), city: str(at(r, c.city)),
     });
   }
@@ -107,6 +113,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     const extra = {
       invoice_number: r.invoice_number, cancel_invoice_number: r.cancel_invoice_number, internal_order_id: r.internal_order_id,
       total_meters: r.total_meters, g3_cost: r.g3_cost, stock_source: r.stock_source, is_repeat_customer: r.is_repeat_customer, purpose: r.purpose,
+      ...(r.is_ad_sale !== null ? { is_ad_sale: r.is_ad_sale } : {}),
     };
     if (r.compact) {
       if (!e || seen.has(e.order_key)) continue;
@@ -140,7 +147,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         status: r.status || "Concluída", is_cancelled: r.is_cancelled, sku: r.sku, title: "", quantity: r.quantity,
         gross: r.gross, platform_fees: r.platform_fees, shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,
         bonuses: r.bonuses, refunds: r.is_cancelled ? r.refunds || r.gross : r.refunds, discounts: r.discounts,
-        is_ad_sale: false, buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...extra,
+        buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...extra, is_ad_sale: !!r.is_ad_sale,
       });
     }
   }
