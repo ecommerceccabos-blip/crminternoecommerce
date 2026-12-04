@@ -34,6 +34,11 @@ function Pedidos() {
         o.internal_order_id.toLowerCase().includes(s)),
     );
   }, [orders, q, channel, status]);
+  const pkgCount = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const o of orders) { const k = `${o.channel}|${o.external_id}`; m.set(k, (m.get(k) ?? 0) + 1); }
+    return m;
+  }, [orders]);
   const fdre = useMemo(() => (filtered.length === orders.length ? dre : computeDre(filtered, costs, 0)), [filtered, orders, costs, dre]);
 
   return (
@@ -71,7 +76,8 @@ function Pedidos() {
                 <tr key={o.id} onClick={() => setOpen(o)} className="cursor-pointer border-t hover:bg-muted/60">
                   <td className="whitespace-nowrap px-2 py-1.5">{fmtDate(o.sale_date)}</td>
                   <td className="px-2">{CHANNEL_LABEL[o.channel]}</td>
-                  <td className="px-2 font-mono text-xs">{o.external_id}</td>
+                  <td className="whitespace-nowrap px-2 font-mono text-xs">{o.external_id}{(pkgCount.get(`${o.channel}|${o.external_id}`) ?? 1) > 1 && (
+                    <span className="ml-1.5 rounded bg-accent px-1.5 py-0.5 font-sans text-[10px] text-accent-foreground">{pkgCount.get(`${o.channel}|${o.external_id}`)} pacotes</span>)}</td>
                   <td className={`max-w-36 truncate px-2 ${o.is_cancelled ? "text-destructive" : ""}`} title={o.status}>{o.status}</td>
                   <td className="px-2 font-mono text-xs">{o.sku}</td>
                   <td className="max-w-64 truncate px-2" title={o.title}>{o.title}</td>
