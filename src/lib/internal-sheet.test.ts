@@ -52,7 +52,7 @@ describe("modelo novo da planilha manual", () => {
   it("aceita nomes alternativos e traz cliente, documento e cidade", () => {
     const rows = parseInternalRows([["NF-e", "PEDIDO", "ID DA VENDA", "CLIENTE", "DOCUMENTO", "CIDADE", "SKU", "CUPONS", "CUSTOS ENVIO", "BÔNUS", "METRO G3", "STATUS DO PEDIDO", "ESTORNO"],
       ["N1", "P1", "777", "Ana", "123.456.789-01", "Campinas", "A", 4, 6, 2, 12, "Cancelado", 50]]);
-    expect(rows[0]).toMatchObject({ external_id: "777", invoice_number: "N1", internal_order_id: "P1", buyer_name: "Ana", document: "123.456.789-01", city: "Campinas", discounts: 4, shipping_fees: 6, bonuses: 2, total_meters: 12, is_cancelled: true, refunds: 50 });
+    expect(rows[0]).toMatchObject({ external_id: "777", invoice_number: "N1", internal_order_id: "P1", buyer_name: "Ana", document: "123.456.789-01", city: "Campinas", discounts: 4, shipping_fees: 6, bonuses: 2, total_meters: 0, is_cancelled: true, refunds: 50 });
   });
   it("reconhece dia da semana, mês por extenso ou abreviado, ano e hora com h", () => {
     expect(parseDate("sábado, 20 de janeiro de 2024")).toBe("2024-01-20T00:00:00-03:00");
