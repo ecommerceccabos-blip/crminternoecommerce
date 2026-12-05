@@ -66,7 +66,7 @@ function Pedidos() {
       <div className="overflow-x-auto rounded-md border bg-card">
         <table className="tabular w-full text-sm">
           <thead className="bg-muted text-left text-xs text-muted-foreground">
-            <tr>{["Data", "Canal", "ID", "Status", "SKU", "Produto", "Cliente", "NF-e", "Estoque", "Recompra", "UF", "Qtd", "Bruto", "Deduções", "Lucro"].map((h) => <th key={h} className="px-2 py-2 font-medium">{h}</th>)}</tr>
+            <tr>{["Data", "Canal", "ID", "Status", "SKU", "Produto", "Cliente", "Documento", "Cidade", "UF", "NF-e", "NF-e Devolução", "Pedido G3", "Estoque", "Origem", "Recompra", "Lance (m)", "Qtd", "Bruto", "Tarifa", "Cupons", "Envio", "Bônus", "Estorno", "Total G3", "Deduções", "Lucro"].map((h) => <th key={h} className="px-2 py-2 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody>
             {filtered.map((o) => {
@@ -82,12 +82,24 @@ function Pedidos() {
                   <td className="px-2 font-mono text-xs">{o.sku}</td>
                   <td className="max-w-64 truncate px-2" title={o.title}>{o.title}</td>
                   <td className="max-w-40 truncate px-2" title={o.buyer_name}>{o.buyer_name}</td>
-                  <td className="px-2 font-mono text-xs">{o.invoice_number}</td>
-                  <td className="px-2">{o.stock_source === "full" ? "Full" : "Ccabos"}</td>
-                  <td className="px-2">{o.is_repeat_customer ? "Sim" : ""}</td>
+                  <td className="whitespace-nowrap px-2 font-mono text-xs">{o.document}{o.doc_type ? ` (${o.doc_type})` : ""}</td>
+                  <td className="max-w-32 truncate px-2" title={o.city}>{o.city}</td>
                   <td className="px-2">{o.state}</td>
+                  <td className="px-2 font-mono text-xs">{o.invoice_number}</td>
+                  <td className="px-2 font-mono text-xs">{o.cancel_invoice_number}</td>
+                  <td className="px-2 font-mono text-xs">{o.internal_order_id}</td>
+                  <td className="px-2">{o.stock_source === "full" ? "Full" : "Ccabos"}</td>
+                  <td className="px-2">{o.is_ad_sale ? "Publicidade" : "Orgânica"}</td>
+                  <td className="px-2">{o.is_repeat_customer ? "Sim" : ""}</td>
+                  <td className="px-2 text-right">{Number(o.total_meters) || ""}</td>
                   <td className="px-2 text-right">{Number(o.quantity)}</td>
-                  <td className="px-2 text-right">{fmtBRL(Number(o.gross))}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{fmtBRL(Number(o.gross))}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{fmtBRL(Number(o.platform_fees))}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{fmtBRL(Number(o.discounts))}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{fmtBRL(Number(o.shipping_fees))}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{fmtBRL(Number(o.bonuses))}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{fmtBRL(Number(o.refunds))}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{o.g3_cost != null ? fmtBRL(Number(o.g3_cost)) : ""}</td>
                   <td className="px-2 text-right">{fmtBRL(ded)}</td>
                   <td className={`px-2 text-right ${p < 0 ? "text-destructive" : ""}`}>{fmtBRL(p)}</td>
                 </tr>
