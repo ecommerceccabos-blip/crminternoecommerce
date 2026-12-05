@@ -61,3 +61,16 @@ describe("parsers", () => {
     expect(p.toWrite.map((x) => x.external_id).sort()).toEqual(["S1", "S3"]);
   });
 });
+
+import { computeDre as dre2 } from "./finance";
+describe("ADS de vendas de publicidade", () => {
+  it("desconta 10% da venda bruta como ADS, sem contar canceladas", () => {
+    const base = { channel: "mercadolivre", sku: "", quantity: 1, refunds: 0, platform_fees: 0, shipping_fees: 0, reverse_shipping: 0, other_fees: 0, discounts: 0, bonuses: 0, g3_cost: 0 };
+    const d = dre2([
+      { ...base, external_id: "1", gross: 1000, is_ad_sale: true, is_cancelled: false },
+      { ...base, external_id: "2", gross: 500, is_ad_sale: false, is_cancelled: false },
+      { ...base, external_id: "3", gross: 300, is_ad_sale: true, is_cancelled: true, refunds: 300 },
+    ] as never, {}, 50);
+    expect(d.ads).toBe(150);
+  });
+});

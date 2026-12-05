@@ -24,8 +24,14 @@ export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { 
   return Number(o.quantity) * (costs[o.sku] ?? 0);
 }
 
+/** Venda de publicidade: 10% fixos da venda bruta contam como custo de ADS (exceto canceladas). */
+export const AD_SALE_RATE = 0.1;
+export function lineAdCost(o: Pick<Order, "gross" | "is_cancelled"> & { is_ad_sale?: boolean | null }) {
+  return o.is_ad_sale && !o.is_cancelled ? Math.round(Number(o.gross) * AD_SALE_RATE * 100) / 100 : 0;
+}
+
 export function lineProfit(o: Order, costs: CostMap) {
-  return Number(o.gross) - Number(o.refunds) - lineDeductions(o) + Number(o.bonuses) - lineCmv(o, costs);
+  return Number(o.gross) - Number(o.refunds) - lineDeductions(o) + Number(o.bonuses) - lineCmv(o, costs) - lineAdCost(o);
 }
 
 export type Dre = {
@@ -43,7 +49,8 @@ export type Dre = {
   missingCostSkus: string[];
 };
 
-export function computeDre(orders: Order[], costs: CostMap, ads: number): Dre {
+export function computeDre(orders: Order[], costs: CostMap, manualAds: number): Dre {
+  let ads = manualAds;
   let gross = 0, refunds = 0, deductions = 0, bonuses = 0, cmv = 0;
   const sales = new Set<string>();
   const missing = new Set<string>();
@@ -53,6 +60,7 @@ export function computeDre(orders: Order[], costs: CostMap, ads: number): Dre {
     deductions += lineDeductions(o);
     bonuses += Number(o.bonuses);
     cmv += lineCmv(o, costs);
+    ads += lineAdCost(o);
     sales.add(`${o.channel}|${o.external_id}`);
     if (!o.is_cancelled && o.sku && o.g3_cost == null && costs[o.sku] === undefined) missing.add(o.sku);
   }
