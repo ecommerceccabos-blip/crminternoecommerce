@@ -5,7 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
-import { CHANNEL_LABEL, fmtBRL, fmtDate, lineCmv, lineProfit, type CostMap, type Order } from "@/lib/finance";
+import { CHANNEL_LABEL, fmtBRL, fmtDate, lineCmv, lineMeterCost, lineProfit, type CostMap, type Order } from "@/lib/finance";
 
 export function OrderDrawer({ order, costs, onClose }: { order: Order | null; costs: CostMap; onClose: () => void }) {
   const qc = useQueryClient();
@@ -27,7 +27,8 @@ export function OrderDrawer({ order, costs, onClose }: { order: Order | null; co
     ["Lucro da venda", lineProfit(order, costs), "b"],
   ];
   async function save() {
-    const { error } = await supabase.from("orders").update({ notes, updated_at: new Date().toISOString() }).eq("id", order!.id);
+    if (!order) return;
+    const { error } = await supabase.from("orders").update({ notes, updated_at: new Date().toISOString() }).eq("id", order.id);
     if (error) {
       toast.error("Erro ao salvar observação");
       return;
@@ -52,7 +53,8 @@ export function OrderDrawer({ order, costs, onClose }: { order: Order | null; co
             <dt className="text-muted-foreground">NF-e saída</dt><dd className="font-mono">{order.invoice_number || "—"}</dd>
             <dt className="text-muted-foreground">NF-e devolução</dt><dd className="font-mono">{order.cancel_invoice_number || "—"}</dd>
             <dt className="text-muted-foreground">Pedido G3</dt><dd className="font-mono">{order.internal_order_id || "—"}</dd>
-            <dt className="text-muted-foreground">Metro real</dt><dd>{Number(order.total_meters) ? `${Number(order.total_meters)} m` : "—"}</dd>
+            <dt className="text-muted-foreground">LANCE</dt><dd>{Number(order.total_meters) ? `${Number(order.total_meters)} m` : "—"}</dd>
+            <dt className="text-muted-foreground">METRO G3</dt><dd>{lineMeterCost(order) != null ? fmtBRL(lineMeterCost(order) ?? 0) : "—"}</dd>
             <dt className="text-muted-foreground">Estoque</dt><dd>{order.stock_source === "full" ? "Full" : "Ccabos"}</dd>
             <dt className="text-muted-foreground">Cliente</dt><dd>{order.is_repeat_customer ? "Recompra" : "1º pedido"}</dd>
             {order.purpose && <><dt className="text-muted-foreground">Finalidade</dt><dd>{order.purpose}</dd></>}

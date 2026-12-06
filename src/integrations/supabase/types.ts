@@ -56,8 +56,10 @@ export type Database = {
           document: string
           external_id: string
           g3_cost: number | null
+          g3_unit_cost: number | null
           gross: number
           id: string
+          import_position: number | null
           internal_order_id: string
           invoice_number: string
           is_ad_sale: boolean
@@ -95,8 +97,10 @@ export type Database = {
           document?: string
           external_id: string
           g3_cost?: number | null
+          g3_unit_cost?: number | null
           gross?: number
           id?: string
+          import_position?: number | null
           internal_order_id?: string
           invoice_number?: string
           is_ad_sale?: boolean
@@ -133,8 +137,10 @@ export type Database = {
           document?: string
           external_id?: string
           g3_cost?: number | null
+          g3_unit_cost?: number | null
           gross?: number
           id?: string
+          import_position?: number | null
           internal_order_id?: string
           invoice_number?: string
           is_ad_sale?: boolean

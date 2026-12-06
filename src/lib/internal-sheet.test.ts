@@ -72,6 +72,19 @@ describe("campos da estrutura oficial", () => {
   });
   it("LANCE e a metragem, METRO G3 e custo por metro e origem publicidade marca ADS", () => {
     const rows = parseInternalRows([["ID DA VENDA", "SKU", "LANCE", "VENDA BRUTA", "METRO G3", "ORIGEM DA VENDA", "REGIÃO"], ["9", "A", 500, 1000, 1.2, "Publicidade", "SP"]]);
-    expect(rows[0]).toMatchObject({ total_meters: 500, quantity: 1, g3_cost: 600, is_ad_sale: true, state: "SP" });
+    expect(rows[0]).toMatchObject({ total_meters: 500, quantity: 1, g3_cost: 600, g3_unit_cost: 1.2, is_ad_sale: true, state: "SP" });
+  });
+});
+
+describe("sequência da planilha", () => {
+  it("mantém a ordem das novas linhas e não envia posição nas atualizações", () => {
+    const rows = parseInternalRows([["ID DA VENDA", "SKU", "PLATAFORMA", "LANCE", "METRO G3"],
+      ["300003", "C", "Mercado Livre", 500, 1.94],
+      ["100001", "A", "Mercado Livre", 100, 5.99],
+      ["200002", "B", "Mercado Livre", 5, 4.19]]);
+    const plan = planInternal(rows, [{order_key: "mercadolivre|100001|A", external_id: "100001", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 815}]);
+    expect(plan.inserts.map(r => r.external_id)).toEqual(["300003", "200002"]);
+    expect(plan.updates[0]).not.toHaveProperty("import_position");
+    expect(plan.updates[0]).toMatchObject({total_meters: 100, g3_unit_cost: 5.99});
   });
 });

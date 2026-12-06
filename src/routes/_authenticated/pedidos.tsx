@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DreStrip } from "@/components/app/DreStrip";
 import { OrderDrawer } from "@/components/app/OrderDrawer";
 import { usePeriod } from "@/lib/hooks";
-import { CHANNEL_LABEL, computeDre, fmtBRL, fmtDate, lineDeductions, lineProfit, type Order } from "@/lib/finance";
+import { CHANNEL_LABEL, computeDre, fmtBRL, fmtDate, lineDeductions, lineMeterCost, lineNetSale, lineProfit, type Order } from "@/lib/finance";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
   head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:title", content: "Pedidos — Ccabos Gestão" }, { property: "og:description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
@@ -39,13 +39,12 @@ function Pedidos() {
     for (const o of orders) { const k = `${o.channel}|${o.external_id}`; m.set(k, (m.get(k) ?? 0) + 1); }
     return m;
   }, [orders]);
-  const fdre = useMemo(() => (filtered.length === orders.length ? dre : computeDre(filtered, costs, 0)), [filtered, orders, costs, dre]);
+  const fdre = useMemo(() => (filtered.length === orders.length ? dre : computeDre(filtered, costs)), [filtered, orders, costs, dre]);
 
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold">Pedidos</h1>
       <DreStrip dre={fdre} orders={filtered} />
-      {fdre !== dre && <p className="text-xs text-muted-foreground">Com filtros ativos, o ADS do período não é descontado.</p>}
       <div className="flex flex-wrap items-center gap-2">
         <Input placeholder="Buscar ID, cliente, CPF/CNPJ, SKU, NF-e ou Pedido G3" value={q} onChange={(e) => setQ(e.target.value)} className="w-72" />
         <Select value={channel} onValueChange={setChannel}>
@@ -66,7 +65,7 @@ function Pedidos() {
       <div className="overflow-x-auto rounded-md border bg-card">
         <table className="tabular w-full text-sm">
           <thead className="bg-muted text-left text-xs text-muted-foreground">
-            <tr>{["Data", "Canal", "ID", "Status", "SKU", "Produto", "Cliente", "Documento", "Cidade", "UF", "NF-e", "NF-e Devolução", "Pedido G3", "Estoque", "Origem", "Recompra", "Lance (m)", "Qtd", "Bruto", "Tarifa", "Cupons", "Envio", "Bônus", "Estorno", "Total G3", "Deduções", "Lucro"].map((h) => <th key={h} className="px-2 py-2 font-medium">{h}</th>)}</tr>
+            <tr>{["NF-e", "PEDIDO", "ID DA VENDA", "DATA", "PLATAFORMA", "CLIENTE", "DOCUMENTO", "REGIÃO", "SKU", "LANCE", "VENDA BRUTA", "TARIFA PLATAFORMA", "CUPONS", "CUSTOS ENVIO", "BÔNUS", "VENDA LÍQUIDA", "METRO G3", "TOTAL G3", "GORDURA", "ORIGEM DA VENDA", "PRODUTO", "CIDADE", "UF", "STATUS DO PEDIDO", "NF-e Devolução", "ESTORNO", "Estoque", "Recompra", "Qtd", "Deduções"].map((h) => <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody>
             {filtered.map((o) => {
@@ -74,34 +73,37 @@ function Pedidos() {
               const p = lineProfit(o, costs);
               return (
                 <tr key={o.id} onClick={() => setOpen(o)} className="cursor-pointer border-t hover:bg-muted/60">
-                  <td className="whitespace-nowrap px-2 py-1.5">{fmtDate(o.sale_date)}</td>
-                  <td className="px-2">{CHANNEL_LABEL[o.channel]}</td>
+                  <td className="px-2 font-mono text-xs">{o.invoice_number}</td>
+                  <td className="px-2 font-mono text-xs">{o.internal_order_id}</td>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{o.external_id}{(pkgCount.get(`${o.channel}|${o.external_id}`) ?? 1) > 1 && (
                     <span className="ml-1.5 rounded bg-accent px-1.5 py-0.5 font-sans text-[10px] text-accent-foreground">{pkgCount.get(`${o.channel}|${o.external_id}`)} pacotes</span>)}</td>
-                  <td className={`max-w-36 truncate px-2 ${o.is_cancelled ? "text-destructive" : ""}`} title={o.status}>{o.status}</td>
-                  <td className="px-2 font-mono text-xs">{o.sku}</td>
-                  <td className="max-w-64 truncate px-2" title={o.title}>{o.title}</td>
+                  <td className="whitespace-nowrap px-2 py-1.5">{fmtDate(o.sale_date)}</td>
+                  <td className="px-2">{CHANNEL_LABEL[o.channel]}</td>
                   <td className="max-w-40 truncate px-2" title={o.buyer_name}>{o.buyer_name}</td>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{o.document}{o.doc_type ? ` (${o.doc_type})` : ""}</td>
-                  <td className="max-w-32 truncate px-2" title={o.city}>{o.city}</td>
                   <td className="px-2">{o.state}</td>
-                  <td className="px-2 font-mono text-xs">{o.invoice_number}</td>
-                  <td className="px-2 font-mono text-xs">{o.cancel_invoice_number}</td>
-                  <td className="px-2 font-mono text-xs">{o.internal_order_id}</td>
-                  <td className="px-2">{o.stock_source === "full" ? "Full" : "Ccabos"}</td>
-                  <td className="px-2">{o.is_ad_sale ? "Publicidade" : "Orgânica"}</td>
-                  <td className="px-2">{o.is_repeat_customer ? "Sim" : ""}</td>
+                  <td className="px-2 font-mono text-xs">{o.sku}</td>
                   <td className="px-2 text-right">{Number(o.total_meters) || ""}</td>
-                  <td className="px-2 text-right">{Number(o.quantity)}</td>
                   <td className="whitespace-nowrap px-2 text-right">{fmtBRL(Number(o.gross))}</td>
                   <td className="whitespace-nowrap px-2 text-right">{fmtBRL(Number(o.platform_fees))}</td>
                   <td className="whitespace-nowrap px-2 text-right">{fmtBRL(Number(o.discounts))}</td>
                   <td className="whitespace-nowrap px-2 text-right">{fmtBRL(Number(o.shipping_fees))}</td>
                   <td className="whitespace-nowrap px-2 text-right">{fmtBRL(Number(o.bonuses))}</td>
-                  <td className="whitespace-nowrap px-2 text-right">{fmtBRL(Number(o.refunds))}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{fmtBRL(lineNetSale(o))}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{lineMeterCost(o) != null ? fmtBRL(lineMeterCost(o) ?? 0) : ""}</td>
                   <td className="whitespace-nowrap px-2 text-right">{o.g3_cost != null ? fmtBRL(Number(o.g3_cost)) : ""}</td>
+                  <td className={`whitespace-nowrap px-2 text-right ${p < 0 ? "text-destructive" : ""}`}>{fmtBRL(p)}</td>
+                  <td className="px-2">{o.is_ad_sale ? "Publicidade" : "Orgânico"}</td>
+                  <td className="max-w-64 truncate px-2" title={o.title}>{o.title}</td>
+                  <td className="max-w-32 truncate px-2" title={o.city}>{o.city}</td>
+                  <td className="px-2">{o.state}</td>
+                  <td className={`max-w-36 truncate px-2 ${o.is_cancelled ? "text-destructive" : ""}`} title={o.status}>{o.status}</td>
+                  <td className="px-2 font-mono text-xs">{o.cancel_invoice_number}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{fmtBRL(Number(o.refunds))}</td>
+                  <td className="px-2">{o.stock_source === "full" ? "Full" : "Ccabos"}</td>
+                  <td className="px-2">{o.is_repeat_customer ? "Sim" : ""}</td>
+                  <td className="px-2 text-right">{Number(o.quantity)}</td>
                   <td className="px-2 text-right">{fmtBRL(ded)}</td>
-                  <td className={`px-2 text-right ${p < 0 ? "text-destructive" : ""}`}>{fmtBRL(p)}</td>
                 </tr>
               );
             })}

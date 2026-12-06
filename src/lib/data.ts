@@ -4,7 +4,7 @@ import type { CostMap, Order } from "./finance";
 export async function fetchOrders(from?: string, to?: string): Promise<Order[]> {
   const all: Order[] = [];
   for (let page = 0; ; page++) {
-    let q = supabase.from("orders").select("*").order("sale_date", { ascending: false }).range(page * 1000, page * 1000 + 999);
+    let q = supabase.from("orders").select("*").order("import_position", { ascending: true }).order("id", { ascending: true }).range(page * 1000, page * 1000 + 999);
     if (from) q = q.gte("sale_date", from);
     if (to) q = q.lt("sale_date", to);
     const { data, error } = await q;

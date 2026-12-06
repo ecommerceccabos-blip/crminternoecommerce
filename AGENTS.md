@@ -31,3 +31,7 @@ use the editor.
 - Compact complement sheet (sale id + METRAGEM + Pedido G3, no SKU) only updates existing orders with those two fields, never inserts; avoids creating fake sales.
 - Repeat-customer flag is recomputed by DB function recompute_repeat_customers() after every import (first sale per CPF/CNPJ is not repeat); sheet 'Recompra' column is overridden. Why: sheets don't always mark it.
 - Keep region-only destinations in the existing state field and resolve them through shared sales-geography helpers; both executive views use the same map to avoid guessing a specific city or state.
+
+- Order listing uses database-generated import_position, immutable on updates; inserts stay in parser order so reimports never reshuffle historical rows.
+- Store sheet METRO G3 separately as g3_unit_cost; total_meters represents LANCE and must never hold unit prices.
+- DRE takes only orders and SKU costs; platform ADS records are isolated to the ADS screen, preventing double counting with automatic per-sale advertising costs.

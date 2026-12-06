@@ -29,6 +29,13 @@
       "when": 1796312483427,
       "tag": "0003_auto_repeat_customer",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796523298568,
+      "tag": "0004_order_sheet_sequence_and_meter_cost",
+      "breakpoints": true
     }
   ]
 }

@@ -1,8 +1,8 @@
 import type { Tables } from "@/integrations/supabase/types";
 
 export type Order = Tables<"orders">;
-type InternalFields = "invoice_number" | "cancel_invoice_number" | "internal_order_id" | "total_meters" | "g3_cost" | "stock_source" | "is_repeat_customer" | "discounts" | "purpose";
-export type OrderInput = Omit<Order, "id" | "created_at" | "updated_at" | "notes" | InternalFields> & { notes?: string } & Partial<Pick<Order, InternalFields>>;
+type InternalFields = "invoice_number" | "cancel_invoice_number" | "internal_order_id" | "total_meters" | "g3_cost" | "g3_unit_cost" | "stock_source" | "is_repeat_customer" | "discounts" | "purpose";
+export type OrderInput = Omit<Order, "id" | "created_at" | "updated_at" | "import_position" | "notes" | InternalFields> & { notes?: string } & Partial<Pick<Order, InternalFields>>;
 export type CostMap = Record<string, number>;
 
 export const CHANNEL_LABEL: Record<string, string> = {
@@ -30,6 +30,15 @@ export function lineAdCost(o: Pick<Order, "gross" | "is_cancelled"> & { is_ad_sa
   return o.is_ad_sale && !o.is_cancelled ? Math.round(Number(o.gross) * AD_SALE_RATE * 100) / 100 : 0;
 }
 
+export function lineMeterCost(o: Pick<Order, "g3_unit_cost" | "g3_cost" | "total_meters">): number | null {
+  if (o.g3_unit_cost != null) return Number(o.g3_unit_cost);
+  return o.g3_cost != null && Number(o.total_meters) > 0 ? Number(o.g3_cost) / Number(o.total_meters) : null;
+}
+
+export function lineNetSale(o: Order) {
+  return Number(o.gross) - lineDeductions(o) + Number(o.bonuses);
+}
+
 export function lineProfit(o: Order, costs: CostMap) {
   return Number(o.gross) - Number(o.refunds) - lineDeductions(o) + Number(o.bonuses) - lineCmv(o, costs) - lineAdCost(o);
 }
@@ -49,8 +58,8 @@ export type Dre = {
   missingCostSkus: string[];
 };
 
-export function computeDre(orders: Order[], costs: CostMap, manualAds: number): Dre {
-  let ads = manualAds;
+export function computeDre(orders: Order[], costs: CostMap): Dre {
+  let ads = 0;
   let gross = 0, refunds = 0, deductions = 0, bonuses = 0, cmv = 0;
   const sales = new Set<string>();
   const missing = new Set<string>();

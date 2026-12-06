@@ -34,12 +34,11 @@ function Ads() {
   return (
     <div className="max-w-3xl space-y-3">
       <h1 className="text-lg font-semibold">Investimento em Publicidade (ADS)</h1>
-      <p className="text-sm text-muted-foreground">Lançado por mês e canal; descontado no Lucro Final do período.</p>
       <div className="grid grid-cols-2 gap-2 rounded-md border bg-card p-3 sm:grid-cols-5">
         <Input type="month" value={ad.month} onChange={(e) => setAd({ ...ad, month: e.target.value })} />
         <Select value={ad.channel} onValueChange={(v) => setAd({ ...ad, channel: v })}>
           <SelectTrigger><SelectValue /></SelectTrigger>
-          <SelectContent>{Object.entries(CHANNEL_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+          <SelectContent>{Object.entries(CHANNEL_LABEL).filter(([k]) => k !== "manual").map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
         </Select>
         <Input placeholder="Valor (R$)" value={ad.amount} onChange={(e) => setAd({ ...ad, amount: e.target.value })} />
         <Input placeholder="Descrição" value={ad.description} onChange={(e) => setAd({ ...ad, description: e.target.value })} />

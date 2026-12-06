@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeDre, type Order } from "./finance";
+import { computeDre, lineMeterCost, type Order } from "./finance";
 import { parseDate, parseMercadoLivreRows, parseShopeeRows, planSync } from "./parsers";
 
 const o = (p: Partial<Order>): Order => ({
@@ -7,21 +7,21 @@ const o = (p: Partial<Order>): Order => ({
   sku: "A", title: "", quantity: 1, gross: 0, platform_fees: 0, shipping_fees: 0, reverse_shipping: 0, other_fees: 0,
   bonuses: 0, refunds: 0, is_ad_sale: false, buyer_name: "", document: "", doc_type: "", city: "", state: "", cep: "",
   notes: "", created_at: "", updated_at: "", invoice_number: "", cancel_invoice_number: "", internal_order_id: "",
-  total_meters: 0, g3_cost: null, stock_source: "ccabos", is_repeat_customer: false, discounts: 0, purpose: "", ...p,
+  import_position: 1, total_meters: 0, g3_unit_cost: null, g3_cost: null, stock_source: "ccabos", is_repeat_customer: false, discounts: 0, purpose: "", ...p,
 });
 
 describe("DRE", () => {
-  it("lucro = líquido - deduções + bônus - Custo G3 - ADS", () => {
+  it("lucro = líquido - deduções + bônus - Custo G3 - ADS das vendas", () => {
     const d = computeDre(
       [o({ external_id: "1", gross: 100, platform_fees: 15, shipping_fees: 10, bonuses: 5, quantity: 2 }),
        o({ external_id: "2", gross: 50, refunds: 50, is_cancelled: true, reverse_shipping: 8 })],
-      { A: 20 }, 7,
+      { A: 20 },
     );
     expect(d.gross).toBe(150);
     expect(d.net).toBe(100);
     expect(d.deductions).toBe(33);
     expect(d.cmv).toBe(40); // cancelled line has no CMV
-    expect(d.profit).toBe(100 - 33 + 5 - 40 - 7);
+    expect(d.profit).toBe(100 - 33 + 5 - 40);
     expect(d.salesCount).toBe(2);
     expect(d.ticket).toBe(75);
   });
@@ -70,7 +70,15 @@ describe("ADS de vendas de publicidade", () => {
       { ...base, external_id: "1", gross: 1000, is_ad_sale: true, is_cancelled: false },
       { ...base, external_id: "2", gross: 500, is_ad_sale: false, is_cancelled: false },
       { ...base, external_id: "3", gross: 300, is_ad_sale: true, is_cancelled: true, refunds: 300 },
-    ] as never, {}, 50);
-    expect(d.ads).toBe(150);
+    ] as never, {});
+    expect(d.ads).toBe(100);
+  });
+});
+
+ describe("custo por metro", () => {
+  it("separa 500 metros de LANCE do custo METRO G3 de 1,94", () => {
+    expect(lineMeterCost(o({total_meters: 500, g3_cost: 970, g3_unit_cost: 1.94}))).toBe(1.94);
+    expect(lineMeterCost(o({total_meters: 500, g3_cost: 970}))).toBe(1.94);
+    expect(lineMeterCost(o({total_meters: 0, g3_cost: 970}))).toBeNull();
   });
 });

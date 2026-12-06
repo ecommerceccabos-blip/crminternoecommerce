@@ -10,7 +10,7 @@ export type InternalRow = {
   status: string; is_cancelled: boolean; refunds: number; sale_date: string | null;
   purpose: string; state: string; quantity: number; gross: number; discounts: number;
   platform_fees: number; shipping_fees: number; bonuses: number; total_meters: number;
-  g3_cost: number | null; stock_source: "full" | "ccabos"; is_repeat_customer: boolean;
+  g3_cost: number | null; g3_unit_cost: number | null; stock_source: "full" | "ccabos"; is_repeat_customer: boolean;
   buyer_name: string; document: string; city: string; is_ad_sale: boolean | null;
   /** Planilha de complemento (N.º de venda + METRAGEM + N° Pedido G3): só localiza e acrescenta. */
   compact?: boolean;
@@ -82,7 +82,7 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
       purpose: str(at(r, c.purpose)), state: toUF(destination), quantity: c.meters >= 0 ? lance || 1 : 1,
       gross: num(at(r, c.gross)), discounts: abs(at(r, c.disc)), platform_fees: abs(at(r, c.fee)),
       shipping_fees: abs(at(r, c.ship)), bonuses: num(at(r, c.bonus)), total_meters: meters,
-      g3_cost: g3, is_ad_sale: c.origin >= 0 ? /public|ads|anunc|patroc/.test(origin) : null, stock_source: stockOf(at(r, c.stock)), is_repeat_customer: yes(at(r, c.rep)), compact,
+      g3_cost: g3, g3_unit_cost: c.unitG3 >= 0 && str(at(r, c.unitG3)) ? unit : null, is_ad_sale: c.origin >= 0 ? /public|ads|anunc|patroc/.test(origin) : null, stock_source: stockOf(at(r, c.stock)), is_repeat_customer: yes(at(r, c.rep)), compact,
       buyer_name: str(at(r, c.client)), document: str(at(r, c.doc)), city: regionStates(city) ? "" : city,
     });
   }
@@ -115,7 +115,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     const e = cands.find((x) => x.sku === r.sku) ?? (cands.length === 1 || r.compact ? cands[0] : undefined);
     const extra = {
       invoice_number: r.invoice_number, cancel_invoice_number: r.cancel_invoice_number, internal_order_id: r.internal_order_id,
-      total_meters: r.total_meters, g3_cost: r.g3_cost, stock_source: r.stock_source, is_repeat_customer: r.is_repeat_customer, purpose: r.purpose,
+      total_meters: r.total_meters, g3_cost: r.g3_cost, ...(r.g3_unit_cost != null ? { g3_unit_cost: r.g3_unit_cost } : {}), stock_source: r.stock_source, is_repeat_customer: r.is_repeat_customer, purpose: r.purpose,
       ...(r.is_ad_sale !== null ? { is_ad_sale: r.is_ad_sale } : {}),
     };
     if (r.compact) {
