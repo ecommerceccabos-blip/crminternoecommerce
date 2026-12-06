@@ -8,7 +8,7 @@ import { parseMercadoLivre, parseShopee, planSync, type SyncPlan } from "@/lib/p
 import { parseInternal, planInternal, type Existing } from "@/lib/internal-sheet";
 
 export const Route = createFileRoute("/_authenticated/importar")({
-  head: () => ({ meta: [{ title: "Importar planilhas — Ccabos Gestão" }, { name: "description", content: "Importação de vendas Mercado Livre e Shopee." }] }),
+  head: () => ({ meta: [{ title: "Importar planilhas — Ccabos Gestão" }, { name: "description", content: "Importação de vendas Mercado Livre e Shopee." }, { property: "og:title", content: "Importar planilhas — Ccabos Gestão" }, { property: "og:description", content: "Importação de vendas Mercado Livre e Shopee." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
   component: Importar,
 });
 

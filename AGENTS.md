@@ -30,3 +30,4 @@ use the editor.
 <!-- LOVABLE:END -->
 - Compact complement sheet (sale id + METRAGEM + Pedido G3, no SKU) only updates existing orders with those two fields, never inserts; avoids creating fake sales.
 - Repeat-customer flag is recomputed by DB function recompute_repeat_customers() after every import (first sale per CPF/CNPJ is not repeat); sheet 'Recompra' column is overridden. Why: sheets don't always mark it.
+- Keep region-only destinations in the existing state field and resolve them through shared sales-geography helpers; both executive views use the same map to avoid guessing a specific city or state.

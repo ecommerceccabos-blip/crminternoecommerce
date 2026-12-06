@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import { docType, type OrderInput } from "./finance";
 import { isCancelledStatus, num, parseDate, parsePtDate, toUF } from "./parsers";
+import { regionStates } from "./sales-geography";
 
 /** One line of the Ccabos internal control sheet (complemento). */
 export type InternalRow = {
@@ -51,7 +52,7 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
     g3: first(h.findIndex((x) => x.includes("pedido g3")), h.indexOf("pedido")),
     status: ix("status"), refund: ix("valor estornado", "estorno"),
     client: ix("cliente"), doc: ix("documento"), city: ix("cidade"), id: h.findIndex(isId), date: ix("data"), month: ix("mes"), year: ix("ano", "year", "exercicio"),
-    plat: ix("plataforma"), origin: ix("origem"), unitG3: h.findIndex((x) => x === "metro g3"), purpose: ix("finalidade"), dest: ix("destino", "regiao", "uf"), sku: h.indexOf("sku"), qty: ix("lance"),
+    plat: ix("plataforma"), origin: ix("origem"), unitG3: h.findIndex((x) => x === "metro g3"), purpose: ix("finalidade"), dest: first(ix("uf", "estado", "destino"), ix("regiao")), sku: h.indexOf("sku"), qty: ix("lance"),
     gross: ix("venda bruta"), disc: ix("descontos", "cupons"), fee: ix("tarifa"), ship: ix("envio", "custos envio"), bonus: ix("bonificacao", "bonus"),
     meters: ix("metro real", "metragem"), totalG3: ix("total g3"), stock: h.findIndex((x) => x === "full" || x.endsWith(" full")), rep: ix("recompra"),
   };
@@ -71,16 +72,18 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
     const g3Raw = str(at(r, c.totalG3));
     const g3 = g3Raw ? abs(g3Raw) : unit && meters ? Math.round(unit * meters * 100) / 100 : null;
     const origin = norm(at(r, c.origin));
+    const city = str(at(r, c.city));
+    const destination = str(at(r, c.dest)) || (regionStates(city) ? city : "");
     out.push({
       external_id: id, sku: str(at(r, c.sku)), channel: channelOf(at(r, c.plat)),
       invoice_number: str(at(r, c.nf)), cancel_invoice_number: nfd, internal_order_id: str(at(r, c.g3)),
       status, is_cancelled: isCancelledStatus(status) || !!nfd, refunds: abs(at(r, c.refund)),
       sale_date: cell.date ?? (dateRaw !== undefined && str(dateRaw) ? parseDate(dateRaw) : null),
-      purpose: str(at(r, c.purpose)), state: toUF(str(at(r, c.dest))), quantity: c.meters >= 0 ? lance || 1 : 1,
+      purpose: str(at(r, c.purpose)), state: toUF(destination), quantity: c.meters >= 0 ? lance || 1 : 1,
       gross: num(at(r, c.gross)), discounts: abs(at(r, c.disc)), platform_fees: abs(at(r, c.fee)),
       shipping_fees: abs(at(r, c.ship)), bonuses: num(at(r, c.bonus)), total_meters: meters,
       g3_cost: g3, is_ad_sale: c.origin >= 0 ? /public|ads|anunc|patroc/.test(origin) : null, stock_source: stockOf(at(r, c.stock)), is_repeat_customer: yes(at(r, c.rep)), compact,
-      buyer_name: str(at(r, c.client)), document: str(at(r, c.doc)), city: str(at(r, c.city)),
+      buyer_name: str(at(r, c.client)), document: str(at(r, c.doc)), city: regionStates(city) ? "" : city,
     });
   }
   return out;
@@ -133,6 +136,8 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       updates.push({
         order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...extra, is_cancelled: isC,
         ...(r.sale_date ? { sale_date: r.sale_date } : {}),
+        ...(r.state ? { state: r.state } : {}),
+        ...(r.city ? { city: r.city } : {}),
         status: becomesCancelled ? r.status || "Cancelado" : e.status,
         refunds: becomesCancelled ? r.refunds || Number(e.gross) : Number(e.refunds),
       });

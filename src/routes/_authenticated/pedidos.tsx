@@ -8,7 +8,7 @@ import { usePeriod } from "@/lib/hooks";
 import { CHANNEL_LABEL, computeDre, fmtBRL, fmtDate, lineDeductions, lineProfit, type Order } from "@/lib/finance";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
-  head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }] }),
+  head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:title", content: "Pedidos — Ccabos Gestão" }, { property: "og:description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
   component: Pedidos,
 });
 

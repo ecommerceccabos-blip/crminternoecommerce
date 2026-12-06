@@ -63,6 +63,13 @@ describe("modelo novo da planilha manual", () => {
 });
 
 describe("campos da estrutura oficial", () => {
+  it("salva Região como destino e atualiza a venda existente sem criar cidade", () => {
+    const rows = parseInternalRows([["ID DA VENDA", "SKU", "REGIÃO"], ["100001", "A", "Sudeste"]]);
+    expect(rows[0]).toMatchObject({ state: "Sudeste", city: "" });
+    const plan = planInternal(rows, [{ order_key: "mercadolivre|100001|A", external_id: "100001", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 }]);
+    expect(plan.updates[0]).toMatchObject({ state: "Sudeste" });
+    expect(plan.inserts).toHaveLength(0);
+  });
   it("LANCE e a metragem, METRO G3 e custo por metro e origem publicidade marca ADS", () => {
     const rows = parseInternalRows([["ID DA VENDA", "SKU", "LANCE", "VENDA BRUTA", "METRO G3", "ORIGEM DA VENDA", "REGIÃO"], ["9", "A", 500, 1000, 1.2, "Publicidade", "SP"]]);
     expect(rows[0]).toMatchObject({ total_meters: 500, quantity: 1, g3_cost: 600, is_ad_sale: true, state: "SP" });

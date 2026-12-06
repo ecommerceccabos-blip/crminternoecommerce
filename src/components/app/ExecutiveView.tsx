@@ -7,6 +7,7 @@ import { DreStrip } from "@/components/app/DreStrip";
 import { BrazilMap } from "@/components/app/BrazilMap";
 import { usePeriod } from "@/lib/hooks";
 import { BR_STATES } from "@/lib/br-geo";
+import { regionStates } from "@/lib/sales-geography";
 import { CHANNEL_LABEL, TZ, currentMonth, dayKey, fmtBRL, fmtNum, monthRange } from "@/lib/finance";
 
 const COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
@@ -63,7 +64,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       const wd = week[WEEK_EN[new Date(o.sale_date).toLocaleDateString("en-US", { weekday: "short", timeZone: TZ })] ?? 0]!;
       wd.vendas++; wd.valor += Number(o.gross);
       plat[o.channel] = (plat[o.channel] ?? 0) + Number(o.gross);
-      const reg = BR_STATES[o.state]?.region ?? "N/I";
+      const reg = BR_STATES[o.state]?.region ?? (regionStates(o.state) ? o.state : regionStates(o.city) ? o.city : "N/I");
       region[reg] = (region[reg] ?? 0) + Number(o.gross);
       const u = (uf[o.state || "N/I"] ??= { n: 0, v: 0 }); u.n++; u.v += Number(o.gross);
       const t = (top[o.sku || o.title] ??= { sku: o.sku, title: o.title, qty: 0, valor: 0 });

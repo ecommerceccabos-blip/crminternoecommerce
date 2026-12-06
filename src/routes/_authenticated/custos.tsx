@@ -9,7 +9,7 @@ import { fetchCosts } from "@/lib/data";
 import { downloadCostSheet, readCostFile } from "@/lib/cost-sheet";
 
 export const Route = createFileRoute("/_authenticated/custos")({
-  head: () => ({ meta: [{ title: "Custo G3 — Ccabos Gestão" }, { name: "description", content: "Custo da mercadoria por SKU, manual ou por planilha." }] }),
+  head: () => ({ meta: [{ title: "Custo G3 — Ccabos Gestão" }, { name: "description", content: "Custo da mercadoria por SKU, manual ou por planilha." }, { property: "og:title", content: "Custo G3 — Ccabos Gestão" }, { property: "og:description", content: "Custo da mercadoria por SKU, manual ou por planilha." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
   component: Custos,
 });
 

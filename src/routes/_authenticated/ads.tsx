@@ -10,7 +10,7 @@ import { fetchAds } from "@/lib/data";
 import { CHANNEL_LABEL, currentMonth, fmtBRL } from "@/lib/finance";
 
 export const Route = createFileRoute("/_authenticated/ads")({
-  head: () => ({ meta: [{ title: "ADS — Ccabos Gestão" }, { name: "description", content: "Investimento em publicidade por mês e canal." }] }),
+  head: () => ({ meta: [{ title: "ADS — Ccabos Gestão" }, { name: "description", content: "Investimento em publicidade por mês e canal." }, { property: "og:title", content: "ADS — Ccabos Gestão" }, { property: "og:description", content: "Investimento em publicidade por mês e canal." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
   component: Ads,
 });
 
