@@ -15,6 +15,7 @@ const NAV = [
   { to: "/dashboard", label: "Prévia do Mês" },
   { to: "/pedidos", label: "Pedidos" },
   { to: "/importar", label: "Importar" },
+  { to: "/pendencias", label: "Pendências" },
   { to: "/custos", label: "Custo G3" },
   { to: "/ads", label: "ADS" },
   { to: "/fechamento-anual", label: "Fechamento Anual" },

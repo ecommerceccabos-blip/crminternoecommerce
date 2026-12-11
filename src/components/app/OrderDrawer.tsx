@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CHANNEL_LABEL, fmtBRL, fmtDate, lineCmv, lineMeterCost, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
+import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 
 /**
  * Valores em reais no formato brasileiro: "123,45", "1.234,56" ou "123.45".
@@ -40,10 +41,17 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   const [invoice, setInvoice] = useState("");
   // Campos por pacote, por id do pacote: LANCE e Custo G3 de cada volume.
   const [pkgEdits, setPkgEdits] = useState<Record<string, PkgEdit>>({});
+  // Pendência desta venda: caixa + o que precisa resolver. Salva em
+  // localStorage junto com "Salvar alterações" e aparece na aba Pendências.
+  const [isPendencia, setIsPendencia] = useState(false);
+  const [pendenciaNote, setPendenciaNote] = useState("");
   useEffect(() => {
     setNotes(order?.notes ?? "");
     setG3Order(order?.internal_order_id ?? "");
     setInvoice(order?.invoice_number ?? "");
+    const prev = order ? loadPendencias()[order.order_key] : undefined;
+    setIsPendencia(Boolean(prev && !prev.resolved));
+    setPendenciaNote(prev?.note ?? "");
     const pkgs = sortPackages(packagesProp?.length ? packagesProp : order ? [order] : []);
     const next: Record<string, PkgEdit> = {};
     for (const p of pkgs) {
@@ -133,7 +141,20 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
         patches.set(p.id, { ...(patches.get(p.id) ?? {}), total_meters: meters, g3_cost: g3, updated_at: now });
       }
     }
-    if (patches.size === 0) {
+    // Pendência: salva (ou remove) junto com as demais alterações.
+    const prevPend = loadPendencias()[order.order_key];
+    const pendChanged = isPendencia !== Boolean(prevPend && !prevPend.resolved) ||
+      (isPendencia && pendenciaNote.trim() !== (prevPend?.note ?? ""));
+    if (pendChanged) {
+      const map = loadPendencias();
+      if (isPendencia) {
+        map[order.order_key] = pendenciaFromOrder(order, packages.length, pendenciaNote, prevPend ? { ...prevPend, resolved: false } : undefined);
+      } else {
+        delete map[order.order_key];
+      }
+      persistPendencias(map);
+    }
+    if (patches.size === 0 && !pendChanged) {
       toast("Nenhuma alteração para salvar");
       return;
     }
@@ -144,7 +165,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
         return;
       }
     }
-    toast.success("Alterações salvas");
+    toast.success(isPendencia ? "Alterações salvas — venda marcada como pendência" : "Alterações salvas");
     qc.invalidateQueries({ queryKey: ["orders"] });
   }
   return (
@@ -202,6 +223,17 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
                 <td className={`text-right ${v < 0 ? "text-destructive" : ""}`}>{fmtBRL(v)}</td></tr>
             ))}</tbody>
           </table>
+          <div className="space-y-2 rounded-md border p-3">
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input type="checkbox" checked={isPendencia} onChange={(e) => setIsPendencia(e.target.checked)} />
+              Marcar como pendência
+            </label>
+            {isPendencia && (
+              <Textarea rows={3} value={pendenciaNote} onChange={(e) => setPendenciaNote(e.target.value)}
+                placeholder="O que precisa resolver nesta venda? Ex.: conferir o Total G3, pedir a NF-e, confirmar o cancelamento…" />
+            )}
+            <p className="text-xs text-muted-foreground">Marcada, a venda aparece na aba Pendências. Salva junto com “Salvar alterações”, neste navegador.</p>
+          </div>
           <div className="space-y-2">
             <label className="text-sm font-medium">Observação</label>
             <Textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Motivo de cancelamento, nota fiscal, pedido interno…" />
