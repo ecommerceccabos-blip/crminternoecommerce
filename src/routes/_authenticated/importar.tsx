@@ -388,10 +388,14 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
 function Importar() {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const [busyKind, setBusyKind] = useState<"ml" | "shopee" | "internal" | null>(null);
+  const [lastFile, setLastFile] = useState<Partial<Record<"ml" | "shopee" | "internal", string>>>({});
   const [results, setResults] = useState<Result[]>([]);
 
   async function handle(file: File, kind: "ml" | "shopee") {
     setBusy(true);
+    setBusyKind(kind);
+    setLastFile((m) => ({ ...m, [kind]: file.name }));
     try {
       const buf = await file.arrayBuffer();
       const rows = kind === "ml" ? parseMercadoLivre(buf) : parseShopee(buf);
@@ -441,11 +445,14 @@ function Importar() {
       toast.error(e instanceof Error ? e.message : "Erro ao importar");
     } finally {
       setBusy(false);
+      setBusyKind(null);
     }
   }
 
   async function handleInternal(file: File) {
     setBusy(true);
+    setBusyKind("internal");
+    setLastFile((m) => ({ ...m, internal: file.name }));
     try {
       const { rows, rejected } = parseInternalWithRejections(await file.arrayBuffer());
       if (!rows.length && !rejected.length) throw new Error("Nenhuma linha encontrada. A planilha precisa ter a coluna N.º de venda (ou VENDA) e METRAGEM, N° Pedido G3 ou SKU.");
@@ -483,17 +490,44 @@ function Importar() {
       toast.error(e instanceof Error ? e.message : "Erro ao importar");
     } finally {
       setBusy(false);
+      setBusyKind(null);
     }
   }
 
-  const Picker = ({ kind, label, hint }: { kind: "ml" | "shopee"; label: string; hint: string }) => (
-    <div className="rounded-md border bg-card p-4">
-      <h2 className="font-medium">{label}</h2>
-      <p className="mb-3 text-xs text-muted-foreground">{hint}</p>
-      <input type="file" accept=".xlsx,.xls" disabled={busy} className="text-sm"
-        onChange={(e) => { const f = e.target.files?.[0]; if (f) handle(f, kind); e.target.value = ""; }} />
-    </div>
-  );
+  // Caixa de upload: a área inteira é clicável (não só o "Escolher
+  // arquivo"), aceita arrastar o arquivo para dentro e fica verde
+  // enquanto aquela planilha está sendo processada.
+  const Picker = ({ kind, label, hint, accept, onFile }: {
+    kind: "ml" | "shopee" | "internal"; label: string; hint: string; accept: string;
+    onFile: (f: File) => void;
+  }) => {
+    const processing = busyKind === kind;
+    const fileName = lastFile[kind];
+    return (
+      <div className="rounded-md border bg-card p-4">
+        <h2 className="font-medium">{label}</h2>
+        <p className="mb-3 text-xs text-muted-foreground">{hint}</p>
+        <label
+          className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-md border-2 border-dashed px-4 py-6 text-center text-sm transition-colors ${processing ? "border-green-600 bg-green-50 text-green-800 dark:bg-green-950/40 dark:text-green-200" : "border-muted-foreground/40 hover:border-primary hover:bg-muted/50"}`}
+          onDragOver={(e) => { e.preventDefault(); }}
+          onDrop={(e) => {
+            e.preventDefault();
+            const f = e.dataTransfer.files?.[0];
+            if (f && !busy) onFile(f);
+          }}
+        >
+          <span className="font-medium">
+            {processing ? "Processando…" : "Clique aqui para escolher a planilha"}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {processing && fileName ? `Enviando ${fileName} — aguarde` : fileName ? `Último arquivo: ${fileName}` : "ou arraste o arquivo para cá (.xlsx)"}
+          </span>
+          <input type="file" accept={accept} disabled={busy} className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) onFile(f); e.target.value = ""; }} />
+        </label>
+      </div>
+    );
+  };
 
   return (
     <div className="max-w-4xl space-y-4">
@@ -502,17 +536,10 @@ function Importar() {
         Vendas já existentes (mesmo ID + SKU) não são duplicadas. Se uma venda passou para cancelada, reembolsada ou devolvida, o status e os estornos são atualizados. Uma planilha antiga nunca desfaz um cancelamento.
       </p>
       <div className="grid gap-4 sm:grid-cols-2">
-        {Picker({ kind: "ml", label: "Mercado Livre", hint: "Relatório de Vendas (.xlsx), aba 'Vendas BR', cabeçalho na linha 6." })}
-        {Picker({ kind: "shopee", label: "Shopee", hint: "Exportação de pedidos (.xlsx), aba 'orders', cabeçalho na linha 1." })}
+        {Picker({ kind: "ml", label: "Mercado Livre", hint: "Relatório de Vendas (.xlsx), aba 'Vendas BR', cabeçalho na linha 6.", accept: ".xlsx,.xls", onFile: (f) => handle(f, "ml") })}
+        {Picker({ kind: "shopee", label: "Shopee", hint: "Exportação de pedidos (.xlsx), aba 'orders', cabeçalho na linha 1.", accept: ".xlsx,.xls", onFile: (f) => handle(f, "shopee") })}
       </div>
-      <div className="rounded-md border bg-card p-4">
-        <h2 className="font-medium">Planilha interna Ccabos (complemento e histórico)</h2>
-        <p className="mb-3 text-xs text-muted-foreground">
-          Cruza pela coluna VENDA + SKU. Venda já importada: recebe NF-e, NF-e de devolução, Pedido G3, metragem, Total G3, estoque (Full/Ccabos) e recompra, e é cancelada se houver devolução. Venda que não existe no sistema é criada com os valores da planilha. Sem coluna de Full, o estoque fica como Ccabos.
-        </p>
-        <input type="file" accept=".xlsx,.xls,.csv" disabled={busy} className="text-sm"
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) handleInternal(f); e.target.value = ""; }} />
-      </div>
+      {Picker({ kind: "internal", label: "Planilha interna Ccabos (complemento e histórico)", hint: "Cruza pela coluna VENDA + SKU. Venda já importada: recebe NF-e, NF-e de devolução, Pedido G3, metragem, Total G3, estoque (Full/Ccabos) e recompra, e é cancelada se houver devolução. Venda que não existe no sistema é criada com os valores da planilha. Sem coluna de Full, o estoque fica como Ccabos.", accept: ".xlsx,.xls,.csv", onFile: handleInternal })}
       {busy && <p className="text-sm">Processando…</p>}
       {results.map((r) => (
         <ResultPanel key={`${r.file}:${r.at}`} result={r}
