@@ -117,8 +117,11 @@ export function parseHour(v: unknown): ParsedHour | null {
     if (ampm[3] === "am" && hh === 12) hh = 0;
     return { hour: hh, minute: mm };
   }
-  // Remove marcadores finais: "hs", "hrs", "horas", "min".
-  s = s.replace(/\s*(hs|hrs|horas?|minutos?|min)\.?\s*$/g, "").trim();
+  // Remove marcadores finais: "hs", "hrs", "horas", "min", "h" — e ponto
+  // final solto ("20h43.", "20:43h"). Sem isso, horas escritas como
+  // "20h43" ou "20.43" com um ponto no fim caíam em "Hora inválida".
+  s = s.replace(/\s*(hs|hrs|horas?|minutos?|min|h)\.?\s*$/g, "").trim();
+  s = s.replace(/[.\s]+$/, "").trim();
   // "20:58" / "20:58:00"
   let m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
   if (m) {

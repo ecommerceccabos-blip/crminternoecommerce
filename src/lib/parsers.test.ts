@@ -1,6 +1,24 @@
 import { describe, it, expect } from "vitest";
-import { planSync } from "./parsers";
+import { parseHour, planSync } from "./parsers";
 import type { OrderInput } from "./finance";
+
+describe("parseHour — formatos da coluna Hora", () => {
+  it.each([
+    ["20h43", 20, 43],
+    ["20H43", 20, 43],
+    ["20h 43", 20, 43],
+    ["20h43.", 20, 43],
+    ["20h43min", 20, 43],
+    ["20h43 hs", 20, 43],
+    ["20.43", 20, 43],
+    ["20,43", 20, 43],
+    ["20:43", 20, 43],
+    ["20:43h", 20, 43],
+    ["2043", 20, 43],
+  ])("lê %s como %i:%i", (value, hh, mm) => {
+    expect(parseHour(value)).toEqual({ hour: hh, minute: mm });
+  });
+});
 
 function incomingRow(order_key: string, external_id: string, gross = 25.71): OrderInput {
   return {
