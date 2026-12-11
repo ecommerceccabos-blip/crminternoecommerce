@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
-import { docType, type OrderInput } from "./finance";
-import { isCancelledStatus, num, parseDate, parsePtDate, toUF } from "./parsers";
+import { docType, fmtBRL, orderKeyWithVolume, volumeOfOrderKey, type OrderInput } from "./finance";
+import { buildDateFromParts, isCancelledStatus, num, parseDate, parsePtDate, toUF } from "./parsers";
 import { regionStates } from "./sales-geography";
 
 /** One line of the Ccabos internal control sheet (complemento). */
@@ -14,7 +14,12 @@ export type InternalRow = {
   buyer_name: string; document: string; city: string; is_ad_sale: boolean | null;
   /** Planilha de complemento (N.º de venda + METRAGEM + N° Pedido G3): só localiza e acrescenta. */
   compact?: boolean;
+  /** Verdadeiro quando a data veio das colunas Dia/Mês/Ano sem coluna Hora (assume 00:00). */
+  hour_assumed_midnight?: boolean;
 };
+
+/** Linha rejeitada pelo leitor de data por colunas separadas, com o motivo claro. */
+export type RejectedInternalRow = { external_id: string; reason: string };
 
 const norm = (v: unknown) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase().replace(/\s+/g, " ");
 const str = (v: unknown) => (v == null ? "" : String(v).trim());
@@ -38,15 +43,47 @@ export function channelOf(v: unknown): InternalRow["channel"] {
 export const stockOf = (v: unknown): "full" | "ccabos" => (/full/.test(norm(v)) ? "full" : "ccabos");
 export const yes = (v: unknown) => v === true || /^(sim|s|x|yes|1|true|recompra)$/.test(norm(v));
 
+/** Só o ID da célula da venda, sem tentar interpretar a data embutida nela. */
+const saleIdOf = (v: unknown): string => {
+  const s = str(v);
+  return (s.match(/\d{6,}/)?.[0] ?? s.replace(/\.0+$/, "")).trim();
+};
+
 export function parseInternalRows(rows: unknown[][]): InternalRow[] {
+  return parseInternalRowsDetailed(rows).rows;
+}
+
+/**
+ * Leitor da planilha interna/manual.
+ *
+ * Data por colunas separadas (fonte da verdade): quando a planilha tem as
+ * colunas Dia e Mês, a data é montada por buildDateFromParts a partir de
+ * Dia, Mês, Ano e Hora — com precedência sobre qualquer data embutida na
+ * célula da venda ou na coluna Data. A correspondência é exata após
+ * normalizar (sem acento, minúsculas): "dia" não confunde com
+ * "dia da semana". Ano é obrigatório com 4 dígitos: sem ano, ou com
+ * dia/mês/hora inválidos, a linha é rejeitada com o motivo em `rejected`
+ * e não entra na importação — nunca se usa o ano atual nem a data do
+ * servidor. Sem hora, assume 00:00 e marca `hour_assumed_midnight`.
+ *
+ * Planilhas sem as colunas Dia/Mês usam o parser antigo (data embutida
+ * na célula da venda + coluna Ano) como fallback.
+ */
+export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRow[]; rejected: RejectedInternalRow[] } {
   const isId = (x: string) => x === "venda" || x === "id da venda" || /^n\S*\s*(de )?venda$/.test(x);
   const isExtra = (x: string) => x === "sku" || x.startsWith("metragem") || x.includes("pedido g3");
   const hi = rows.findIndex((r) => r.map(norm).some(isId) && r.map(norm).some(isExtra));
-  if (hi < 0) return [];
+  if (hi < 0) return { rows: [], rejected: [] };
   const h = (rows[hi] ?? []).map(norm);
   const compact = !h.includes("sku");
   const first = (...is: number[]) => is.find((i) => i >= 0) ?? -1;
   const ix = (...names: string[]) => h.findIndex((x) => names.some((n) => x === n || x.startsWith(n)));
+  // Colunas separadas de data: correspondência exata (h já está normalizado).
+  const dayCol = h.indexOf("dia");
+  const monthCol = h.indexOf("mes");
+  const yearCol = first(h.indexOf("ano"), h.indexOf("year"), h.indexOf("exercicio"));
+  const hourCol = h.indexOf("hora");
+  const hasSeparateDate = dayCol >= 0 && monthCol >= 0;
   const c = {
     nf: first(ix("nf-e saida", "nfe saida"), h.findIndex((x) => x === "nf-e" || x === "nfe")), nfd: ix("nf-e devolucao", "nfe devolucao"),
     g3: first(h.findIndex((x) => x.includes("pedido g3")), h.indexOf("pedido")),
@@ -58,13 +95,31 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
   };
   const at = (r: unknown[], i: number) => (i >= 0 ? r[i] : undefined);
   const out: InternalRow[] = [];
+  const rejected: RejectedInternalRow[] = [];
   for (const r of rows.slice(hi + 1)) {
-    const cell = splitSaleCell(at(r, c.id), at(r, c.year));
-    const id = cell.id;
+    const id = hasSeparateDate ? saleIdOf(at(r, c.id)) : splitSaleCell(at(r, c.id), at(r, c.year)).id;
     if (!id) continue;
+    let saleDate: string | null = null;
+    let hourAssumedMidnight = false;
+    if (hasSeparateDate) {
+      if (yearCol < 0) {
+        rejected.push({ external_id: id, reason: "Coluna Ano ausente — a data por colunas separadas exige Dia, Mês e Ano" });
+        continue;
+      }
+      const built = buildDateFromParts(at(r, dayCol), at(r, monthCol), at(r, yearCol), hourCol >= 0 ? at(r, hourCol) : undefined);
+      if (!built.ok) {
+        rejected.push({ external_id: id, reason: built.error });
+        continue;
+      }
+      saleDate = built.iso;
+      hourAssumedMidnight = built.hourAssumedMidnight;
+    } else {
+      const cell = splitSaleCell(at(r, c.id), at(r, c.year));
+      const dateRaw = at(r, c.date) ?? at(r, c.month);
+      saleDate = cell.date ?? (dateRaw !== undefined && str(dateRaw) ? parseDate(dateRaw) : null);
+    }
     const status = str(at(r, c.status));
     const nfd = str(at(r, c.nfd));
-    const dateRaw = at(r, c.date) ?? at(r, c.month);
     // LANCE = metragem vendida; METRO G3 = custo por metro (TOTAL G3 = METRO G3 x LANCE).
     const lance = num(at(r, c.qty));
     const meters = c.meters >= 0 ? num(at(r, c.meters)) : lance;
@@ -78,15 +133,16 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
       external_id: id, sku: str(at(r, c.sku)), channel: channelOf(at(r, c.plat)),
       invoice_number: str(at(r, c.nf)), cancel_invoice_number: nfd, internal_order_id: str(at(r, c.g3)),
       status, is_cancelled: isCancelledStatus(status) || !!nfd, refunds: abs(at(r, c.refund)),
-      sale_date: cell.date ?? (dateRaw !== undefined && str(dateRaw) ? parseDate(dateRaw) : null),
+      sale_date: saleDate,
       purpose: str(at(r, c.purpose)), state: toUF(destination), quantity: c.meters >= 0 ? lance || 1 : 1,
       gross: num(at(r, c.gross)), discounts: abs(at(r, c.disc)), platform_fees: abs(at(r, c.fee)),
       shipping_fees: abs(at(r, c.ship)), bonuses: num(at(r, c.bonus)), total_meters: meters,
       g3_cost: g3, g3_unit_cost: c.unitG3 >= 0 && str(at(r, c.unitG3)) ? unit : null, is_ad_sale: c.origin >= 0 ? /public|ads|anunc|patroc/.test(origin) : null, stock_source: stockOf(at(r, c.stock)), is_repeat_customer: yes(at(r, c.rep)), compact,
       buyer_name: str(at(r, c.client)), document: str(at(r, c.doc)), city: regionStates(city) ? "" : city,
+      hour_assumed_midnight: hourAssumedMidnight,
     });
   }
-  return out;
+  return { rows: out, rejected };
 }
 
 export function parseInternal(buf: ArrayBuffer) {
@@ -100,18 +156,57 @@ export function parseInternal(buf: ArrayBuffer) {
   return [];
 }
 
+/** Como parseInternal, mas devolve também as linhas rejeitadas pelo leitor de data, com o motivo. */
+export function parseInternalWithRejections(buf: ArrayBuffer): { rows: InternalRow[]; rejected: RejectedInternalRow[] } {
+  const wb = XLSX.read(buf, { type: "array" });
+  for (const n of wb.SheetNames) {
+    const ws = wb.Sheets[n];
+    if (!ws) continue;
+    const detailed = parseInternalRowsDetailed(XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" }));
+    if (detailed.rows.length || detailed.rejected.length) return detailed;
+  }
+  return { rows: [], rejected: [] };
+}
+
 export type Existing = { order_key: string; external_id: string; sku: string; channel: string; is_cancelled: boolean; status: string; refunds: number; gross: number };
 
-/** Complement existing platform sales; create the ones that are not in the system yet. Never un-cancels. */
+/** Categoria de UMA linha da planilha interna no relatório de importação.
+ *  As categorias são disjuntas e somam o total de linhas da planilha:
+ *  inserida + complementada + cancelada + ignorada = rows.length. */
+export type InternalCategory = "inserida" | "complementada" | "cancelada" | "ignorada";
+
+export type InternalDetail = {
+  order_key: string; channel: string; external_id: string; sku: string; title: string; buyer_name: string;
+  sale_date: string | null; gross: number; status: string; category: InternalCategory; reason: string;
+};
+
+/** Complement existing platform sales; create the ones that are not in the system yet. Never un-cancels.
+ *  Cada linha cai em exatamente UMA categoria de `details`, com o motivo
+ *  em português claro, para o relatório clicável de importação. */
 export function planInternal(rows: InternalRow[], existing: Existing[]) {
   const byId = new Map<string, Existing[]>();
   for (const e of existing) byId.set(e.external_id, [...(byId.get(e.external_id) ?? []), e]);
   const updates: Record<string, unknown>[] = [];
   const inserts: OrderInput[] = [];
+  const details: InternalDetail[] = [];
   let cancelled = 0;
   const seen = new Set<string>();
+  // Volume dos inserts manuais nesta leva: o mesmo (canal, venda, SKU)
+  // repetido gera vol1, vol2, … em vez de ser descartado pelo `seen`.
+  const insertVol = new Map<string, number>();
+  const base = (r: InternalRow, order_key: string) => ({
+    order_key, channel: r.channel ?? "manual", external_id: r.external_id, sku: r.sku,
+    title: "", buyer_name: r.buyer_name ?? "", sale_date: r.sale_date, gross: Number(r.gross) || 0,
+    status: r.status ?? "",
+  });
   for (const r of rows) {
-    const cands = (byId.get(r.external_id) ?? []).filter((e) => !r.channel || e.channel === r.channel);
+    // Candidatos em ordem de volume: o complemento (sem volume na
+    // planilha) atualiza o primeiro pacote (vol1) quando há vários
+    // pacotes do mesmo SKU; pacotes seguintes só são tocados por uma
+    // linha que os identifique individualmente.
+    const cands = (byId.get(r.external_id) ?? [])
+      .filter((e) => !r.channel || e.channel === r.channel)
+      .sort((a, b) => volumeOfOrderKey(a.order_key) - volumeOfOrderKey(b.order_key));
     const e = cands.find((x) => x.sku === r.sku) ?? (cands.length === 1 || r.compact ? cands[0] : undefined);
     const extra = {
       invoice_number: r.invoice_number, cancel_invoice_number: r.cancel_invoice_number, internal_order_id: r.internal_order_id,
@@ -119,42 +214,93 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       ...(r.is_ad_sale !== null ? { is_ad_sale: r.is_ad_sale } : {}),
     };
     if (r.compact) {
-      if (!e || seen.has(e.order_key)) continue;
+      if (!e) {
+        details.push({ ...base(r, ""), category: "ignorada", reason: "Venda não encontrada no sistema — o complemento só atualiza vendas existentes." });
+        continue;
+      }
+      if (seen.has(e.order_key)) {
+        details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Linha repetida para a mesma venda na planilha — só a primeira foi considerada." });
+        continue;
+      }
       seen.add(e.order_key);
       const add: Record<string, unknown> = { order_key: e.order_key, channel: e.channel, external_id: e.external_id };
-      if (r.internal_order_id) add["internal_order_id"] = r.internal_order_id;
-      if (r.total_meters) add["total_meters"] = r.total_meters;
+      const received: string[] = [];
+      if (r.internal_order_id) { add["internal_order_id"] = r.internal_order_id; received.push(`Pedido G3 ${r.internal_order_id}`); }
+      if (r.total_meters) { add["total_meters"] = r.total_meters; received.push(`metragem ${r.total_meters} m`); }
+      if (!received.length) {
+        details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Nada a complementar — sem Pedido G3 nem metragem." });
+        continue;
+      }
       updates.push(add);
+      details.push({ ...base(r, e.order_key), category: "complementada", reason: `Recebeu: ${received.join("; ")}.` });
       continue;
     }
     if (e) {
-      if (seen.has(e.order_key)) continue;
+      if (seen.has(e.order_key)) {
+        details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Linha repetida para a mesma venda na planilha — só a primeira foi considerada." });
+        continue;
+      }
       seen.add(e.order_key);
       const becomesCancelled = r.is_cancelled && !e.is_cancelled;
-      if (becomesCancelled) cancelled++;
+      if (becomesCancelled) {
+        cancelled++;
+        const refunds = r.refunds || Number(e.gross);
+        updates.push({
+          order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...extra, is_cancelled: true,
+          ...(r.sale_date ? { sale_date: r.sale_date } : {}),
+          ...(r.state ? { state: r.state } : {}),
+          ...(r.city ? { city: r.city } : {}),
+          status: r.status || "Cancelado", refunds,
+        });
+        details.push({ ...base(r, e.order_key), category: "cancelada", reason: `Status "${e.status || "Concluída"}" → "Cancelado"; estorno ${fmtBRL(refunds)}.` });
+        continue;
+      }
+      // O que a linha realmente traz de novo para a venda existente.
+      const received: string[] = [];
+      if (r.invoice_number) received.push(`NF-e ${r.invoice_number}`);
+      if (r.cancel_invoice_number) received.push(`NF-e de devolução ${r.cancel_invoice_number}`);
+      if (r.internal_order_id) received.push(`Pedido G3 ${r.internal_order_id}`);
+      if (r.total_meters) received.push(`metragem ${r.total_meters} m`);
+      if (r.g3_cost != null) received.push(`Total G3 ${fmtBRL(r.g3_cost)}`);
+      if (r.g3_unit_cost != null) received.push(`METRO G3 ${fmtBRL(r.g3_unit_cost)}`);
+      if (r.sale_date) received.push(`data ${r.sale_date.slice(0, 10)}`);
+      if (r.state) received.push(`região/UF ${r.state}`);
+      if (r.city) received.push(`cidade ${r.city}`);
+      if (r.purpose) received.push(`finalidade ${r.purpose}`);
+      if (!received.length) {
+        details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Já complementada, sem mudança." });
+        continue;
+      }
       const isC = e.is_cancelled || r.is_cancelled;
       updates.push({
         order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...extra, is_cancelled: isC,
         ...(r.sale_date ? { sale_date: r.sale_date } : {}),
         ...(r.state ? { state: r.state } : {}),
         ...(r.city ? { city: r.city } : {}),
-        status: becomesCancelled ? r.status || "Cancelado" : e.status,
-        refunds: becomesCancelled ? r.refunds || Number(e.gross) : Number(e.refunds),
+        status: e.status,
+        refunds: Number(e.refunds),
       });
+      details.push({ ...base(r, e.order_key), category: "complementada", reason: `Recebeu: ${received.join("; ")}.` });
     } else {
       const channel = r.channel ?? "manual";
-      const key = `${channel}|${r.external_id}|${r.sku}`;
-      if (seen.has(key)) continue;
+      const volBase = `${channel}|${r.external_id}|${r.sku}`;
+      const vol = (insertVol.get(volBase) ?? 0) + 1;
+      insertVol.set(volBase, vol);
+      const key = orderKeyWithVolume(channel, r.external_id, r.sku, vol);
       seen.add(key);
       if (r.is_cancelled) cancelled++;
       inserts.push({
+        // Legado: só cai aqui quando a planilha antiga não trouxe data nenhuma.
+        // Linhas das colunas Dia/Mês/Ano/Hora sempre chegam com sale_date
+        // definido — as sem ano/data válida foram rejeitadas em parseInternalRowsDetailed.
         order_key: key, channel, external_id: r.external_id, sale_date: r.sale_date ?? new Date().toISOString(),
         status: r.status || "Concluída", is_cancelled: r.is_cancelled, sku: r.sku, title: "", quantity: r.quantity,
         gross: r.gross, platform_fees: r.platform_fees, shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,
         bonuses: r.bonuses, refunds: r.is_cancelled ? r.refunds || r.gross : r.refunds, discounts: r.discounts,
         buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...extra, is_ad_sale: !!r.is_ad_sale,
       });
+      details.push({ ...base(r, key), category: "inserida", reason: r.is_cancelled ? "Venda nova criada a partir da planilha interna (já cancelada)." : "Venda nova criada a partir da planilha interna." });
     }
   }
-  return { updates, inserts, cancelled };
+  return { updates, inserts, cancelled, details };
 }

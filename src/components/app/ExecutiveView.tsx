@@ -8,11 +8,17 @@ import { BrazilMap } from "@/components/app/BrazilMap";
 import { usePeriod } from "@/lib/hooks";
 import { BR_STATES } from "@/lib/br-geo";
 import { regionStates } from "@/lib/sales-geography";
-import { CHANNEL_LABEL, TZ, currentMonth, dayKey, fmtBRL, fmtNum, monthRange } from "@/lib/finance";
+import { CHANNEL_LABEL, currentMonth, dayKey, fmtBRL, fmtNum, getDayType, monthRange, weekdayIndexFromISO, type DayType } from "@/lib/finance";
 
 const COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 const WEEK = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
-const WEEK_EN: Record<string, number> = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+// Tipo do dia (ordem do painel "Vendas por tipo de dia"): rótulo exibido por tipo calculado.
+const DAY_TYPE_ROWS: { tipo: DayType; label: string }[] = [
+  { tipo: "util", label: "Útil" },
+  { tipo: "fim de semana", label: "Fim de semana" },
+  { tipo: "feriado", label: "Feriado" },
+  { tipo: "ponto facultativo", label: "Ponto facultativo" },
+];
 const MONTHS = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 
 async function fetchYears(): Promise<string[]> {
@@ -48,6 +54,8 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
     const b2: Record<string, { clientes: Set<string>; valor: number }> = { B2C: { clientes: new Set(), valor: 0 }, B2B: { clientes: new Set(), valor: 0 } };
     const days = new Map<string, { bruto: number; cancel: number }>();
     const week = WEEK.map((d) => ({ dia: d, vendas: 0, valor: 0 }));
+    // Vendas por tipo de dia (só não canceladas, como o gráfico por dia da semana).
+    const dayType = DAY_TYPE_ROWS.map((r) => ({ tipo: r.label, vendas: 0, valor: 0 }));
     const plat: Record<string, number> = {};
     const region: Record<string, number> = {};
     const uf: Record<string, { n: number; v: number }> = {};
@@ -61,8 +69,13 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       const e = days.get(d) ?? { bruto: 0, cancel: 0 };
       e.bruto += Number(o.gross); e.cancel += Number(o.refunds); days.set(d, e);
       if (o.is_cancelled) continue;
-      const wd = week[WEEK_EN[new Date(o.sale_date).toLocaleDateString("en-US", { weekday: "short", timeZone: TZ })] ?? 0]!;
+      // Dia da semana calculado da data (Date.UTC, sem fuso do navegador):
+      // JS 0 = domingo -> WEEK[6]; 1 = segunda -> WEEK[0].
+      const wi = weekdayIndexFromISO(o.sale_date);
+      const wd = week[wi == null ? 0 : (wi + 6) % 7]!;
       wd.vendas++; wd.valor += Number(o.gross);
+      const dt = dayType[DAY_TYPE_ROWS.findIndex((r) => r.tipo === getDayType(o.sale_date))]!;
+      dt.vendas++; dt.valor += Number(o.gross);
       plat[o.channel] = (plat[o.channel] ?? 0) + Number(o.gross);
       const reg = BR_STATES[o.state]?.region ?? (regionStates(o.state) ? o.state : regionStates(o.city) ? o.city : "N/I");
       region[reg] = (region[reg] ?? 0) + Number(o.gross);
@@ -81,6 +94,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       b2: Object.entries(b2).map(([name, x]) => ({ name, clientes: x.clientes.size, valor: x.valor })),
       days: [...days.entries()].sort().map(([d, x]) => ({ dia: yearly ? d.slice(5) : d.slice(8), ...x, liquido: x.bruto - x.cancel })),
       week,
+      dayType,
       plat: Object.entries(plat).map(([k, v]) => ({ name: CHANNEL_LABEL[k] ?? k, value: v })),
       region: Object.entries(region).map(([name, valor]) => ({ name, valor })).sort((a, b) => b.valor - a.valor),
       uf: Object.entries(uf).sort((a, b) => b[1].v - a[1].v),
@@ -131,6 +145,13 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
             <BarChart data={agg.week}><CartesianGrid strokeDasharray="3 3" stroke="var(--border)" /><XAxis dataKey="dia" fontSize={11} /><YAxis fontSize={11} allowDecimals={false} />
               <Tooltip formatter={(v: number, n) => (n === "valor" ? fmtBRL(v) : v)} /><Bar dataKey="vendas" name="Vendas" fill="var(--chart-3)" /></BarChart>
           </ResponsiveContainer></div>
+        </Panel>
+        <Panel title="Vendas por tipo de dia">
+          <table className="tabular w-full text-sm">
+            <thead><tr className="text-left text-xs text-muted-foreground"><th>Tipo de dia</th><th className="text-right">Vendas</th><th className="text-right">Bruto</th></tr></thead>
+            <tbody>{agg.dayType.map((x) => <tr key={x.tipo} className="border-t"><td className="py-1">{x.tipo}</td><td className="text-right">{fmtNum(x.vendas)}</td><td className="text-right">{fmtBRL(x.valor)}</td></tr>)}</tbody>
+          </table>
+          <p className="mt-2 text-xs text-muted-foreground">Só vendas não canceladas. Feriado e ponto facultativo seguem o calendário nacional; um feriado que cai no fim de semana conta como feriado.</p>
         </Panel>
         <Panel title="Participação por Plataforma">
           <div className="h-56"><ResponsiveContainer>

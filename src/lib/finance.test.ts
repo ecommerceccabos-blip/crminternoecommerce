@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeDre, lineMeterCost, type Order } from "./finance";
+import { computeDre, consolidateSales, lineMeterCost, type Order } from "./finance";
 import { parseDate, parseMercadoLivreRows, parseShopeeRows, planSync } from "./parsers";
 
 const o = (p: Partial<Order>): Order => ({
@@ -49,16 +49,67 @@ describe("parsers", () => {
     expect(r.reduce((s, x) => s + x.platform_fees, 0)).toBe(20);
   });
   it("sync blocks duplicates, flags new cancellations, never un-cancels", () => {
+    // As duas linhas S1/A são pacotes distintos (vol1 e vol2), não
+    // duplicatas: vol1 vira cancelamento, vol2 é criado.
     const base = parseShopeeRows([["ID do pedido","Status do pedido","Número de referência SKU","Valor Total"],["S1","Cancelado","A",10],["S1","Cancelado","A",10],["S2","Concluído","A",5],["S3","Concluído","A",5]]);
     const existing = new Map([
-      ["shopee|S1|A", { is_cancelled: false, status: "Concluído", gross: 10, refunds: 0 }],
-      ["shopee|S2|A", { is_cancelled: true, status: "Cancelado", gross: 5, refunds: 5 }],
+      ["shopee|S1|A|vol1", { is_cancelled: false, status: "Concluído", gross: 10, refunds: 0 }],
+      ["shopee|S2|A|vol1", { is_cancelled: true, status: "Cancelado", gross: 5, refunds: 5 }],
     ]);
     const p = planSync(base, existing);
     expect(p.cancelled).toBe(1);
+    expect(p.created).toBe(2);
+    expect(p.skipped).toBe(1);
+    expect(p.toWrite.map((x) => x.external_id).sort()).toEqual(["S1", "S1", "S3"]);
+  });
+});
+
+describe("relatório de importação: motivo por linha e categorias disjuntas", () => {
+  const mlHeader = ["N.º de venda","Data de venda","Estado","Descrição do status","Unidades","Receita por produtos (BRL)","Tarifa de venda e impostos (BRL)","Tarifas de envio (BRL)","Cancelamentos e reembolsos (BRL)","SKU","CPF","Cidade","Estado","CEP"];
+  const mlRow = (id: string, status: string, gross: number, cancel: number): unknown[] =>
+    [id, "12 de novembro de 2026 08:21 hs.", status, "", 1, gross, 10, 5, cancel, "A", "", "", "Rio Grande do Norte", ""];
+  it("ML: nova, cancelamento e ignorada têm motivos distintos e as categorias somam o total dedupado", () => {
+    const rows = parseMercadoLivreRows([[], [], [], [], [], mlHeader,
+      mlRow("100", "Concluída", 100, 0),
+      mlRow("200", "Cancelada", 100, -100),
+      mlRow("300", "Concluída", 50, 0)]);
+    const existing = new Map([
+      ["mercadolivre|200|A|vol1", { is_cancelled: false, status: "Concluída", gross: 100, refunds: 0 }],
+      ["mercadolivre|300|A|vol1", { is_cancelled: false, status: "Concluída", gross: 50, refunds: 0 }],
+    ]);
+    const p = planSync(rows, existing);
     expect(p.created).toBe(1);
-    expect(p.skipped).toBe(2);
-    expect(p.toWrite.map((x) => x.external_id).sort()).toEqual(["S1", "S3"]);
+    expect(p.cancelled).toBe(1);
+    expect(p.skipped).toBe(1);
+    expect(p.updated).toBe(0);
+    expect(p.dedupedTotal).toBe(3);
+    expect(p.duplicates).toBe(0);
+    expect(p.created + p.cancelled + p.updated + p.skipped).toBe(p.dedupedTotal);
+    expect(p.details.map((d) => d.category)).toEqual(["nova", "cancelamento", "ignorada"]);
+    expect(p.details[0]!.reason).toContain("Venda nova");
+    expect(p.details[1]!.reason).toContain("estorno");
+    expect(p.details[2]!.reason).toContain("sem mudança");
+  });
+  it("ML: mudança de valor vira 'atualizada' com o que mudou no motivo", () => {
+    const rows = parseMercadoLivreRows([[], [], [], [], [], mlHeader, mlRow("300", "Concluída", 60, 0)]);
+    const existing = new Map([
+      ["mercadolivre|300|A|vol1", { is_cancelled: false, status: "Concluída", gross: 50, refunds: 0 }],
+    ]);
+    const p = planSync(rows, existing);
+    expect(p.updated).toBe(1);
+    expect(p.details[0]!.category).toBe("atualizada");
+    expect(p.details[0]!.reason).toContain("Bruto");
+  });
+  it("linha repetida com o mesmo order_key conta como duplicada, fora das categorias disjuntas", () => {
+    const rows = parseShopeeRows([["ID do pedido", "Status do pedido", "Número de referência SKU", "Valor Total"],
+      ["S1", "Concluído", "A", 10], ["S2", "Concluído", "A", 5]]);
+    const p = planSync([...rows, rows[0]!], new Map());
+    expect(p.dedupedTotal).toBe(2);
+    expect(p.duplicates).toBe(1);
+    expect(p.created).toBe(2);
+    expect(p.details.filter((d) => d.category === "duplicada")).toHaveLength(1);
+    expect(p.details.find((d) => d.category === "duplicada")!.reason).toContain("repetida na planilha");
+    expect(p.created + p.cancelled + p.updated + p.skipped).toBe(p.dedupedTotal);
   });
 });
 
@@ -80,5 +131,65 @@ describe("ADS de vendas de publicidade", () => {
     expect(lineMeterCost(o({total_meters: 500, g3_cost: 970, g3_unit_cost: 1.94}))).toBe(1.94);
     expect(lineMeterCost(o({total_meters: 500, g3_cost: 970}))).toBe(1.94);
     expect(lineMeterCost(o({total_meters: 0, g3_cost: 970}))).toBeNull();
+  });
+});
+
+describe("pacotes múltiplos do mesmo SKU (índice de volume na order_key)", () => {
+  const mlHeader = ["N.º de venda","Data de venda","Estado","Descrição do status","Unidades","Receita por produtos (BRL)","Tarifa de venda e impostos (BRL)","Tarifas de envio (BRL)","Cancelamentos e reembolsos (BRL)","SKU","CPF","Cidade","Estado","CEP"];
+  const mlRow = (gross: number): unknown[] => ["2000","12 de novembro de 2026 08:21 hs.","Concluída","",1,gross,10,5,0,"A","","","Rio Grande do Norte",""];
+  it("Mercado Livre: 3 linhas com mesmo ID e SKU geram vol1/vol2/vol3 e o sync cria as 3", () => {
+    const rows = parseMercadoLivreRows([[],[],[],[],[], mlHeader, mlRow(100), mlRow(100), mlRow(100)]);
+    expect(rows.map((r) => r.order_key)).toEqual(["mercadolivre|2000|A|vol1", "mercadolivre|2000|A|vol2", "mercadolivre|2000|A|vol3"]);
+    const p = planSync(rows, new Map());
+    expect(p.created).toBe(3);
+    expect(p.skipped).toBe(0);
+    expect(p.toWrite).toHaveLength(3);
+  });
+  it("Shopee: 2 pacotes do mesmo SKU geram vol1/vol2 e os valores do pedido contam uma só vez", () => {
+    const rows = parseShopeeRows([["ID do pedido","Status do pedido","Número de referência SKU","Quantidade","Valor Total","Taxa de comissão líquida"],
+      ["S1","Concluído","A",1,200,20],["S1","Concluído","A",1,200,20]]);
+    expect(rows.map((r) => r.order_key)).toEqual(["shopee|S1|A|vol1", "shopee|S1|A|vol2"]);
+    expect(rows.reduce((s, x) => s + x.gross, 0)).toBe(200);
+    expect(rows.reduce((s, x) => s + x.platform_fees, 0)).toBe(20);
+  });
+  it("Shopee: SKUs diferentes do mesmo pedido começam cada um no vol1", () => {
+    const rows = parseShopeeRows([["ID do pedido","Status do pedido","Número de referência SKU","Quantidade","Valor Total","Taxa de comissão líquida"],
+      ["S1","Concluído","A",1,200,20],["S1","Concluído","B",2,200,20]]);
+    expect(rows.map((r) => r.order_key)).toEqual(["shopee|S1|A|vol1", "shopee|S1|B|vol1"]);
+  });
+  it("venda consolidada: 1 linha por venda, valores somados e METRO G3 ponderado", () => {
+    const pkgs = [
+      o({ external_id: "10", order_key: "mercadolivre|10|A|vol1", import_position: 1, gross: 100, platform_fees: 10, quantity: 1, total_meters: 100, g3_cost: 60 }),
+      o({ external_id: "10", order_key: "mercadolivre|10|A|vol2", import_position: 2, gross: 50, platform_fees: 5, quantity: 2, total_meters: 50, g3_cost: 30 }),
+    ];
+    const [sale] = consolidateSales(pkgs, {});
+    expect(sale!.packageCount).toBe(2);
+    expect(sale!.gross).toBe(150);
+    expect(sale!.platformFees).toBe(15);
+    expect(sale!.quantity).toBe(3);
+    expect(sale!.totalMeters).toBe(150);
+    expect(sale!.totalG3).toBe(90);
+    expect(sale!.meterCost).toBeCloseTo(0.6);
+    expect(sale!.skuLabel).toBe("A");
+    expect(sale!.representative.order_key).toBe("mercadolivre|10|A|vol1");
+  });
+  it("venda consolidada com SKUs diferentes resume como 'primeiro +N'", () => {
+    const pkgs = [
+      o({ external_id: "11", order_key: "shopee|11|A|vol1", import_position: 1, sku: "A", title: "Cabo A" }),
+      o({ external_id: "11", order_key: "shopee|11|B|vol1", import_position: 2, sku: "B", title: "Cabo B" }),
+    ];
+    const [sale] = consolidateSales(pkgs, {});
+    expect(sale!.packageCount).toBe(2);
+    expect(sale!.skuLabel).toBe("A +1");
+    expect(sale!.titleLabel).toBe("Cabo A +1");
+  });
+  it("venda consolidada reflete cancelamento de qualquer pacote", () => {
+    const pkgs = [
+      o({ external_id: "12", order_key: "mercadolivre|12|A|vol1", import_position: 1, status: "Entregue", gross: 100 }),
+      o({ external_id: "12", order_key: "mercadolivre|12|A|vol2", import_position: 2, status: "Cancelado", is_cancelled: true, gross: 50, refunds: 50 }),
+    ];
+    const [sale] = consolidateSales(pkgs, {});
+    expect(sale!.isCancelled).toBe(true);
+    expect(sale!.status).toBe("Cancelado");
   });
 });

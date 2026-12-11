@@ -43,6 +43,96 @@ export function lineProfit(o: Order, costs: CostMap) {
   return Number(o.gross) - Number(o.refunds) - lineDeductions(o) + Number(o.bonuses) - lineCmv(o, costs) - lineAdCost(o);
 }
 
+/**
+ * Índice de volume na order_key: `canal|id|sku|volN`, com N = 1, 2, 3…
+ * na ordem de importação. Vendas com 2, 3 ou 4 pacotes do mesmo SKU
+ * deixam de colidir na chave e nenhum pacote é descartado. Chaves
+ * antigas sem o sufixo equivalem a vol1 (volumeOfOrderKey devolve 1).
+ */
+export function orderKeyWithVolume(channel: string, externalId: string, sku: string, volume: number): string {
+  return `${channel}|${externalId}|${sku}|vol${Math.max(1, Math.trunc(volume) || 1)}`;
+}
+
+export function volumeOfOrderKey(orderKey: string): number {
+  const m = String(orderKey ?? "").match(/\|vol(\d+)$/);
+  return m ? Number(m[1]) : 1;
+}
+
+/** Pacotes de uma mesma venda, na ordem de importação (import_position, depois volume). */
+export function sortPackages(packages: Order[]): Order[] {
+  return [...packages].sort((a, b) =>
+    (Number(a.import_position ?? 0) - Number(b.import_position ?? 0)) ||
+    (volumeOfOrderKey(a.order_key) - volumeOfOrderKey(b.order_key)) ||
+    String(a.id).localeCompare(String(b.id)));
+}
+
+export type ConsolidatedSale = {
+  key: string; channel: Order["channel"]; external_id: string;
+  packages: Order[]; representative: Order; packageCount: number;
+  skuLabel: string; titleLabel: string;
+  totalMeters: number; quantity: number;
+  gross: number; platformFees: number; discounts: number; shippingFees: number;
+  bonuses: number; refunds: number; netSale: number; totalG3: number; profit: number;
+  /** METRO G3 consolidado: média ponderada totalG3/totalMeters quando há metragem e custo; senão o do primeiro pacote. */
+  meterCost: number | null;
+  isCancelled: boolean; status: string; cancelInvoiceNumber: string;
+};
+
+/**
+ * Uma venda consolidada a partir dos seus pacotes. Valores somados por
+ * pacote: Venda Bruta, Tarifa Plataforma, Cupons/Descontos, Custos Envio,
+ * Bônus, Estornos, Venda Líquida, Total G3 (soma do Custo G3 efetivo de
+ * cada pacote, via lineCmv) e Gordura (soma do lucro por pacote).
+ * Taxas de nível de pedido da Shopee já vêm só no primeiro pacote, então
+ * a soma não duplica nada. Data, cliente, plataforma e demais campos do
+ * cabeçalho vêm do primeiro pacote; se algum pacote estiver cancelado, o
+ * status consolidado reflete o cancelamento.
+ */
+export function consolidateSale(packages: Order[], costs: CostMap): ConsolidatedSale {
+  const sorted = sortPackages(packages);
+  const first = sorted[0]!;
+  const sum = (f: (o: Order) => number) => sorted.reduce((s, o) => s + f(o), 0);
+  const totalMeters = sum((o) => Number(o.total_meters) || 0);
+  const totalG3 = sum((o) => lineCmv(o, costs));
+  const cancelled = sorted.find((o) => o.is_cancelled);
+  const distinctSkus = [...new Set(sorted.map((o) => o.sku).filter(Boolean))];
+  const distinctTitles = [...new Set(sorted.map((o) => o.title).filter(Boolean))];
+  return {
+    key: `${first.channel}|${first.external_id}`,
+    channel: first.channel, external_id: first.external_id,
+    packages: sorted, representative: first, packageCount: sorted.length,
+    skuLabel: distinctSkus.length <= 1 ? (first.sku || "") : `${first.sku} +${distinctSkus.length - 1}`,
+    titleLabel: distinctTitles.length <= 1 ? (first.title || "") : `${first.title} +${distinctTitles.length - 1}`,
+    totalMeters, quantity: sum((o) => Number(o.quantity) || 0),
+    gross: sum((o) => Number(o.gross) || 0),
+    platformFees: sum((o) => Number(o.platform_fees) || 0),
+    discounts: sum((o) => Number(o.discounts ?? 0) || 0),
+    shippingFees: sum((o) => Number(o.shipping_fees) || 0),
+    bonuses: sum((o) => Number(o.bonuses) || 0),
+    refunds: sum((o) => Number(o.refunds) || 0),
+    netSale: sum((o) => lineNetSale(o)),
+    totalG3, profit: sum((o) => lineProfit(o, costs)),
+    meterCost: totalMeters > 0 && totalG3 > 0 ? totalG3 / totalMeters : lineMeterCost(first),
+    isCancelled: sorted.some((o) => o.is_cancelled),
+    status: cancelled ? cancelled.status : first.status,
+    cancelInvoiceNumber: sorted.map((o) => o.cancel_invoice_number).find(Boolean) ?? "",
+  };
+}
+
+/** Agrupa pedidos por venda (channel|external_id), na ordem em que aparecem. */
+export function groupSales(orders: Order[]): Order[][] {
+  const groups = new Map<string, Order[]>();
+  for (const o of orders) {
+    const k = `${o.channel}|${o.external_id}`;
+    groups.set(k, [...(groups.get(k) ?? []), o]);
+  }
+  return [...groups.values()].map(sortPackages);
+}
+
+export function consolidateSales(orders: Order[], costs: CostMap): ConsolidatedSale[] {
+  return groupSales(orders).map((pkgs) => consolidateSale(pkgs, costs));
+}
+
 export type Dre = {
   gross: number;
   refunds: number;
@@ -91,6 +181,141 @@ export const fmtNum = (n: number) => new Intl.NumberFormat("pt-BR").format(n || 
 export const fmtDate = (iso: string) =>
   new Date(iso).toLocaleString("pt-BR", { timeZone: TZ, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 export const dayKey = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: TZ });
+
+/**
+ * Dia da semana, fim de semana e feriado — sempre calculados a partir da
+ * data (AAAA-MM-DD no início do ISO), nunca lidos da planilha. O cálculo
+ * usa Date.UTC, que é determinístico e não depende do relógio do servidor
+ * para o ano nem do fuso horário do navegador.
+ */
+export const WEEKDAY_SHORT_PT = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"] as const;
+export const WEEKDAY_FULL_PT = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"] as const;
+
+export function weekdayIndexFromISO(iso: string): number | null {
+  const m = String(iso ?? "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return new Date(Date.UTC(y, mo - 1, d)).getUTCDay(); // 0 = domingo … 6 = sábado
+}
+
+/** "Seg", "Ter", … "Dom". Retorna "" quando a data é inválida. */
+export function getWeekdayLabel(iso: string): string {
+  const i = weekdayIndexFromISO(iso);
+  return i == null ? "" : WEEKDAY_SHORT_PT[i]!;
+}
+
+/** "segunda-feira", "terça-feira", … Retorna "" quando a data é inválida. */
+export function getWeekdayLabelFull(iso: string): string {
+  const i = weekdayIndexFromISO(iso);
+  return i == null ? "" : WEEKDAY_FULL_PT[i]!;
+}
+
+export function isWeekend(iso: string): boolean {
+  const i = weekdayIndexFromISO(iso);
+  return i === 0 || i === 6;
+}
+
+/** Domingo de Páscoa pelo algoritmo gregoriano anônimo. Retorna { month: 3 | 4, day }. */
+export function easterSunday(year: number): { month: number; day: number } {
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100;
+  const d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31); // 3 = março, 4 = abril
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return { month, day };
+}
+
+function addDaysUTC(year: number, month: number, day: number, delta: number): { year: number; month: number; day: number } {
+  const t = new Date(Date.UTC(year, month - 1, day) + delta * 86400000);
+  return { year: t.getUTCFullYear(), month: t.getUTCMonth() + 1, day: t.getUTCDate() };
+}
+
+export type HolidayKind = "feriado" | "ponto facultativo";
+export type HolidayInfo = { name: string; kind: HolidayKind };
+
+const FIXED_HOLIDAYS: Record<string, string> = {
+  "01-01": "Confraternização Universal",
+  "04-21": "Tiradentes",
+  "05-01": "Dia do Trabalhador",
+  "09-07": "Independência do Brasil",
+  "10-12": "Nossa Senhora Aparecida",
+  "11-02": "Finados",
+  "11-15": "Proclamação da República",
+  "11-20": "Dia Nacional de Zumbi e da Consciência Negra",
+  "12-25": "Natal",
+};
+
+/**
+ * Feriado brasileiro da data, ou null. Carnaval (segunda e terça) e Corpus
+ * Christi são ponto facultativo no calendário federal — sinalizados como
+ * "ponto facultativo", não como feriado nacional. Sexta-feira Santa é
+ * feriado nacional.
+ */
+export function getBrazilHoliday(iso: string): HolidayInfo | null {
+  const m = String(iso ?? "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const key = `${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const fixed = FIXED_HOLIDAYS[key];
+  if (fixed) return { name: fixed, kind: "feriado" };
+  const e = easterSunday(y);
+  const movable: { delta: number; name: string; kind: HolidayKind }[] = [
+    { delta: -48, name: "Carnaval (segunda-feira)", kind: "ponto facultativo" },
+    { delta: -47, name: "Carnaval (terça-feira)", kind: "ponto facultativo" },
+    { delta: -2, name: "Sexta-feira Santa", kind: "feriado" },
+    { delta: 60, name: "Corpus Christi", kind: "ponto facultativo" },
+  ];
+  for (const mv of movable) {
+    const t = addDaysUTC(y, e.month, e.day, mv.delta);
+    if (t.month === mo && t.day === d) return { name: mv.name, kind: mv.kind };
+  }
+  return null;
+}
+
+export function isHoliday(iso: string): boolean {
+  return getBrazilHoliday(iso)?.kind === "feriado";
+}
+
+export function isOptionalHoliday(iso: string): boolean {
+  return getBrazilHoliday(iso)?.kind === "ponto facultativo";
+}
+
+export type DayType = "util" | "fim de semana" | "feriado" | "ponto facultativo";
+
+/**
+ * Tipo do dia para o Dashboard, em categorias exclusivas. Precedência:
+ * feriado nacional primeiro, depois ponto facultativo, depois fim de
+ * semana — um feriado que cai no domingo conta como feriado, não como
+ * fim de semana.
+ */
+export function getDayType(iso: string): DayType {
+  const h = getBrazilHoliday(iso);
+  if (h?.kind === "feriado") return "feriado";
+  if (h?.kind === "ponto facultativo") return "ponto facultativo";
+  if (isWeekend(iso)) return "fim de semana";
+  return "util";
+}
+
+export function getDayFlags(iso: string): {
+  weekdayLabel: string;
+  weekdayIndex: number | null;
+  isWeekend: boolean;
+  holiday: HolidayInfo | null;
+  dayType: DayType;
+} {
+  return {
+    weekdayLabel: getWeekdayLabel(iso),
+    weekdayIndex: weekdayIndexFromISO(iso),
+    isWeekend: isWeekend(iso),
+    holiday: getBrazilHoliday(iso),
+    dayType: getDayType(iso),
+  };
+}
 
 export function monthRange(ym: string): [string, string] {
   const [y = 2000, m = 1] = ym.split("-").map(Number);

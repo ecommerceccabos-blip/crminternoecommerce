@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { docType, type OrderInput } from "./finance";
+import { docType, fmtBRL, orderKeyWithVolume, type OrderInput } from "./finance";
 
 const CANCEL_RE = /cancelad|reembols|devolvid|devolu[cç][aã]o (conclu|finaliz|aprovad)|devolução$/i;
 
@@ -39,17 +39,174 @@ const PT_MONTHS: Record<string, string> = {
 
 const MON3: Record<string, number> = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
 
+export function isLeapYear(y: number): boolean {
+  return y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+}
+
+export function daysInMonth(year: number, month: number): number {
+  return [31, isLeapYear(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 0;
+}
+
+const PT_MONTH_NAME: Record<string, number> = {
+  janeiro: 1, jan: 1, fevereiro: 2, fev: 2, marco: 3, mar: 3, abril: 4, abr: 4,
+  maio: 5, mai: 5, junho: 6, jun: 6, julho: 7, jul: 7, agosto: 8, ago: 8,
+  setembro: 9, set: 9, outubro: 10, out: 10, novembro: 11, nov: 11, dezembro: 12, dez: 12,
+};
+
+/** Mês por número (1–12), nome completo ou abreviado em português. Retorna null se inválido. */
+export function parseMonth(v: unknown): number | null {
+  if (typeof v === "number" && Number.isFinite(v)) {
+    const n = Math.trunc(v);
+    return n >= 1 && n <= 12 ? n : null;
+  }
+  const s = String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase().replace(/[.]+$/, "");
+  if (!s) return null;
+  if (/^\d{1,2}$/.test(s)) {
+    const n = Number(s);
+    return n >= 1 && n <= 12 ? n : null;
+  }
+  return PT_MONTH_NAME[s] ?? null;
+}
+
+export type ParsedHour = { hour: number; minute: number };
+
+/**
+ * Hora em todas as formas que a planilha pode trazer. Aceita:
+ * "20:58", "20:58:00", "20h58", "20h58min", "20h", "20", "2058", "20.58",
+ * "20,58", "8:58 PM", "20:58 hs", número inteiro 20 (= 20:00), número 2058
+ * (= 20:58) e fração de dia do Excel entre 0 e 1 (ex.: 0,87 ≈ 20:52).
+ * Retorna null quando não há hora (vazio) ou o valor é inválido.
+ * Sem hora, quem chama assume 00:00 e registra isso.
+ */
+export function parseHour(v: unknown): ParsedHour | null {
+  if (v == null) return null;
+  if (typeof v === "number") {
+    if (!Number.isFinite(v)) return null;
+    // Fração de dia do Excel: 0 < v < 1, ou a parte fracionária de um serial data+hora.
+    if (v > 0 && v < 1) {
+      const total = Math.floor(v * 24 * 60);
+      return { hour: Math.floor(total / 60), minute: total % 60 };
+    }
+    if (!Number.isInteger(v)) {
+      const frac = v - Math.floor(v);
+      if (frac <= 0) return null;
+      const total = Math.floor(frac * 24 * 60);
+      return { hour: Math.floor(total / 60), minute: total % 60 };
+    }
+    if (v >= 0 && v <= 23) return { hour: v, minute: 0 };
+    if (v >= 100 && v <= 2359) {
+      const hh = Math.floor(v / 100), mm = v % 100;
+      return mm <= 59 ? { hour: hh, minute: mm } : null;
+    }
+    return null;
+  }
+  let s = String(v).trim().toLowerCase();
+  if (!s) return null;
+  // Fração de dia do Excel escrita como texto: "0,87" / "0.87".
+  if (/^0[.,]\d+$/.test(s)) {
+    const total = Math.floor(Number(s.replace(",", ".")) * 24 * 60);
+    return { hour: Math.floor(total / 60), minute: total % 60 };
+  }
+  // "8:58 PM" / "8 PM" / "8h58 pm"
+  const ampm = s.match(/^(\d{1,2})(?:[:h.,](\d{1,2}))?\s*(am|pm)\b/);
+  if (ampm) {
+    let hh = Number(ampm[1]);
+    const mm = ampm[2] ? Number(ampm[2]) : 0;
+    if (hh < 1 || hh > 12 || mm > 59) return null;
+    if (ampm[3] === "pm" && hh !== 12) hh += 12;
+    if (ampm[3] === "am" && hh === 12) hh = 0;
+    return { hour: hh, minute: mm };
+  }
+  // Remove marcadores finais: "hs", "hrs", "horas", "min".
+  s = s.replace(/\s*(hs|hrs|horas?|minutos?|min)\.?\s*$/g, "").trim();
+  // "20:58" / "20:58:00"
+  let m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (m) {
+    const hh = Number(m[1]), mm = Number(m[2]);
+    return hh <= 23 && mm <= 59 ? { hour: hh, minute: mm } : null;
+  }
+  // "20h58", "20h58min", "20 h 58", "20h"
+  m = s.match(/^(\d{1,2})\s*h\s*(\d{1,2})?$/);
+  if (m) {
+    const hh = Number(m[1]), mm = m[2] ? Number(m[2]) : 0;
+    return hh <= 23 && mm <= 59 ? { hour: hh, minute: mm } : null;
+  }
+  // "20.58" / "20,58" (separador decimal usado como ":")
+  m = s.match(/^(\d{1,2})[.,](\d{2})$/);
+  if (m) {
+    const hh = Number(m[1]), mm = Number(m[2]);
+    return hh <= 23 && mm <= 59 ? { hour: hh, minute: mm } : null;
+  }
+  // "2058" (HHMM, 4 dígitos) ou "958" (HMM, 3 dígitos)
+  m = s.match(/^(\d{2})(\d{2})$/);
+  if (m) {
+    const hh = Number(m[1]), mm = Number(m[2]);
+    return hh <= 23 && mm <= 59 ? { hour: hh, minute: mm } : null;
+  }
+  m = s.match(/^(\d)(\d{2})$/);
+  if (m) {
+    const hh = Number(m[1]), mm = Number(m[2]);
+    return mm <= 59 ? { hour: hh, minute: mm } : null;
+  }
+  // "20" (só a hora)
+  m = s.match(/^(\d{1,2})$/);
+  if (m) {
+    const hh = Number(m[1]);
+    return hh <= 23 ? { hour: hh, minute: 0 } : null;
+  }
+  return null;
+}
+
+export type DatePartsResult =
+  | { ok: true; iso: string; hourAssumedMidnight: boolean }
+  | { ok: false; error: string };
+
+/**
+ * Monta a data exata a partir das colunas separadas Dia, Mês, Ano e Hora.
+ * A data é construída matematicamente como AAAA-MM-DDTHH:MM:00-03:00,
+ * sem relógio do servidor e sem inventar ano.
+ * - Dia: 1–31, validado contra o mês/ano (30/02 é rejeitado; 29/02 só vale
+ *   em ano bissexto).
+ * - Mês: número 1–12, nome completo ou abreviado em português.
+ * - Ano: obrigatório, com 4 dígitos. Sem ano, a linha é rejeitada — nunca
+ *   se usa o ano atual nem a data do servidor.
+ * - Hora: qualquer forma aceita por parseHour; ausente, assume 00:00 e
+ *   registra isso em `hourAssumedMidnight`.
+ */
+export function buildDateFromParts(day: unknown, month: unknown, year: unknown, hour?: unknown): DatePartsResult {
+  const d = typeof day === "number"
+    ? Math.trunc(day)
+    : /^\d{1,2}$/.test(String(day ?? "").trim()) ? Number(String(day).trim()) : NaN;
+  if (!Number.isFinite(d) || d < 1 || d > 31) return { ok: false, error: `Dia inválido: ${String(day ?? "")}` };
+  const mo = parseMonth(month);
+  if (mo == null) return { ok: false, error: `Mês inválido: ${String(month ?? "")}` };
+  const yRaw = String(year ?? "").trim();
+  if (!/^\d{4}$/.test(yRaw)) return { ok: false, error: "Ano ausente ou inválido — a coluna Ano é obrigatória (4 dígitos)" };
+  const y = Number(yRaw);
+  if (y < 1900 || y > 2100) return { ok: false, error: `Ano fora do intervalo: ${yRaw}` };
+  if (d > daysInMonth(y, mo)) return { ok: false, error: `Data inválida: ${d}/${mo}/${y} não existe` };
+  const hourEmpty = hour === undefined || hour === null || (typeof hour === "string" && hour.trim() === "");
+  if (hourEmpty) return { ok: true, iso: `${y}-${p(mo)}-${p(d)}T00:00:00-03:00`, hourAssumedMidnight: true };
+  const parsed = parseHour(hour);
+  if (!parsed) return { ok: false, error: `Hora inválida: ${String(hour)}` };
+  return { ok: true, iso: `${y}-${p(mo)}-${p(d)}T${p(parsed.hour)}:${p(parsed.minute)}:00-03:00`, hourAssumedMidnight: false };
+}
+
 /**
  * Datas com mês por nome, com ou sem dia da semana e hora:
  * "sábado, 20 de janeiro de 2024", "30 jan 2024 20h58.", "2 nov 18:13 hs", "12 de novembro de 2026 10:59 hs."
- * O dia da semana é ignorado (recalculado pela data). Ano ausente usa `year` ou o ano atual.
+ * O dia da semana é ignorado (recalculado pela data). Ano ausente retorna
+ * null — nunca usa o ano atual nem a data do servidor. Quem precisa de
+ * data exata deve usar buildDateFromParts com as colunas Dia/Mês/Ano/Hora.
  */
 export function parsePtDate(v: unknown, year?: unknown): string | null {
   const s = String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const m = s.match(/(\d{1,2})\s*(?:de\s+)?([a-z]{3})[a-z]*\.?(?:[\s,/-]*(?:de\s+)?(\d{4}))?(?:\D+?(\d{1,2})\s*[:h]\s*(\d{2})?)?/);
   const mon = m ? MON3[m[2]!] : undefined;
   if (!m || !mon) return null;
-  const y = Number(m[3] || String(year ?? "").match(/\d{4}/)?.[0] || new Date().getFullYear());
+  const yText = m[3] || String(year ?? "").match(/\d{4}/)?.[0];
+  if (!yText) return null;
+  const y = Number(yText);
   const hh = Math.min(23, +(m[4] ?? 0)), mm = Math.min(59, +(m[5] ?? 0));
   return `${y}-${p(mon)}-${p(+m[1]!)}T${p(hh)}:${p(mm)}:00-03:00`;
 }
@@ -67,6 +224,9 @@ export function parseDate(v: unknown): string {
   if (m) return `${m[1]}-${m[2]}-${m[3]}T${m[4] ?? "00"}:${m[5] ?? "00"}:00-03:00`;
   m = s.match(/(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?/);
   if (m) return `${m[3]}-${m[2]}-${m[1]}T${m[4] ?? "00"}:${m[5] ?? "00"}:00-03:00`;
+  // Legado, só para as planilhas das plataformas (Mercado Livre/Shopee):
+  // a planilha manual/interna não usa este fallback — lá, data sem ano é
+  // rejeitada por buildDateFromParts em vez de ganhar a data do servidor.
   return new Date().toISOString();
 }
 const p = (n: number) => String(n).padStart(2, "0");
@@ -102,6 +262,10 @@ export function parseMercadoLivreRows(rows: unknown[][]): OrderInput[] {
     doc: ix("Tipo e número do documento"), city: ix("Cidade"), uf: ix("Estado", "last"), cep: ix("CEP"),
   };
   const out: OrderInput[] = [];
+  // Índice de volume: vendas com vários pacotes do mesmo SKU geram
+  // chaves distintas (vol1, vol2, …) na ordem das linhas — sem isso,
+  // planSync faria dedup por order_key e descartaria os demais pacotes.
+  const volCounts = new Map<string, number>();
   for (const r of rows.slice(hi + 1)) {
     const id = str(at(r, c.id)).replace(/\D/g, "");
     if (!id) continue;
@@ -113,8 +277,11 @@ export function parseMercadoLivreRows(rows: unknown[][]): OrderInput[] {
     if (cancelled && refunds === 0) refunds = gross;
     const document = (str(at(r, c.cpf)) || str(at(r, c.doc))).replace(/\D/g, "");
     const sku = str(at(r, c.sku));
+    const volBase = `mercadolivre|${id}|${sku}`;
+    const vol = (volCounts.get(volBase) ?? 0) + 1;
+    volCounts.set(volBase, vol);
     out.push({
-      order_key: `mercadolivre|${id}|${sku}`, channel: "mercadolivre", external_id: id,
+      order_key: orderKeyWithVolume("mercadolivre", id, sku, vol), channel: "mercadolivre", external_id: id,
       sale_date: parseDate(at(r, c.date)), status: status || desc, is_cancelled: cancelled,
       sku, title: str(at(r, c.title)), quantity: num(at(r, c.units)) || 1, gross,
       platform_fees: abs(at(r, c.fee)), shipping_fees: abs(at(r, c.ship)), reverse_shipping: 0,
@@ -139,6 +306,10 @@ export function parseShopeeRows(rows: unknown[][]): OrderInput[] {
   };
   const seen = new Set<string>();
   const out: OrderInput[] = [];
+  // Índice de volume por (pedido, SKU): pacotes repetidos do mesmo SKU
+  // geram vol1, vol2, … em vez de colidir na order_key. Valores de nível
+  // de pedido (gross, taxas) continuam só na primeira linha do pedido.
+  const volCounts = new Map<string, number>();
   for (const r of rows.slice(1)) {
     const id = str(at(r, c.id));
     if (!id) continue;
@@ -150,8 +321,11 @@ export function parseShopeeRows(rows: unknown[][]): OrderInput[] {
     const gross = first ? num(at(r, c.total)) : 0; // order-level values only on the first line
     const sku = str(at(r, c.sku)) || str(at(r, c.skuMain));
     const document = str(at(r, c.cpf)).replace(/\D/g, "");
+    const volBase = `shopee|${id}|${sku}`;
+    const vol = (volCounts.get(volBase) ?? 0) + 1;
+    volCounts.set(volBase, vol);
     out.push({
-      order_key: `shopee|${id}|${sku}`, channel: "shopee", external_id: id, sale_date: parseDate(at(r, c.date)),
+      order_key: orderKeyWithVolume("shopee", id, sku, vol), channel: "shopee", external_id: id, sale_date: parseDate(at(r, c.date)),
       status: ret && cancelled ? `${status} / ${ret}` : status, is_cancelled: cancelled, sku,
       title: str(at(r, c.title)), quantity: num(at(r, c.qty)) || 1, gross,
       platform_fees: first ? abs(at(r, c.commission)) + abs(at(r, c.service)) + abs(at(r, c.trans)) : 0,
@@ -167,20 +341,74 @@ export function parseShopeeRows(rows: unknown[][]): OrderInput[] {
 export const parseMercadoLivre = (buf: ArrayBuffer) => parseMercadoLivreRows(sheetRows(buf, "Vendas BR"));
 export const parseShopee = (buf: ArrayBuffer) => parseShopeeRows(sheetRows(buf, "orders"));
 
-export type SyncPlan = { toWrite: OrderInput[]; created: number; cancelled: number; updated: number; skipped: number };
+/** Categoria de UMA linha da planilha no relatório de importação.
+ *  As categorias nova/cancelamento/atualizada/ignorada são disjuntas e
+ *  somam o total de linhas dedupadas; "duplicada" é contada à parte
+ *  (linha repetida dentro da planilha, mesmo order_key). */
+export type SyncCategory = "nova" | "cancelamento" | "atualizada" | "ignorada" | "duplicada";
 
-/** Decide what to write: new rows, rows that became cancelled, rows with changed values. Never un-cancels. */
+export type SyncDetail = {
+  order_key: string; channel: string; external_id: string; sku: string; title: string; buyer_name: string;
+  sale_date: string; gross: number; status: string; category: SyncCategory; reason: string;
+};
+
+export type SyncPlan = {
+  toWrite: OrderInput[]; created: number; cancelled: number; updated: number; skipped: number;
+  /** Um detalhe por linha dedupada, mais um por linha repetida na planilha. */
+  details: SyncDetail[]; duplicates: number; dedupedTotal: number;
+};
+
+/** Decide what to write: new rows, rows that became cancelled, rows with changed values. Never un-cancels.
+ *  O dedup é por order_key — como cada pacote tem seu volume (vol1, vol2…),
+ *  pacotes distintos do mesmo pedido/SKU não colidem e nenhum é descartado.
+ *  Cada linha dedupada cai em exatamente UMA categoria, com o motivo em
+ *  português claro, para o relatório clicável de importação. */
 export function planSync(incoming: OrderInput[], existing: Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number }>): SyncPlan {
-  const dedup = new Map<string, OrderInput>();
-  for (const o of incoming) dedup.set(o.order_key, o);
-  const plan: SyncPlan = { toWrite: [], created: 0, cancelled: 0, updated: 0, skipped: incoming.length - dedup.size };
-  for (const o of dedup.values()) {
+  const plan: SyncPlan = { toWrite: [], created: 0, cancelled: 0, updated: 0, skipped: 0, details: [], duplicates: 0, dedupedTotal: 0 };
+  const seen = new Set<string>();
+  for (const o of incoming) {
+    const base = {
+      order_key: o.order_key, channel: o.channel, external_id: o.external_id, sku: o.sku,
+      title: o.title ?? "", buyer_name: o.buyer_name ?? "", sale_date: o.sale_date, gross: Number(o.gross) || 0,
+      status: o.status ?? "",
+    };
+    if (seen.has(o.order_key)) {
+      plan.duplicates++;
+      plan.details.push({ ...base, category: "duplicada", reason: "Linha repetida na planilha — mesmo order_key; só a primeira linha foi considerada." });
+      continue;
+    }
+    seen.add(o.order_key);
+    plan.dedupedTotal++;
     const e = existing.get(o.order_key);
-    if (!e) { plan.created++; plan.toWrite.push(o); continue; }
-    if (e.is_cancelled && !o.is_cancelled) { plan.skipped++; continue; }
-    if (!e.is_cancelled && o.is_cancelled) { plan.cancelled++; plan.toWrite.push(o); continue; }
-    if (e.status !== o.status || Number(e.gross) !== o.gross || Number(e.refunds) !== o.refunds) { plan.updated++; plan.toWrite.push(o); continue; }
+    if (!e) {
+      plan.created++;
+      plan.toWrite.push(o);
+      plan.details.push({ ...base, category: "nova", reason: "Venda nova — não existia no banco." });
+      continue;
+    }
+    if (e.is_cancelled && !o.is_cancelled) {
+      plan.skipped++;
+      plan.details.push({ ...base, category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento." });
+      continue;
+    }
+    if (!e.is_cancelled && o.is_cancelled) {
+      plan.cancelled++;
+      plan.toWrite.push(o);
+      plan.details.push({ ...base, category: "cancelamento", reason: `Status "${e.status || "Concluída"}" → "Cancelado"; estorno ${fmtBRL(Number(o.refunds) || 0)}.` });
+      continue;
+    }
+    const changes: string[] = [];
+    if (e.status !== o.status) changes.push(`Status "${e.status || "—"}" → "${o.status || "—"}"`);
+    if (Number(e.gross) !== Number(o.gross)) changes.push(`Bruto ${fmtBRL(Number(e.gross))} → ${fmtBRL(Number(o.gross))}`);
+    if (Number(e.refunds) !== Number(o.refunds)) changes.push(`Estorno ${fmtBRL(Number(e.refunds))} → ${fmtBRL(Number(o.refunds))}`);
+    if (changes.length) {
+      plan.updated++;
+      plan.toWrite.push(o);
+      plan.details.push({ ...base, category: "atualizada", reason: `Mudou: ${changes.join("; ")}.` });
+      continue;
+    }
     plan.skipped++;
+    plan.details.push({ ...base, category: "ignorada", reason: "Já importada, sem mudança." });
   }
   return plan;
 }
