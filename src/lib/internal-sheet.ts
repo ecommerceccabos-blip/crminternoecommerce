@@ -194,6 +194,13 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
   // Volume dos inserts manuais nesta leva: o mesmo (canal, venda, SKU)
   // repetido gera vol1, vol2, … em vez de ser descartado pelo `seen`.
   const insertVol = new Map<string, number>();
+  // Linhas já processadas por (canal, venda, SKU) quando a venda já
+  // existe no banco — decide se a linha complementa um pacote que já
+  // existe ou se é um pacote adicional que ainda não está no banco.
+  const processedByBase = new Map<string, number>();
+  // Vendas já canceladas nesta leva (o cancelamento vale para todos os
+  // pacotes da venda, não só para o primeiro).
+  const cancelledSales = new Set<string>();
   const base = (r: InternalRow, order_key: string) => ({
     order_key, channel: r.channel ?? "manual", external_id: r.external_id, sku: r.sku,
     title: "", buyer_name: r.buyer_name ?? "", sale_date: r.sale_date, gross: Number(r.gross) || 0,
@@ -207,7 +214,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     const cands = (byId.get(r.external_id) ?? [])
       .filter((e) => !r.channel || e.channel === r.channel)
       .sort((a, b) => volumeOfOrderKey(a.order_key) - volumeOfOrderKey(b.order_key));
-    const e = cands.find((x) => x.sku === r.sku) ?? (cands.length === 1 || r.compact ? cands[0] : undefined);
+    let e = cands.find((x) => x.sku === r.sku) ?? (cands.length === 1 || r.compact ? cands[0] : undefined);
     const extra = {
       invoice_number: r.invoice_number, cancel_invoice_number: r.cancel_invoice_number, internal_order_id: r.internal_order_id,
       total_meters: r.total_meters, g3_cost: r.g3_cost, ...(r.g3_unit_cost != null ? { g3_unit_cost: r.g3_unit_cost } : {}), stock_source: r.stock_source, is_repeat_customer: r.is_repeat_customer, purpose: r.purpose,
@@ -235,7 +242,63 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       details.push({ ...base(r, e.order_key), category: "complementada", reason: `Recebeu: ${received.join("; ")}.` });
       continue;
     }
+    // Cancelamento: vale para a venda inteira — todos os pacotes dela
+    // são cancelados juntos, com o estorno de cada um. Uma linha de
+    // cancelamento não cria pacote novo nem complementa só o vol1.
+    if (e && r.is_cancelled && !cancelledSales.has(r.external_id)) {
+      cancelledSales.add(r.external_id);
+      const toCancel = cands.filter((x) => !x.is_cancelled);
+      if (!toCancel.length) {
+        details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento." });
+        continue;
+      }
+      for (const cand of toCancel) {
+        const refunds = r.refunds || Number(cand.gross);
+        updates.push({
+          order_key: cand.order_key, channel: cand.channel, external_id: cand.external_id, ...extra, is_cancelled: true,
+          ...(r.sale_date ? { sale_date: r.sale_date } : {}),
+          ...(r.state ? { state: r.state } : {}),
+          ...(r.city ? { city: r.city } : {}),
+          status: r.status || "Cancelado", refunds,
+        });
+        cancelled++;
+      }
+      details.push({ ...base(r, e.order_key), category: "cancelada", reason: `Status "${e.status || "Concluída"}" → "Cancelado" em ${toCancel.length} pacote(s); estorno ${fmtBRL(toCancel.reduce((s, x) => s + (r.refunds || Number(x.gross)), 0))}.` });
+      continue;
+    }
     if (e) {
+      // Segunda linha de cancelamento da mesma venda nesta leva: os
+      // pacotes já foram todos cancelados acima — não duplica o estorno.
+      if (r.is_cancelled && cancelledSales.has(r.external_id)) {
+        details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Cancelamento já aplicado a todos os pacotes desta venda nesta importação." });
+        continue;
+      }
+      // Bater todos os dados da venda: a planilha pode trazer N linhas
+      // para a mesma venda+SKU e o banco só ter M pacotes (M < N).
+      // As linhas excedentes são pacotes adicionais da mesma venda
+      // (mesma NF-e e Pedido G3) — criadas como vol M+1, M+2…, nunca
+      // descartadas como "linha repetida". As linhas até M complementam
+      // os pacotes existentes, na ordem (vol1, vol2, …), não sempre o vol1.
+      const sameSku = cands.filter((x) => x.sku === r.sku);
+      if (sameSku.length > 0) {
+        const baseKey = `${r.channel ?? e.channel}|${r.external_id}|${r.sku}`;
+        const idx = processedByBase.get(baseKey) ?? 0;
+        processedByBase.set(baseKey, idx + 1);
+        if (idx >= sameSku.length) {
+          const vol = idx + 1;
+          const key = orderKeyWithVolume(r.channel ?? e.channel, r.external_id, r.sku, vol);
+          inserts.push({
+            order_key: key, channel: r.channel ?? e.channel, external_id: r.external_id, sale_date: r.sale_date ?? new Date().toISOString(),
+            status: r.status || "Concluída", is_cancelled: false, sku: r.sku, title: "", quantity: r.quantity,
+            gross: r.gross, platform_fees: r.platform_fees, shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,
+            bonuses: r.bonuses, refunds: r.refunds, discounts: r.discounts,
+            buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...extra, is_ad_sale: !!r.is_ad_sale,
+          });
+          details.push({ ...base(r, key), category: "inserida", reason: `Pacote ${vol} adicional da mesma venda — mesma NF-e e Pedido G3, criado em vez de descartado.` });
+          continue;
+        }
+        e = sameSku[idx]!;
+      }
       if (seen.has(e.order_key)) {
         details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Linha repetida para a mesma venda na planilha — só a primeira foi considerada." });
         continue;

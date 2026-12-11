@@ -220,6 +220,34 @@ describe("pacotes múltiplos do mesmo SKU na planilha manual", () => {
     expect(plan.updates).toHaveLength(1);
     expect(plan.updates[0]).toMatchObject({ order_key: "mercadolivre|100|A|vol1" });
   });
+  it("venda existente com 1 pacote e 3 linhas na planilha: complementa vol1 e cria vol2 e vol3, sem descartar", () => {
+    const id = "2000006446316969";
+    const rows = parseInternalRows([H,
+      ["1", "", "G1", "", "", id, "", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""],
+      ["1", "", "G1", "", "", id, "", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 30, 10, 20, 0, "", ""],
+      ["1", "", "G1", "", "", id, "", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 20, 10, 20, 0, "", ""]]);
+    const existing = [
+      { order_key: `mercadolivre|${id}|A|vol1`, external_id: id, sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 },
+    ];
+    const plan = planInternal(rows, existing);
+    expect(plan.updates).toHaveLength(1);
+    expect(plan.updates[0]).toMatchObject({ order_key: `mercadolivre|${id}|A|vol1` });
+    expect(plan.inserts).toHaveLength(2);
+    expect(plan.inserts.map((r) => r.order_key)).toEqual([`mercadolivre|${id}|A|vol2`, `mercadolivre|${id}|A|vol3`]);
+    expect(plan.details.map((d) => d.category)).toEqual(["complementada", "inserida", "inserida"]);
+    expect(plan.details[1]!.reason).toContain("Pacote 2 adicional");
+  });
+  it("cancelamento de uma venda com 2 pacotes cancela os dois juntos", () => {
+    const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
+    const existing = [
+      { order_key: "mercadolivre|100|A|vol1", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 },
+      { order_key: "mercadolivre|100|A|vol2", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 },
+    ];
+    const plan = planInternal(rows, existing);
+    expect(plan.updates).toHaveLength(2);
+    expect(plan.cancelled).toBe(2);
+    expect(plan.details.map((d) => d.category)).toEqual(["cancelada"]);
+  });
 });
 
 describe("relatório de importação interna: motivo por linha", () => {
