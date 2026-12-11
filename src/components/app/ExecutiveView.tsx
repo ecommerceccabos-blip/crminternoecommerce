@@ -83,11 +83,17 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       const t = (top[o.sku || o.title] ??= { sku: o.sku, title: o.title, qty: 0, valor: 0 });
       t.qty += Number(o.quantity); t.valor += Number(o.gross);
     }
+    // Total por mês tem que bater com o Fechamento Anual: 1 venda = 1
+    // venda (não 1 linha por pacote) e as canceladas contam no bruto,
+    // como no DRE — senão a soma dos meses não fecha com o painel.
     const months = MONTHS.map((m) => ({ mes: m, vendas: 0, valor: 0 }));
+    const seenMonthSales = new Set<string>();
     for (const o of orders) {
-      if (o.is_cancelled) continue;
       const mm = months[Number(dayKey(o.sale_date).slice(5, 7)) - 1];
-      if (mm) { mm.vendas++; mm.valor += Number(o.gross); }
+      if (!mm) continue;
+      mm.valor += Number(o.gross);
+      const saleKey = `${o.channel}|${o.external_id}`;
+      if (!seenMonthSales.has(saleKey)) { seenMonthSales.add(saleKey); mm.vendas++; }
     }
     return {
       months,
