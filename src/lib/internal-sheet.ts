@@ -274,17 +274,24 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         continue;
       }
       // Bater todos os dados da venda: a planilha pode trazer N linhas
-      // para a mesma venda+SKU e o banco só ter M pacotes (M < N).
+      // para a mesma venda e o banco só ter M pacotes (M < N).
       // As linhas excedentes são pacotes adicionais da mesma venda
       // (mesma NF-e e Pedido G3) — criadas como vol M+1, M+2…, nunca
       // descartadas como "linha repetida". As linhas até M complementam
       // os pacotes existentes, na ordem (vol1, vol2, …), não sempre o vol1.
+      // Atenção: o SKU da planilha interna nem sempre é igual ao SKU
+      // que veio da plataforma (ex.: "Desova/Cabo" na planilha) — por
+      // isso, quando nenhum pacote do banco tem o SKU da linha, a
+      // comparação usa todos os pacotes da venda (o mesmo critério que
+      // já localizava a venda para complementar). Sem isso, a 2ª e a 3ª
+      // linhas caíam de novo no "linha repetida".
       const sameSku = cands.filter((x) => x.sku === r.sku);
-      if (sameSku.length > 0) {
+      const pkgList = sameSku.length > 0 ? sameSku : cands;
+      {
         const baseKey = `${r.channel ?? e.channel}|${r.external_id}|${r.sku}`;
         const idx = processedByBase.get(baseKey) ?? 0;
         processedByBase.set(baseKey, idx + 1);
-        if (idx >= sameSku.length) {
+        if (idx >= pkgList.length) {
           const vol = idx + 1;
           const key = orderKeyWithVolume(r.channel ?? e.channel, r.external_id, r.sku, vol);
           inserts.push({
@@ -297,7 +304,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
           details.push({ ...base(r, key), category: "inserida", reason: `Pacote ${vol} adicional da mesma venda — mesma NF-e e Pedido G3, criado em vez de descartado.` });
           continue;
         }
-        e = sameSku[idx]!;
+        e = pkgList[idx]!;
       }
       if (seen.has(e.order_key)) {
         details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Linha repetida para a mesma venda na planilha — só a primeira foi considerada." });

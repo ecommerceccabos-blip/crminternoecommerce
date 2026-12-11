@@ -237,6 +237,21 @@ describe("pacotes múltiplos do mesmo SKU na planilha manual", () => {
     expect(plan.details.map((d) => d.category)).toEqual(["complementada", "inserida", "inserida"]);
     expect(plan.details[1]!.reason).toContain("Pacote 2 adicional");
   });
+  it("SKU da planilha diferente do SKU da plataforma: 3 linhas criam vol2 e vol3 mesmo assim", () => {
+    const id = "2000006446316969";
+    const rows = parseInternalRows([H,
+      ["1", "", "G1", "", "", id, "", "", "Mercado Livre", "", "SP", "Desova/Cabo", 1, 25.71, 0, 0, 0, 0, 42, 10, 20, 0, "", ""],
+      ["1", "", "G1", "", "", id, "", "", "Mercado Livre", "", "SP", "Desova/Cabo", 1, 25.71, 0, 0, 0, 0, 30, 10, 20, 0, "", ""],
+      ["1", "", "G1", "", "", id, "", "", "Mercado Livre", "", "SP", "Desova/Cabo", 1, 25.71, 0, 0, 0, 0, 20, 10, 20, 0, "", ""]]);
+    const existing = [
+      { order_key: `mercadolivre|${id}|OUTRO|vol1`, external_id: id, sku: "OUTRO", channel: "mercadolivre", is_cancelled: false, status: "Integrado", refunds: 0, gross: 25.71 },
+    ];
+    const plan = planInternal(rows, existing);
+    expect(plan.updates).toHaveLength(1);
+    expect(plan.inserts).toHaveLength(2);
+    expect(plan.details.map((d) => d.category)).toEqual(["complementada", "inserida", "inserida"]);
+    expect(plan.details.filter((d) => d.reason.includes("Linha repetida"))).toHaveLength(0);
+  });
   it("cancelamento de uma venda com 2 pacotes cancela os dois juntos", () => {
     const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
     const existing = [
