@@ -363,9 +363,20 @@ export type SyncPlan = {
  *  pacotes distintos do mesmo pedido/SKU não colidem e nenhum é descartado.
  *  Cada linha dedupada cai em exatamente UMA categoria, com o motivo em
  *  português claro, para o relatório clicável de importação. */
-export function planSync(incoming: OrderInput[], existing: Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number }>): SyncPlan {
+/** Pré-cadastro manual de uma venda (só o número do pedido, com ou sem
+ *  pacotes), aguardando a planilha completa da plataforma. A chave é
+ *  `canal|nº da venda` e a lista vem na ordem dos volumes (vol1, vol2…). */
+export type PlaceholderRow = { order_key: string; is_cancelled: boolean; status: string; gross: number; refunds: number };
+
+export function planSync(
+  incoming: OrderInput[],
+  existing: Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number }>,
+  placeholders?: Map<string, PlaceholderRow[]>,
+): SyncPlan {
   const plan: SyncPlan = { toWrite: [], created: 0, cancelled: 0, updated: 0, skipped: 0, details: [], duplicates: 0, dedupedTotal: 0 };
   const seen = new Set<string>();
+  // Quantos pré-cadastros de cada venda já foram consumidos nesta importação.
+  const usedPlaceholders = new Map<string, number>();
   for (const o of incoming) {
     const base = {
       order_key: o.order_key, channel: o.channel, external_id: o.external_id, sku: o.sku,
@@ -381,6 +392,33 @@ export function planSync(incoming: OrderInput[], existing: Map<string, { is_canc
     plan.dedupedTotal++;
     const e = existing.get(o.order_key);
     if (!e) {
+      // Pré-cadastro manual: a venda foi registrada só com o número do
+      // pedido (e os pacotes, se for o caso) e agora chega a planilha
+      // completa da plataforma. A planilha atualiza o pré-cadastro no
+      // lugar — com a mesma order_key dele — em vez de criar uma segunda
+      // venda com o mesmo número. Os pacotes são consumidos na ordem:
+      // a 1ª linha da venda preenche o vol1, a 2ª o vol2, e assim por diante.
+      const phKey = `${o.channel}|${o.external_id}`;
+      const phList = placeholders?.get(phKey);
+      const used = usedPlaceholders.get(phKey) ?? 0;
+      const ph = phList?.[used];
+      if (ph) {
+        usedPlaceholders.set(phKey, used + 1);
+        const written = { ...o, order_key: ph.order_key };
+        if (ph.is_cancelled && !o.is_cancelled) {
+          plan.skipped++;
+          plan.details.push({ ...base, category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento." });
+        } else if (!ph.is_cancelled && o.is_cancelled) {
+          plan.cancelled++;
+          plan.toWrite.push(written);
+          plan.details.push({ ...base, category: "cancelamento", reason: `Pré-cadastro manual atualizado — status "${ph.status || "Concluída"}" → "Cancelado"; estorno ${fmtBRL(Number(o.refunds) || 0)}.` });
+        } else {
+          plan.updated++;
+          plan.toWrite.push(written);
+          plan.details.push({ ...base, category: "atualizada", reason: "Pré-cadastro manual atualizado com os dados completos da plataforma." });
+        }
+        continue;
+      }
       plan.created++;
       plan.toWrite.push(o);
       plan.details.push({ ...base, category: "nova", reason: "Venda nova — não existia no banco." });

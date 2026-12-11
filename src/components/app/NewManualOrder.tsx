@@ -42,6 +42,12 @@ function nowTime(): string {
 const initialForm = () => ({
   date: todayISO(),
   time: nowTime(),
+  // Só o número do pedido é obrigatório: o pré-cadastro serve para
+  // registrar a venda (e os pacotes, se houver) e completar depois com
+  // a planilha da plataforma. Todo o resto é opcional.
+  orderNumber: "",
+  platform: "mercadolivre",
+  packages: "1",
   buyer: "",
   document: "",
   sku: "",
@@ -79,25 +85,33 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
 
   async function save() {
     setError("");
-    const buyer = form.buyer.trim();
+    // Único campo obrigatório: o número do pedido.
+    const externalId = form.orderNumber.trim();
+    if (!externalId) { const msg = "Informe o número do pedido."; setError(msg); toast.error(msg); return; }
+    const channel = form.platform;
     const sku = form.sku.trim();
     const title = form.title.trim();
-    if (!buyer) { const msg = "Informe o cliente."; setError(msg); toast.error(msg); return; }
-    if (!sku) { const msg = "Informe o SKU."; setError(msg); toast.error(msg); return; }
-    if (!title) { const msg = "Informe o produto."; setError(msg); toast.error(msg); return; }
+    const buyer = form.buyer.trim();
     // Data montada matematicamente a partir de Dia/Mês/Ano/Hora — sem
     // fallback para a data do servidor: data inválida rejeita o pedido.
     const [y, mo, d] = form.date.split("-").map(Number);
     const built = buildDateFromParts(d, mo, y, form.time || undefined);
     if (!built.ok) { setError(built.error); toast.error(built.error); return; }
+    // Todo o resto é opcional: sem valor informado, o pré-cadastro fica
+    // com zero e é completado depois pela planilha da plataforma.
     const gross = parseMoney(form.gross);
-    if (gross == null || Number.isNaN(gross) || gross <= 0) {
-      const msg = "Informe a venda bruta maior que zero.";
+    if (Number.isNaN(gross) || (gross ?? 0) < 0) {
+      const msg = "Venda bruta inválida — informe um valor maior ou igual a 0.";
       setError(msg); toast.error(msg); return;
     }
-    const qty = Number(form.quantity.replace(",", "."));
+    const qty = Number((form.quantity || "1").replace(",", "."));
     if (!Number.isFinite(qty) || qty < 1 || !Number.isInteger(qty)) {
       const msg = "Informe uma quantidade válida (1 ou mais).";
+      setError(msg); toast.error(msg); return;
+    }
+    const pkgCount = Number(form.packages || "1");
+    if (!Number.isFinite(pkgCount) || pkgCount < 1 || pkgCount > 9 || !Number.isInteger(pkgCount)) {
+      const msg = "Informe o número de pacotes (1 a 9).";
       setError(msg); toast.error(msg); return;
     }
     const meters = parseDecimal(form.meters);
@@ -111,16 +125,19 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
       setError(msg); toast.error(msg); return;
     }
     const document = form.document.replace(/\D/g, "");
-    const stamp = built.iso.slice(0, 19).replace(/[-:T]/g, ""); // AAAAMMDDHHMMSS da data da venda
-    let externalId = `MANUAL-${stamp}`;
     setSaving(true);
-    // Sufixo aleatório curto só se o external_id já existir.
-    const { data: clash } = await supabase.from("orders").select("id").eq("external_id", externalId).maybeSingle();
-    if (clash) externalId = `${externalId}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-    const { error: insertError } = await supabase.from("orders").insert({
-      channel: "manual",
+    // Não duplicar: se esse número já foi pré-cadastrado nessa plataforma,
+    // avisa em vez de criar outra venda com o mesmo número.
+    const { data: clash } = await supabase.from("orders").select("order_key").eq("channel", channel).eq("external_id", externalId).limit(1);
+    if (clash && clash.length > 0) {
+      setSaving(false);
+      const msg = "Esse número de pedido já está cadastrado nessa plataforma.";
+      setError(msg); toast.error(msg); return;
+    }
+    const rows = Array.from({ length: pkgCount }, (_, i) => ({
+      channel,
       external_id: externalId,
-      order_key: orderKeyWithVolume("manual", externalId, sku, 1),
+      order_key: orderKeyWithVolume(channel, externalId, sku, i + 1),
       sale_date: built.iso,
       status: "Concluída",
       is_cancelled: false,
@@ -128,7 +145,7 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
       title,
       quantity: qty,
       total_meters: meters ?? 0,
-      gross,
+      gross: gross ?? 0,
       g3_cost: g3,
       invoice_number: form.invoice.trim(),
       internal_order_id: form.g3Order.trim(),
@@ -149,13 +166,14 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
       is_ad_sale: false,
       is_repeat_customer: false,
       stock_source: "ccabos",
-    });
+    }));
+    const { error: insertError } = await supabase.from("orders").insert(rows);
     setSaving(false);
     if (insertError) {
-      const msg = "Erro ao criar o pedido manual. Tente novamente.";
+      const msg = "Erro ao criar o pedido. Tente novamente.";
       setError(msg); toast.error(msg); return;
     }
-    toast.success("Pedido manual criado");
+    toast.success(pkgCount > 1 ? `Pedido criado com ${pkgCount} pacotes` : "Pedido criado");
     qc.invalidateQueries({ queryKey: ["orders"] });
     close();
   }
@@ -165,11 +183,27 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Novo Pedido</DialogTitle>
-          <DialogDescription>Venda avulsa de balcão ou WhatsApp, cadastrada direto pela interface — sem planilha.</DialogDescription>
+          <DialogDescription>Só o número do pedido é obrigatório — registre a venda e os pacotes agora e complete depois com a planilha da plataforma.</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-3 text-sm">
+          <div className="col-span-2 space-y-1">
+            <label className="font-medium">Nº do Pedido *</label>
+            <Input value={form.orderNumber} onChange={(e) => set({ orderNumber: e.target.value })} placeholder="Número da venda na plataforma" inputMode="numeric" />
+          </div>
           <div className="space-y-1">
-            <label className="font-medium">Data *</label>
+            <label className="font-medium">Plataforma</label>
+            <select className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm" value={form.platform} onChange={(e) => set({ platform: e.target.value })}>
+              <option value="mercadolivre">Mercado Livre</option>
+              <option value="shopee">Shopee</option>
+              <option value="manual">Balcão / WhatsApp</option>
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label className="font-medium">Pacotes</label>
+            <Input type="number" min={1} max={9} step={1} value={form.packages} onChange={(e) => set({ packages: e.target.value })} />
+          </div>
+          <div className="space-y-1">
+            <label className="font-medium">Data</label>
             <Input type="date" value={form.date} onChange={(e) => set({ date: e.target.value })} />
           </div>
           <div className="space-y-1">
@@ -177,7 +211,7 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
             <Input type="time" value={form.time} onChange={(e) => set({ time: e.target.value })} />
           </div>
           <div className="col-span-2 space-y-1">
-            <label className="font-medium">Cliente *</label>
+            <label className="font-medium">Cliente</label>
             <Input value={form.buyer} onChange={(e) => set({ buyer: e.target.value })} placeholder="Nome do cliente" />
           </div>
           <div className="space-y-1">
@@ -189,7 +223,7 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
             <Input type="number" min={1} step={1} value={form.quantity} onChange={(e) => set({ quantity: e.target.value })} />
           </div>
           <div className="space-y-1">
-            <label className="font-medium">SKU *</label>
+            <label className="font-medium">SKU</label>
             <Input value={form.sku} onChange={(e) => set({ sku: e.target.value })} placeholder="SKU do produto" />
           </div>
           <div className="space-y-1">
@@ -197,11 +231,11 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
             <Input inputMode="decimal" value={form.meters} onChange={(e) => set({ meters: e.target.value })} placeholder="Metragem (opcional)" />
           </div>
           <div className="col-span-2 space-y-1">
-            <label className="font-medium">Produto / Título *</label>
+            <label className="font-medium">Produto / Título</label>
             <Input value={form.title} onChange={(e) => set({ title: e.target.value })} placeholder="Nome do produto" />
           </div>
           <div className="space-y-1">
-            <label className="font-medium">Venda Bruta (R$) *</label>
+            <label className="font-medium">Venda Bruta (R$)</label>
             <Input inputMode="decimal" value={form.gross} onChange={(e) => set({ gross: e.target.value })} placeholder="0,00" />
           </div>
           <div className="space-y-1">

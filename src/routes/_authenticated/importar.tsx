@@ -8,7 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fmtBRL, fmtDate } from "@/lib/finance";
-import { parseMercadoLivre, parseShopee, planSync, type SyncDetail } from "@/lib/parsers";
+import { parseMercadoLivre, parseShopee, planSync, type PlaceholderRow, type SyncDetail } from "@/lib/parsers";
+import { volumeOfOrderKey } from "@/lib/finance";
 import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type RejectedInternalRow } from "@/lib/internal-sheet";
 import { loadPendencias, persistPendencias } from "@/lib/pendencias";
 
@@ -284,7 +285,26 @@ function Importar() {
         if (error) throw error;
         for (const d of data) existing.set(d.order_key, d);
       }
-      const plan = planSync(rows, existing);
+      // Pré-cadastros manuais (só o número do pedido, sem título e sem
+      // valor) para as vendas desta planilha: a planilha completa os
+      // atualiza no lugar, em vez de duplicar a venda. A chave é
+      // `canal|nº da venda`; a lista fica na ordem dos volumes.
+      const saleIds = [...new Set(rows.map((r) => r.external_id))];
+      const placeholders = new Map<string, PlaceholderRow[]>();
+      for (let i = 0; i < saleIds.length; i += 200) {
+        const { data, error } = await supabase.from("orders").select("order_key,channel,external_id,sku,title,gross,is_cancelled,status,refunds").in("external_id", saleIds.slice(i, i + 200));
+        if (error) throw error;
+        for (const d of data) {
+          if (Number(d.gross) === 0 && !d.title) {
+            const key = `${d.channel}|${d.external_id}`;
+            const list = placeholders.get(key) ?? [];
+            list.push(d);
+            placeholders.set(key, list);
+          }
+        }
+      }
+      for (const list of placeholders.values()) list.sort((a, b) => volumeOfOrderKey(a.order_key) - volumeOfOrderKey(b.order_key));
+      const plan = planSync(rows, existing, placeholders);
       for (let i = 0; i < plan.toWrite.length; i += 500) {
         const chunk = plan.toWrite.slice(i, i + 500).map((r) => ({ ...r, updated_at: new Date().toISOString() }));
         const { error } = await supabase.from("orders").upsert(chunk, { onConflict: "order_key" });
