@@ -252,6 +252,61 @@ describe("pacotes múltiplos do mesmo SKU na planilha manual", () => {
     expect(plan.details.map((d) => d.category)).toEqual(["complementada", "inserida", "inserida"]);
     expect(plan.details.filter((d) => d.reason.includes("Linha repetida"))).toHaveLength(0);
   });
+  it("linha de cancelamento na mesma importação cancela a venda criada, em vez de virar pacote vol2", () => {
+    const rows = parseInternalRows([H,
+      ["1", "", "G1", "Integrado", 0, "2000009992274496", "", "", "Mercado Livre", "", "SP", "105030", 1, 450, 0, 0, 0, 0, 100, 345, 0, "", ""],
+      ["", "99", "G1", "Cancelado", 450, "2000009992274496", "", "", "Mercado Livre", "", "SP", "105030", 1, 450, 0, 0, 0, 0, 0, 0, 0, "", ""]]);
+    const plan = planInternal(rows, []);
+    expect(plan.inserts).toHaveLength(1);
+    expect(plan.updates).toHaveLength(0);
+    expect(plan.cancelled).toBe(1);
+    expect(plan.details.map((d) => d.category)).toEqual(["inserida", "cancelada"]);
+    expect(plan.inserts[0]).toMatchObject({ order_key: "mercadolivre|2000009992274496|105030|vol1", is_cancelled: true, status: "Cancelado", refunds: 450, g3_cost: 0, total_meters: 0 });
+  });
+  it("segunda linha com 1 campo diferente (bruto 25,71 → 25,72) vira pacote novo, não repetida", () => {
+    const rows = parseInternalRows([H,
+      ["1", "", "G1", "Integrado", 0, "2000006446316969", "", "", "Mercado Livre", "", "SP", "Desova/Cabo", 1, 25.71, 0, 0, 0, 0, 42, 10, 20, 0, "", ""],
+      ["1", "", "G1", "Integrado", 0, "2000006446316969", "", "", "Mercado Livre", "", "SP", "Desova/Cabo", 1, 25.72, 0, 0, 0, 0, 30, 10, 20, 0, "", ""]]);
+    const existing = [
+      { order_key: "mercadolivre|2000006446316969|Desova/Cabo|vol1", external_id: "2000006446316969", sku: "Desova/Cabo", channel: "mercadolivre", is_cancelled: false, status: "Integrado", refunds: 0, gross: 25.71 },
+    ];
+    const plan = planInternal(rows, existing);
+    expect(plan.updates).toHaveLength(1);
+    expect(plan.inserts).toHaveLength(1);
+    expect(plan.inserts[0]!.order_key).toBe("mercadolivre|2000006446316969|Desova/Cabo|vol2");
+    expect(plan.details.map((d) => d.category)).toEqual(["complementada", "inserida"]);
+    expect(plan.details.filter((d) => d.reason.includes("Linha repetida"))).toHaveLength(0);
+  });
+  it("segunda linha com SKU diferente cai no mesmo pacote mas difere: vira pacote novo, não repetida", () => {
+    const rows = parseInternalRows([H,
+      ["1", "", "G1", "Integrado", 0, "100", "", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 0, 0, 0, 42, 10, 20, 0, "", ""],
+      ["1", "", "G1", "Integrado", 0, "100", "", "", "Mercado Livre", "", "SP", "B", 1, 50, 0, 0, 0, 0, 30, 10, 20, 0, "", ""]]);
+    const existing = [
+      { order_key: "mercadolivre|100|A|vol1", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Integrado", refunds: 0, gross: 50 },
+    ];
+    const plan = planInternal(rows, existing);
+    expect(plan.updates).toHaveLength(1);
+    expect(plan.inserts).toHaveLength(1);
+    expect(plan.inserts[0]!.order_key).toBe("mercadolivre|100|B|vol1");
+    expect(plan.details.map((d) => d.category)).toEqual(["complementada", "inserida"]);
+    expect(plan.details.filter((d) => d.reason.includes("Linha repetida"))).toHaveLength(0);
+  });
+  it("complemento compacto: a linha de cancelamento cancela em vez de cair em linha repetida", () => {
+    const HC = ["NF-e Saída", "NF-e Devolução", "PEDIDO G3", "Status Venda", "Valor Estornado", "VENDA", "PLATAFORMA", "DESTINO", "METRAGEM", "VENDA BRUTA", "DIA", "MÊS", "ANO", "HORA"];
+    const rows = parseInternalRows([HC,
+      ["", "", "G1", "Integrado", 0, "100", "Mercado Livre", "SP", 42, 50, 10, 10, 2024, "23:45"],
+      ["", "99", "G1", "Cancelado", 30, "100", "Mercado Livre", "SP", 0, 0, 10, 10, 2024, "23:45"]]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.compact).toBe(true);
+    const existing = [
+      { order_key: "mercadolivre|100|A|vol1", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Integrado", refunds: 0, gross: 50 },
+    ];
+    const plan = planInternal(rows, existing);
+    expect(plan.updates).toHaveLength(2);
+    expect(plan.cancelled).toBe(1);
+    expect(plan.details.map((d) => d.category)).toEqual(["complementada", "cancelada"]);
+    expect(plan.details.filter((d) => d.reason.includes("Linha repetida"))).toHaveLength(0);
+  });
   it("cancelamento de uma venda com 2 pacotes cancela os dois juntos", () => {
     const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
     const existing = [

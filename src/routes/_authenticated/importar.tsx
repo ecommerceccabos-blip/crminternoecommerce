@@ -7,10 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { fmtBRL, fmtDate } from "@/lib/finance";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { docType, fmtBRL, fmtDate, orderKeyWithVolume } from "@/lib/finance";
 import { parseMercadoLivre, parseShopee, planSync, type PlaceholderRow, type SyncDetail } from "@/lib/parsers";
 import { volumeOfOrderKey } from "@/lib/finance";
-import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type RejectedInternalRow } from "@/lib/internal-sheet";
+import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type InternalRow, type RejectedInternalRow } from "@/lib/internal-sheet";
 import { loadPendencias, persistPendencias } from "@/lib/pendencias";
 
 export const Route = createFileRoute("/_authenticated/importar")({
@@ -22,6 +23,11 @@ export const Route = createFileRoute("/_authenticated/importar")({
 type ReviewDetail = {
   order_key: string; channel: string; external_id: string; sku: string; title: string; buyer_name: string;
   sale_date: string | null; gross: number; status: string; category: string; reason: string;
+  /** Posição na lista (a order_key se repete entre ignoradas da mesma venda). */
+  idx: number;
+  /** Linha original da planilha (só nas ignoradas internas): permite
+   *  abrir, corrigir e salvar a linha como venda. */
+  row?: InternalRow;
 };
 
 type Result = {
@@ -42,22 +48,23 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 const categoryLabel = (c: string) => CATEGORY_LABELS[c] ?? c;
 
-function toReviewDetail(d: SyncDetail | InternalDetail): ReviewDetail {
+function toReviewDetail(d: SyncDetail | InternalDetail, idx = 0): ReviewDetail {
   return {
     order_key: d.order_key, channel: d.channel, external_id: d.external_id, sku: d.sku,
     title: d.title ?? "", buyer_name: d.buyer_name ?? "", sale_date: d.sale_date ?? null,
     gross: Number(d.gross) || 0, status: d.status ?? "", category: d.category, reason: d.reason,
+    idx, row: (d as InternalDetail).row,
   };
 }
 
 /** Linha rejeitada pelo leitor de data: não entrou na importação.
  *  A chave `rejeitada:<id>` só existe no relatório — ela marca a
  *  pendência, não é uma venda no banco. */
-function toRejectedDetail(r: RejectedInternalRow): ReviewDetail {
+function toRejectedDetail(r: RejectedInternalRow, idx = 0): ReviewDetail {
   return {
     order_key: `rejeitada:${r.external_id}`, channel: "manual", external_id: r.external_id, sku: "",
     title: "", buyer_name: "", sale_date: null, gross: 0, status: "Rejeitada",
-    category: "rejeitada", reason: r.reason,
+    category: "rejeitada", reason: r.reason, idx,
   };
 }
 
@@ -85,13 +92,74 @@ function persistReview(file: string, at: string, rec: ReviewRecord) {
 const PAGE = 100;
 
 /** Painel do resultado: lista clicável por categoria + bloco de revisão salvo. */
-function ResultPanel({ result }: { result: Result }) {
+function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved: (idx: number) => void }) {
+  const qc = useQueryClient();
   const [openCat, setOpenCat] = useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const [visible, setVisible] = useState(PAGE);
   const [review, setReview] = useState<ReviewRecord>(() => loadReview(result.file, result.at));
+  // Linha ignorada aberta para corrigir e salvar como venda.
+  const [editing, setEditing] = useState<{ detail: ReviewDetail; row: InternalRow } | null>(null);
+  const [editForm, setEditForm] = useState({ sku: "", gross: "", meters: "", invoice: "", g3Order: "", buyer: "" });
+  const [savingSale, setSavingSale] = useState(false);
+
+  const openEdit = (d: ReviewDetail) => {
+    if (!d.row) return;
+    setEditForm({
+      sku: d.row.sku, gross: String(d.row.gross).replace(".", ","),
+      meters: String(d.row.total_meters ?? ""), invoice: d.row.invoice_number,
+      g3Order: d.row.internal_order_id, buyer: d.row.buyer_name,
+    });
+    setEditing({ detail: d, row: d.row });
+  };
+
+  /** Salva a linha ignorada como venda: corrige os campos se preciso e
+   *  cria um pacote novo (próximo volume) da venda, em vez de descartar. */
+  const saveAsSale = async () => {
+    if (!editing) return;
+    const { detail, row } = editing;
+    const sku = editForm.sku.trim();
+    const gross = Number(editForm.gross.replace(/\./g, "").replace(",", "."));
+    const meters = Number(editForm.meters.replace(",", "."));
+    if (!sku) { toast.error("Informe o SKU."); return; }
+    if (!Number.isFinite(gross) || gross < 0) { toast.error("Valor bruto inválido."); return; }
+    if (editForm.meters !== "" && (!Number.isFinite(meters) || meters < 0)) { toast.error("LANCE inválido."); return; }
+    setSavingSale(true);
+    try {
+      const channel = row.channel ?? "manual";
+      const { data, error } = await supabase.from("orders").select("order_key").eq("channel", channel).eq("external_id", row.external_id);
+      if (error) throw error;
+      const vol = Math.max(0, ...(data ?? []).filter((o) => o.order_key.includes(`|${sku}|`)).map((o) => volumeOfOrderKey(o.order_key))) + 1;
+      const { error: insertError } = await supabase.from("orders").insert({
+        order_key: orderKeyWithVolume(channel, row.external_id, sku, vol),
+        channel, external_id: row.external_id,
+        sale_date: row.sale_date ?? new Date().toISOString(),
+        status: row.is_cancelled ? "Cancelado" : (row.status || "Concluída"),
+        is_cancelled: row.is_cancelled, sku, title: "", quantity: row.quantity,
+        total_meters: editForm.meters === "" ? row.total_meters : meters,
+        gross, platform_fees: row.platform_fees, shipping_fees: row.shipping_fees,
+        reverse_shipping: 0, other_fees: 0, bonuses: row.bonuses,
+        refunds: row.is_cancelled ? row.refunds || gross : row.refunds, discounts: row.discounts,
+        buyer_name: editForm.buyer.trim(), document: row.document, doc_type: docType(row.document),
+        city: row.city, state: row.state, cep: "",
+        invoice_number: editForm.invoice.trim(), internal_order_id: editForm.g3Order.trim(),
+        g3_cost: row.g3_cost, ...(row.g3_unit_cost != null ? { g3_unit_cost: row.g3_unit_cost } : {}),
+        stock_source: row.stock_source, is_repeat_customer: row.is_repeat_customer, purpose: row.purpose,
+        is_ad_sale: !!row.is_ad_sale,
+      });
+      if (insertError) throw insertError;
+      toast.success(`Venda ${row.external_id} salva como pacote ${vol}`);
+      qc.invalidateQueries({ queryKey: ["orders"] });
+      onDetailSaved(detail.idx);
+      setEditing(null);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Erro ao salvar a venda.");
+    } finally {
+      setSavingSale(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -238,10 +306,10 @@ function ResultPanel({ result }: { result: Result }) {
               <div className="overflow-x-auto rounded-md border">
                 <table className="tabular w-full text-sm">
                   <thead className="bg-muted text-left text-xs text-muted-foreground">
-                    <tr><th className="p-2">Revisar</th><th className="p-2">ID da venda</th><th className="p-2">SKU</th><th className="p-2">Produto</th><th className="p-2">Data</th><th className="p-2 text-right">Valor bruto</th><th className="p-2">Status</th><th className="p-2">Motivo</th></tr>
+                    <tr><th className="p-2">Revisar</th><th className="p-2">ID da venda</th><th className="p-2">SKU</th><th className="p-2">Produto</th><th className="p-2">Data</th><th className="p-2 text-right">Valor bruto</th><th className="p-2">Status</th><th className="p-2">Motivo</th><th className="p-2">Ação</th></tr>
                   </thead>
                   <tbody>{filtered.slice(0, visible).map((d) => (
-                    <tr key={d.order_key} className={`border-t ${review.flagged.includes(d.order_key) ? "bg-accent/40" : ""}`}>
+                    <tr key={`${d.order_key}:${d.idx}`} className={`border-t ${review.flagged.includes(d.order_key) ? "bg-accent/40" : ""}`}>
                       <td className="p-2"><input type="checkbox" checked={review.flagged.includes(d.order_key)} onChange={() => toggleFlag(d.order_key)} title="Marcar para revisar depois" /></td>
                       <td className="whitespace-nowrap p-2 font-mono text-xs">{d.external_id}</td>
                       <td className="p-2 font-mono text-xs">{d.sku || "—"}</td>
@@ -250,6 +318,13 @@ function ResultPanel({ result }: { result: Result }) {
                       <td className="whitespace-nowrap p-2 text-right">{fmtBRL(d.gross)}</td>
                       <td className="max-w-32 truncate p-2" title={d.status}>{d.status || "—"}</td>
                       <td className="p-2 text-xs">{d.reason}</td>
+                      <td className="whitespace-nowrap p-2">
+                        {d.category === "ignorada" && d.row && (
+                          <Button variant="outline" size="sm" onClick={() => openEdit(d)} title="Corrigir os dados se preciso e salvar esta linha como venda (novo pacote)">
+                            Salvar como venda
+                          </Button>
+                        )}
+                      </td>
                     </tr>
                   ))}</tbody>
                 </table>
@@ -263,6 +338,49 @@ function ResultPanel({ result }: { result: Result }) {
           )}
         </div>
       )}
+
+      <Dialog open={editing !== null} onOpenChange={(o) => { if (!o) setEditing(null); }}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Salvar como venda</DialogTitle>
+            <DialogDescription>
+              Linha ignorada na importação — confira os dados, corrija se preciso e salve como um pacote novo da venda {editing?.detail.external_id}.
+            </DialogDescription>
+          </DialogHeader>
+          {editing && (
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="space-y-1">
+                <label className="font-medium">SKU *</label>
+                <Input value={editForm.sku} onChange={(e) => setEditForm((f) => ({ ...f, sku: e.target.value }))} />
+              </div>
+              <div className="space-y-1">
+                <label className="font-medium">Valor bruto (R$)</label>
+                <Input inputMode="decimal" value={editForm.gross} onChange={(e) => setEditForm((f) => ({ ...f, gross: e.target.value }))} placeholder="0,00" />
+              </div>
+              <div className="space-y-1">
+                <label className="font-medium">LANCE (m)</label>
+                <Input inputMode="decimal" value={editForm.meters} onChange={(e) => setEditForm((f) => ({ ...f, meters: e.target.value }))} />
+              </div>
+              <div className="space-y-1">
+                <label className="font-medium">Cliente</label>
+                <Input value={editForm.buyer} onChange={(e) => setEditForm((f) => ({ ...f, buyer: e.target.value }))} />
+              </div>
+              <div className="space-y-1">
+                <label className="font-medium">NF-e</label>
+                <Input value={editForm.invoice} onChange={(e) => setEditForm((f) => ({ ...f, invoice: e.target.value }))} />
+              </div>
+              <div className="space-y-1">
+                <label className="font-medium">Nº Pedido G3</label>
+                <Input value={editForm.g3Order} onChange={(e) => setEditForm((f) => ({ ...f, g3Order: e.target.value }))} />
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditing(null)}>Cancelar</Button>
+            <Button onClick={saveAsSale} disabled={savingSale}>{savingSale ? "Salvando…" : "Salvar como venda"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -315,7 +433,7 @@ function Importar() {
         file: file.name, at: new Date().toISOString(), kind: "platform", total: rows.length,
         dedupedTotal: plan.dedupedTotal, duplicates: plan.duplicates, rejected: 0,
         created: plan.created, cancelled: plan.cancelled, updated: plan.updated, skipped: plan.skipped,
-        details: plan.details.map(toReviewDetail),
+        details: plan.details.map((d, i) => toReviewDetail(d, i)),
       }, ...r]);
       toast.success(`${file.name}: ${plan.created} novas, ${plan.cancelled} cancelamentos`);
       qc.invalidateQueries({ queryKey: ["orders"] });
@@ -357,7 +475,7 @@ function Importar() {
         file: file.name, at: new Date().toISOString(), kind: "internal", total: rows.length + rejected.length,
         dedupedTotal: rows.length, duplicates: 0, rejected: rejected.length,
         created: count("inserida"), cancelled: count("cancelada"), updated: count("complementada"), skipped: count("ignorada"),
-        details: [...plan.details.map(toReviewDetail), ...rejectedDetails],
+        details: [...plan.details.map((d, i) => toReviewDetail(d, i)), ...rejectedDetails.map((d, i) => ({ ...d, idx: plan.details.length + i }))],
       }, ...r]);
       toast.success(`${file.name}: ${plan.updates.length} complementadas, ${plan.inserts.length} novas${rejected.length ? `, ${rejected.length} rejeitada(s)` : ""}`);
       qc.invalidateQueries({ queryKey: ["orders"] });
@@ -396,7 +514,14 @@ function Importar() {
           onChange={(e) => { const f = e.target.files?.[0]; if (f) handleInternal(f); e.target.value = ""; }} />
       </div>
       {busy && <p className="text-sm">Processando…</p>}
-      {results.map((r) => <ResultPanel key={`${r.file}:${r.at}`} result={r} />)}
+      {results.map((r) => (
+        <ResultPanel key={`${r.file}:${r.at}`} result={r}
+          onDetailSaved={(idx) => setResults((rs) => rs.map((x) =>
+            x.file === r.file && x.at === r.at
+              ? { ...x, details: x.details.filter((d) => d.idx !== idx), skipped: Math.max(0, x.skipped - 1), created: x.created + 1 }
+              : x,
+          ))} />
+      ))}
       {results.length > 0 && (
         <div className="space-y-1">
           <Button variant="outline" size="sm" onClick={() => setResults([])}>Limpar resumo</Button>
