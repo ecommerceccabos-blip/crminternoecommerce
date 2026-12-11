@@ -284,7 +284,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         });
         cancelled++;
       }
-      details.push({ ...base(r, e.order_key), category: "cancelada", reason: `Status "${e.status || "Concluída"}" → "Cancelado" em ${toCancel.length} pacote(s); estorno ${fmtBRL(toCancel.reduce((s, x) => s + (r.refunds || Number(x.gross)), 0))}.` });
+      details.push({ ...base(r, e.order_key), category: "cancelada", reason: `Status "${e.status || "Concluída"}" → "Cancelado" em ${toCancel.length} pacote(s); estorno ${fmtBRL(toCancel.reduce((s, x) => s + (r.refunds || Number(x.gross)), 0))}.`, row: r });
       continue;
     }
     if (r.compact) {
@@ -383,7 +383,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
           ...(r.city ? { city: r.city } : {}),
           status: r.status || "Cancelado", refunds,
         });
-        details.push({ ...base(r, e.order_key), category: "cancelada", reason: `Status "${e.status || "Concluída"}" → "Cancelado"; estorno ${fmtBRL(refunds)}.` });
+        details.push({ ...base(r, e.order_key), category: "cancelada", reason: `Status "${e.status || "Concluída"}" → "Cancelado"; estorno ${fmtBRL(refunds)}.`, row: r });
         continue;
       }
       // O que a linha realmente traz de novo para a venda existente.
@@ -419,7 +419,16 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       // em vez de virar um pacote novo cancelado ao lado da venda ativa.
       if (r.is_cancelled) {
         const saleKey = `${r.channel ?? "manual"}|${r.external_id}`;
-        const created = (insertedBySale.get(saleKey) ?? []).filter((x) => !x.is_cancelled);
+        let created = (insertedBySale.get(saleKey) ?? []).filter((x) => !x.is_cancelled);
+        if (!created.length) {
+          // A linha de cancelamento pode vir com o canal em branco ou
+          // diferente da linha integrada — procura o pacote criado nesta
+          // leva pela venda, em qualquer canal, antes de desistir.
+          for (const list of insertedBySale.values()) {
+            created = list.filter((x) => x.external_id === r.external_id && !x.is_cancelled);
+            if (created.length) break;
+          }
+        }
         if (created.length > 0) {
           cancelledSales.add(r.external_id);
           for (const ins of created) {
@@ -434,7 +443,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
             ins.internal_order_id = r.internal_order_id;
           }
           cancelled += created.length;
-          details.push({ ...base(r, created[0]!.order_key), category: "cancelada", reason: `Status "Concluída" → "Cancelado" em ${created.length} pacote(s); estorno ${fmtBRL(created.reduce((s, x) => s + (r.refunds || Number(x.gross)), 0))}.` });
+          details.push({ ...base(r, created[0]!.order_key), category: "cancelada", reason: `Status "Concluída" → "Cancelado" em ${created.length} pacote(s); estorno ${fmtBRL(created.reduce((s, x) => s + (r.refunds || Number(x.gross)), 0))}.`, row: r });
           continue;
         }
       }
@@ -461,6 +470,40 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       insertedBySale.set(saleKey, [...(insertedBySale.get(saleKey) ?? []), ins]);
       details.push({ ...base(r, key), category: "inserida", reason: r.is_cancelled ? "Venda nova criada a partir da planilha interna (já cancelada)." : "Venda nova criada a partir da planilha interna." });
     }
+  }
+  // Garantia: toda venda marcada "cancelada" no relatório tem que
+  // existir no banco como venda cancelada — o dinheiro entrou (bruto)
+  // e saiu (estorno), então precisa constar no fechamento. Se o detalhe
+  // não tem um write correspondente (update/insert), cria a venda
+  // cancelada a partir da linha original, em vez de deixar o
+  // cancelamento só no relatório.
+  const writtenKeys = new Set<string>([
+    ...updates.map((u) => String((u as { order_key?: unknown }).order_key ?? "")),
+    ...inserts.map((i) => i.order_key),
+  ]);
+  for (const d of details) {
+    if (d.category !== "cancelada" || !d.row) continue;
+    if (writtenKeys.has(d.order_key)) continue;
+    const r = d.row;
+    const channel = r.channel ?? "manual";
+    const key = d.order_key || orderKeyWithVolume(channel, r.external_id, r.sku, 1);
+    if (writtenKeys.has(key)) continue;
+    inserts.push({
+      order_key: key, channel, external_id: r.external_id,
+      sale_date: r.sale_date ?? new Date().toISOString(),
+      status: r.status || "Cancelado", is_cancelled: true, sku: r.sku, title: "",
+      quantity: r.quantity, gross: r.gross, platform_fees: r.platform_fees,
+      shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,
+      bonuses: r.bonuses, refunds: r.refunds || Number(r.gross) || 0, discounts: r.discounts,
+      buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document),
+      city: r.city, state: r.state, cep: "", invoice_number: r.invoice_number,
+      cancel_invoice_number: r.cancel_invoice_number, internal_order_id: r.internal_order_id,
+      total_meters: r.total_meters, g3_cost: r.g3_cost,
+      ...(r.g3_unit_cost != null ? { g3_unit_cost: r.g3_unit_cost } : {}),
+      stock_source: r.stock_source, is_repeat_customer: r.is_repeat_customer,
+      purpose: r.purpose, is_ad_sale: !!r.is_ad_sale,
+    });
+    writtenKeys.add(key);
   }
   return { updates, inserts, cancelled, details };
 }

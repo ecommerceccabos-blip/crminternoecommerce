@@ -355,3 +355,34 @@ describe("sequência da planilha", () => {
     expect(plan.updates[0]).toMatchObject({total_meters: 100, g3_unit_cost: 5.99});
   });
 });
+
+describe("cancelamento antes do registro (venda cancelada sem linha integrada)", () => {
+  it("só a linha de cancelamento também entra no banco — o dinheiro entrou e saiu", () => {
+    const rows = parseInternalRows([H,
+      ["", "99", "G1", "Cancelado", 186, "20000069931041909", "", "", "Mercado Livre", "", "SP", "101126", 1, 186, 0, 0, 0, 0, 0, 0, 0, "", ""]]);
+    const plan = planInternal(rows, []);
+    expect(plan.inserts).toHaveLength(1);
+    expect(plan.inserts[0]).toMatchObject({ order_key: "mercadolivre|20000069931041909|101126|vol1", is_cancelled: true, status: "Cancelado", gross: 186, refunds: 186 });
+  });
+  it("linha de cancelamento com canal em branco ainda cancela o pacote criado na mesma importação", () => {
+    const rows = parseInternalRows([H,
+      ["1", "", "G1", "Integrado", 0, "20000069931041909", "", "", "Mercado Livre", "", "SP", "101126", 1, 186, 0, 0, 0, 0, 100, 50, 0, "", ""],
+      ["", "99", "G1", "Cancelado", 186, "20000069931041909", "", "", "", "", "SP", "101126", 1, 186, 0, 0, 0, 0, 0, 0, 0, "", ""]]);
+    const plan = planInternal(rows, []);
+    expect(plan.details.map((d) => d.category)).toEqual(["inserida", "cancelada"]);
+    expect(plan.inserts).toHaveLength(1);
+    expect(plan.inserts[0]).toMatchObject({ order_key: "mercadolivre|20000069931041909|101126|vol1", is_cancelled: true, status: "Cancelado", refunds: 186 });
+  });
+  it("toda venda marcada cancelada no relatório existe nos writes", () => {
+    const rows = parseInternalRows([H,
+      ["1", "", "G1", "Integrado", 0, "2000009992274496", "", "", "Mercado Livre", "", "SP", "105030", 1, 450, 0, 0, 0, 0, 100, 345, 0, "", ""],
+      ["", "99", "G1", "Cancelado", 450, "2000009992274496", "", "", "Mercado Livre", "", "SP", "105030", 1, 450, 0, 0, 0, 0, 0, 0, 0, "", ""],
+      ["", "99", "G1", "Cancelado", 186, "20000069931041909", "", "", "Mercado Livre", "", "SP", "101126", 1, 186, 0, 0, 0, 0, 0, 0, 0, "", ""]]);
+    const plan = planInternal(rows, []);
+    const written = new Set([...plan.updates.map((u) => String((u as { order_key?: unknown }).order_key ?? "")), ...plan.inserts.map((i) => i.order_key)]);
+    for (const d of plan.details.filter((x) => x.category === "cancelada")) {
+      expect(written.has(d.order_key)).toBe(true);
+    }
+    expect(plan.inserts.filter((i) => i.is_cancelled)).toHaveLength(2);
+  });
+});
