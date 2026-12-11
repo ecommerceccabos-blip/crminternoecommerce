@@ -9,7 +9,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fmtBRL, fmtDate } from "@/lib/finance";
 import { parseMercadoLivre, parseShopee, planSync, type SyncDetail } from "@/lib/parsers";
-import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail } from "@/lib/internal-sheet";
+import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type RejectedInternalRow } from "@/lib/internal-sheet";
+import { loadPendencias, persistPendencias } from "@/lib/pendencias";
 
 export const Route = createFileRoute("/_authenticated/importar")({
   head: () => ({ meta: [{ title: "Importar planilhas — Ccabos Gestão" }, { name: "description", content: "Importação de vendas Mercado Livre e Shopee." }, { property: "og:title", content: "Importar planilhas — Ccabos Gestão" }, { property: "og:description", content: "Importação de vendas Mercado Livre e Shopee." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
@@ -24,7 +25,7 @@ type ReviewDetail = {
 
 type Result = {
   file: string; at: string; kind: "platform" | "internal";
-  total: number; dedupedTotal: number; duplicates: number;
+  total: number; dedupedTotal: number; duplicates: number; rejected: number;
   created: number; cancelled: number; updated: number; skipped: number;
   details: ReviewDetail[];
 };
@@ -35,7 +36,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   todas: "Todas as linhas", nova: "Novas", inserida: "Novas",
   cancelamento: "Cancelamentos", cancelada: "Cancelamentos",
   atualizada: "Atualizadas", complementada: "Atualizadas",
-  ignorada: "Ignoradas", duplicada: "Repetidas",
+  ignorada: "Ignoradas", duplicada: "Repetidas", rejeitada: "Rejeitadas",
 };
 
 const categoryLabel = (c: string) => CATEGORY_LABELS[c] ?? c;
@@ -45,6 +46,17 @@ function toReviewDetail(d: SyncDetail | InternalDetail): ReviewDetail {
     order_key: d.order_key, channel: d.channel, external_id: d.external_id, sku: d.sku,
     title: d.title ?? "", buyer_name: d.buyer_name ?? "", sale_date: d.sale_date ?? null,
     gross: Number(d.gross) || 0, status: d.status ?? "", category: d.category, reason: d.reason,
+  };
+}
+
+/** Linha rejeitada pelo leitor de data: não entrou na importação.
+ *  A chave `rejeitada:<id>` só existe no relatório — ela marca a
+ *  pendência, não é uma venda no banco. */
+function toRejectedDetail(r: RejectedInternalRow): ReviewDetail {
+  return {
+    order_key: `rejeitada:${r.external_id}`, channel: "manual", external_id: r.external_id, sku: "",
+    title: "", buyer_name: "", sale_date: null, gross: 0, status: "Rejeitada",
+    category: "rejeitada", reason: r.reason,
   };
 }
 
@@ -91,12 +103,30 @@ function ResultPanel({ result }: { result: Result }) {
   }, [result, openCat, search, onlyFlagged, review.flagged]);
 
   const toggleFlag = (orderKey: string) => {
-    const next = review.flagged.includes(orderKey)
+    const flagged = review.flagged.includes(orderKey);
+    const next = flagged
       ? review.flagged.filter((k) => k !== orderKey)
       : [...review.flagged, orderKey];
     const rec = { ...review, flagged: next, updatedAt: new Date().toISOString() };
     setReview(rec);
     persistReview(result.file, result.at, rec);
+    // Linha rejeitada marcada: vira pendência de verdade na aba
+    // Pendências, com o motivo da rejeição — e some de lá ao desmarcar.
+    const detail = result.details.find((d) => d.order_key === orderKey);
+    if (detail?.category === "rejeitada") {
+      const map = loadPendencias();
+      const now = new Date().toISOString();
+      if (!flagged) {
+        map[orderKey] = {
+          order_key: orderKey, external_id: detail.external_id, channel: "manual", sku: "",
+          title: "", buyer_name: "", sale_date: null, gross: 0, status: "Rejeitada",
+          packages: 1, note: detail.reason, resolved: false, createdAt: map[orderKey]?.createdAt ?? now, updatedAt: now,
+        };
+      } else {
+        delete map[orderKey];
+      }
+      persistPendencias(map);
+    }
   };
 
   const saveReview = () => {
@@ -124,9 +154,12 @@ function ResultPanel({ result }: { result: Result }) {
         <span>Atualizadas: <Count label="Atualizadas" count={result.updated} cat={result.kind === "internal" ? "complementada" : "atualizada"} /></span>
         <span>Ignoradas: <Count label="Ignoradas" count={result.skipped} cat="ignorada" /></span>
         {result.duplicates > 0 && <span>Repetidas: <Count label="Repetidas" count={result.duplicates} cat="duplicada" /></span>}
+        {result.rejected > 0 && <span>Rejeitadas: <Count label="Rejeitadas" count={result.rejected} cat="rejeitada" tone="text-destructive" /></span>}
         <span className="text-xs text-muted-foreground">
           Novas + cancelamentos + atualizadas + ignoradas = {result.dedupedTotal} linhas dedupadas
-          {result.duplicates > 0 ? ` + ${result.duplicates} repetida(s) na planilha = ${result.total} linhas` : ""}.
+          {result.duplicates > 0 ? ` + ${result.duplicates} repetida(s)` : ""}
+          {result.rejected > 0 ? ` + ${result.rejected} rejeitada(s) por data inválida` : ""}
+          {(result.duplicates > 0 || result.rejected > 0) ? ` = ${result.total} linhas` : ""}.
         </span>
         <Button variant="outline" size="sm" onClick={() => setReviewOpen((v) => !v)}>
           Revisão {review.flagged.length > 0 ? `(${review.flagged.length} marcada(s))` : ""} {reviewOpen ? "▴" : "▾"}
@@ -230,7 +263,7 @@ function Importar() {
       await supabase.rpc("recompute_repeat_customers");
       setResults((r) => [{
         file: file.name, at: new Date().toISOString(), kind: "platform", total: rows.length,
-        dedupedTotal: plan.dedupedTotal, duplicates: plan.duplicates,
+        dedupedTotal: plan.dedupedTotal, duplicates: plan.duplicates, rejected: 0,
         created: plan.created, cancelled: plan.cancelled, updated: plan.updated, skipped: plan.skipped,
         details: plan.details.map(toReviewDetail),
       }, ...r]);
@@ -247,10 +280,8 @@ function Importar() {
     setBusy(true);
     try {
       const { rows, rejected } = parseInternalWithRejections(await file.arrayBuffer());
-      if (!rows.length) throw new Error(rejected.length
-        ? `Nenhuma linha válida. Linhas rejeitadas por data inválida: ${rejected.map((r) => `${r.external_id}: ${r.reason}`).join("; ")}`
-        : "Nenhuma linha encontrada. A planilha precisa ter a coluna N.º de venda (ou VENDA) e METRAGEM, N° Pedido G3 ou SKU.");
-      if (rejected.length) toast.warning(`${rejected.length} linha(s) rejeitada(s) por data inválida: ${rejected.slice(0, 3).map((r) => `${r.external_id}: ${r.reason}`).join("; ")}${rejected.length > 3 ? "…" : ""}`);
+      if (!rows.length && !rejected.length) throw new Error("Nenhuma linha encontrada. A planilha precisa ter a coluna N.º de venda (ou VENDA) e METRAGEM, N° Pedido G3 ou SKU.");
+      if (rejected.length) toast.warning(`${rejected.length} linha(s) rejeitada(s) por data inválida — clique em Rejeitadas no relatório para ver cada uma e marcar como pendência.`);
       const ids = [...new Set(rows.map((r) => r.external_id))];
       const existing: Existing[] = [];
       for (let i = 0; i < ids.length; i += 200) {
@@ -271,13 +302,14 @@ function Importar() {
       // Contagens disjuntas, direto dos detalhes: inserida + complementada
       // + cancelada + ignorada = total de linhas da planilha.
       const count = (cat: string) => plan.details.filter((d) => d.category === cat).length;
+      const rejectedDetails = rejected.map(toRejectedDetail);
       setResults((r) => [{
-        file: file.name, at: new Date().toISOString(), kind: "internal", total: rows.length,
-        dedupedTotal: rows.length, duplicates: 0,
+        file: file.name, at: new Date().toISOString(), kind: "internal", total: rows.length + rejected.length,
+        dedupedTotal: rows.length, duplicates: 0, rejected: rejected.length,
         created: count("inserida"), cancelled: count("cancelada"), updated: count("complementada"), skipped: count("ignorada"),
-        details: plan.details.map(toReviewDetail),
+        details: [...plan.details.map(toReviewDetail), ...rejectedDetails],
       }, ...r]);
-      toast.success(`${file.name}: ${plan.updates.length} complementadas, ${plan.inserts.length} novas`);
+      toast.success(`${file.name}: ${plan.updates.length} complementadas, ${plan.inserts.length} novas${rejected.length ? `, ${rejected.length} rejeitada(s)` : ""}`);
       qc.invalidateQueries({ queryKey: ["orders"] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Erro ao importar");
