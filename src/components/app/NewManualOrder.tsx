@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -28,14 +28,20 @@ function parseDecimal(v: string): number | null {
   return Number.isFinite(n) ? n : NaN;
 }
 
-/** Data de hoje (America/Sao_Paulo) só para pré-preencher o formulário — nunca como fallback de data inválida. */
+/** Data e hora de agora (America/Sao_Paulo) só para pré-preencher o
+ *  formulário — nunca como fallback de data inválida. A hora já vem
+ *  com a hora atual, não 00:00: é só conferir e salvar. */
 function todayISO(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
 }
 
+function nowTime(): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
+}
+
 const initialForm = () => ({
   date: todayISO(),
-  time: "00:00",
+  time: nowTime(),
   buyer: "",
   document: "",
   sku: "",
@@ -54,6 +60,14 @@ const initialForm = () => ({
 export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const qc = useQueryClient();
   const [form, setForm] = useState(initialForm);
+  // Toda vez que o formulário abre, data e hora voltam para agora —
+  // se o usuário deixou a tela aberta por horas, não fica a hora velha.
+  useEffect(() => {
+    if (open) {
+      setForm(initialForm());
+      setError("");
+    }
+  }, [open]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
@@ -159,7 +173,7 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
             <Input type="date" value={form.date} onChange={(e) => set({ date: e.target.value })} />
           </div>
           <div className="space-y-1">
-            <label className="font-medium">Hora</label>
+            <label className="font-medium">Hora (automática)</label>
             <Input type="time" value={form.time} onChange={(e) => set({ time: e.target.value })} />
           </div>
           <div className="col-span-2 space-y-1">
