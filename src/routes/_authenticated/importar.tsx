@@ -129,6 +129,34 @@ function ResultPanel({ result }: { result: Result }) {
     }
   };
 
+  /** Marcar/desmarcar todas as linhas da lista aberta, em massa.
+   *  Rejeitadas marcadas viram pendência na aba Pendências, com o motivo. */
+  const toggleFlagAll = (flag: boolean) => {
+    const keys = filtered.map((d) => d.order_key);
+    const next = flag
+      ? [...new Set([...review.flagged, ...keys])]
+      : review.flagged.filter((k) => !keys.includes(k));
+    const rec = { ...review, flagged: next, updatedAt: new Date().toISOString() };
+    setReview(rec);
+    persistReview(result.file, result.at, rec);
+    const map = loadPendencias();
+    const now = new Date().toISOString();
+    for (const d of filtered) {
+      if (d.category !== "rejeitada") continue;
+      if (flag) {
+        map[d.order_key] = {
+          order_key: d.order_key, external_id: d.external_id, channel: "manual", sku: "",
+          title: "", buyer_name: "", sale_date: null, gross: 0, status: "Rejeitada",
+          packages: 1, note: d.reason, resolved: false, createdAt: map[d.order_key]?.createdAt ?? now, updatedAt: now,
+        };
+      } else {
+        delete map[d.order_key];
+      }
+    }
+    persistPendencias(map);
+    toast.success(flag ? `${keys.length} linha(s) marcada(s) como pendência` : "Marcações removidas");
+  };
+
   const saveReview = () => {
     const rec = { ...review, updatedAt: new Date().toISOString() };
     setReview(rec);
@@ -198,6 +226,8 @@ function ResultPanel({ result }: { result: Result }) {
               <input type="checkbox" checked={onlyFlagged} onChange={(e) => setOnlyFlagged(e.target.checked)} />
               Só as marcadas para revisar
             </label>
+            <Button variant="outline" size="sm" onClick={() => toggleFlagAll(true)}>Marcar todas como pendência</Button>
+            <Button variant="ghost" size="sm" onClick={() => toggleFlagAll(false)}>Desmarcar todas</Button>
             <Button variant="ghost" size="sm" onClick={() => setOpenCat(null)}>Fechar lista</Button>
           </div>
           {filtered.length === 0 ? (
