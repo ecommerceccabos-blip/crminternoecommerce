@@ -461,3 +461,41 @@ describe("ID repetido para vendas diferentes (blindagem da planilha)", () => {
     });
   });
 });
+
+describe("separador de data e serial do Excel na Hora (FECHAMENTO 2025)", () => {
+  const HS = ["ID DA VENDA", "Dia", "Mês", "Ano", "Hora", "SKU", "CLIENTE", "VENDA BRUTA"];
+  it("as 7 linhas do print viram ignoradas com motivo, sem rejeição e sem salvar como venda", () => {
+    const detailed = parseInternalRowsDetailed([HS,
+      ["2507036", "", "", "", 45841, "", "", 0],
+      ["25070378", "", "", "", 45841, "", "", 0],
+      ["251008", "", "", "", 45937, "", "", 0],
+      ["251008", "", "", "", 45937, "", "", 0],
+      ["251008", "", "", "", 45937, "", "", 0],
+      ["251008", "", "", "", 45937, "", "", 0],
+      ["251008", "", "", "", 45938, "", "", 0],
+      ["900001", "2", "nov", "2025", "18:13", "A", "Ana", 100],
+    ]);
+    expect(detailed.rejected).toEqual([]);
+    expect(detailed.rows.filter((r) => r.separator)).toHaveLength(7);
+    const plan = planInternal(detailed.rows, []);
+    expect(plan.inserts).toHaveLength(1);
+    const ignored = plan.details.filter((d) => d.category === "ignorada");
+    expect(ignored).toHaveLength(7);
+    expect(ignored.every((d) => d.reason === "Linha sem venda (separador/cabeçalho) — ignorada" && !d.row)).toBe(true);
+    // Somas do relatório fecham: 1 inserida + 7 ignoradas = 8 linhas.
+    expect(plan.details).toHaveLength(detailed.rows.length);
+  });
+  it("venda de verdade com serial inteiro na Hora assume 00:00 e mantém Dia/Mês/Ano", () => {
+    expect(buildDateFromParts(2, "nov", 2025, 45937)).toEqual({ ok: true, iso: "2025-11-02T00:00:00-03:00", hourAssumedMidnight: true });
+    expect(buildDateFromParts(2, "nov", 2025, "45841")).toEqual({ ok: true, iso: "2025-11-02T00:00:00-03:00", hourAssumedMidnight: true });
+    const rows = parseInternalRows([HS, ["900002", "2", "nov", "2025", 45938, "A", "Ana", 100]]);
+    expect(rows[0]).toMatchObject({ sale_date: "2025-11-02T00:00:00-03:00", hour_assumed_midnight: true, gross: 100 });
+    expect(rows[0]!.separator).toBeUndefined();
+  });
+  it("venda de verdade com data inválida continua rejeitada", () => {
+    const detailed = parseInternalRowsDetailed([HS, ["900003", "30", "fev", "2025", 45937, "A", "Ana", 100]]);
+    expect(detailed.rows).toHaveLength(0);
+    expect(detailed.rejected).toHaveLength(1);
+    expect(detailed.rejected[0]!.reason).toContain("não existe");
+  });
+});

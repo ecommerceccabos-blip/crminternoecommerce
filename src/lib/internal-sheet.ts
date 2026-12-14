@@ -17,6 +17,10 @@ export type InternalRow = {
   compact?: boolean;
   /** Verdadeiro quando a data veio das colunas Dia/Mês/Ano sem coluna Hora (assume 00:00). */
   hour_assumed_midnight?: boolean;
+  /** Linha separadora/cabeçalho de data da planilha: sem SKU, sem valor,
+   *  sem produto/cliente — não é venda. Entra no relatório como ignorada
+   *  (para as somas fecharem), nunca é gravada nem oferece salvar como venda. */
+  separator?: boolean;
 };
 
 /** Linha rejeitada pelo leitor de data por colunas separadas, com o motivo claro. */
@@ -70,6 +74,11 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
  *
  * Planilhas sem as colunas Dia/Mês usam o parser antigo (data embutida
  * na célula da venda + coluna Ano) como fallback.
+ *
+ * Linha sem cara de venda (sem SKU, bruto zero/ausente, sem
+ * produto/cliente) é separador/cabeçalho de data: não é rejeitada por
+ * data/hora, volta marcada `separator` e planInternal a conta como
+ * ignorada com motivo, mantendo as somas do relatório fechando.
  */
 export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRow[]; rejected: RejectedInternalRow[] } {
   const isId = (x: string) => x === "venda" || x === "id da venda" || /^n\S*\s*(de )?venda$/.test(x);
@@ -91,7 +100,7 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
     g3: first(h.findIndex((x) => x.includes("pedido g3")), h.indexOf("pedido")),
     status: ix("status"), refund: ix("valor estornado", "estorno"),
     client: ix("cliente"), doc: ix("documento"), city: ix("cidade"), id: h.findIndex(isId), date: ix("data"), month: ix("mes"), year: ix("ano", "year", "exercicio"),
-    plat: ix("plataforma"), origin: ix("origem"), unitG3: h.findIndex((x) => x === "metro g3"), purpose: ix("finalidade"), dest: first(ix("uf", "estado", "destino"), ix("regiao")), sku: h.indexOf("sku"), qty: ix("lance"),
+    plat: ix("plataforma"), origin: ix("origem"), unitG3: h.findIndex((x) => x === "metro g3"), purpose: ix("finalidade"), dest: first(ix("uf", "estado", "destino"), ix("regiao")), sku: h.indexOf("sku"), qty: ix("lance"), product: ix("produto", "titulo", "descricao"),
     gross: ix("venda bruta"), disc: ix("descontos", "cupons"), fee: ix("tarifa"), ship: ix("envio", "custos envio"), bonus: ix("bonificacao", "bonus"),
     meters: ix("metro real", "metragem"), totalG3: ix("total g3"), stock: h.findIndex((x) => x === "full" || x.endsWith(" full")), rep: ix("recompra"),
   };
@@ -101,9 +110,20 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
   for (const r of rows.slice(hi + 1)) {
     const id = hasSeparateDate ? saleIdOf(at(r, c.id)) : splitSaleCell(at(r, c.id), at(r, c.year)).id;
     if (!id) continue;
+    // Linha separadora/cabeçalho de data (ex.: FECHAMENTO 2025, IDs
+    // 2507036/251008 com serial do Excel na Hora): sem SKU, bruto
+    // zero/ausente e sem produto/cliente não é venda — não é rejeitada
+    // por data/hora; planInternal a conta como ignorada com motivo.
+    // Complemento compacto com metragem/Pedido G3 e linha com estorno
+    // continuam sendo tratados como venda/complemento de verdade.
+    const separator = !str(at(r, c.sku)) && !(num(at(r, c.gross)) > 0)
+      && !str(at(r, c.client)) && !str(at(r, c.product)) && !(abs(at(r, c.refund)) > 0)
+      && !(compact && (num(at(r, c.meters)) > 0 || num(at(r, c.qty)) > 0 || str(at(r, c.g3))));
     let saleDate: string | null = null;
     let hourAssumedMidnight = false;
-    if (hasSeparateDate) {
+    if (separator) {
+      // Sem data: separador não entra no banco, só no relatório.
+    } else if (hasSeparateDate) {
       if (yearCol < 0) {
         rejected.push({ external_id: id, reason: "Coluna Ano ausente — a data por colunas separadas exige Dia, Mês e Ano" });
         continue;
@@ -156,6 +176,7 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
       g3_cost: g3, g3_unit_cost: c.unitG3 >= 0 && str(at(r, c.unitG3)) ? unit : null, is_ad_sale: c.origin >= 0 ? /public|ads|anunc|patroc/.test(origin) : null, stock_source: stockOf(at(r, c.stock)), is_repeat_customer: yes(at(r, c.rep)), compact,
       buyer_name: str(at(r, c.client)), document: str(at(r, c.doc)), city: regionStates(city) ? "" : city,
       hour_assumed_midnight: hourAssumedMidnight,
+      ...(separator ? { separator: true } : {}),
     });
   }
   return { rows: out, rejected };
@@ -315,6 +336,12 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     return dbMax + extra + 1;
   };
   for (const r of rows) {
+    // Separador/cabeçalho de data: ignorada com motivo, sem `row`
+    // (não oferece "Salvar como venda") e sem tocar em nenhuma venda.
+    if (r.separator) {
+      details.push({ ...base(r, ""), category: "ignorada", reason: "Linha sem venda (separador/cabeçalho) — ignorada" });
+      continue;
+    }
     const { identity, distinct: distinctIdentity } = resolveIdentity(r);
     addIdentityMeta(identity, r.buyer_name, r.document, r.sku, r.gross);
     // Candidatos em ordem de volume, só da identidade resolvida: o

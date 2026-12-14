@@ -12,7 +12,7 @@ import { dedupeOrderWrites, docType, fmtBRL, fmtDate, orderKeyWithVolume } from 
 import { parseMercadoLivreWithRejections, parseShopeeWithRejections, planSync, type PlaceholderRow, type RejectedPlatformRow, type SyncDetail } from "@/lib/parsers";
 import { volumeOfOrderKey } from "@/lib/finance";
 import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type InternalRow, type RejectedInternalRow } from "@/lib/internal-sheet";
-import { loadPendencias, persistPendencias } from "@/lib/pendencias";
+import { loadPendencias, persistPendencias, type ImportFlagDetail } from "@/lib/pendencias";
 import { errorMessage } from "@/lib/error-message";
 import { isLockedSaleDate, lockedDateReason, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
 import { planRepeatCustomerUpdates, type RepeatOrderRow } from "@/lib/repeat-customers";
@@ -75,8 +75,19 @@ function toRejectedDetail(r: RejectedInternalRow | RejectedPlatformRow, idx = 0)
 
 /** Revisão salva em localStorage (neste navegador/dispositivo, não no banco). */
 const reviewKey = (file: string, at: string) => `revisao-importacao:${file}:${at}`;
-type ReviewRecord = { note: string; status: string; flagged: string[]; updatedAt: string };
-const EMPTY_REVIEW: ReviewRecord = { note: "", status: "pendente", flagged: [], updatedAt: "" };
+type ReviewRecord = {
+  note: string; status: string; flagged: string[]; updatedAt: string;
+  /** Detalhe legível de cada linha marcada (motivo, cliente, valor…),
+   *  para a aba Pendências mostrar o item sem precisar reabrir o relatório. */
+  flaggedDetails: Record<string, ImportFlagDetail>;
+};
+const EMPTY_REVIEW: ReviewRecord = { note: "", status: "pendente", flagged: [], flaggedDetails: {}, updatedAt: "" };
+
+const flagDetailOf = (d: ReviewDetail): ImportFlagDetail => ({
+  external_id: d.external_id, channel: d.channel, sku: d.sku, title: d.title,
+  buyer_name: d.buyer_name, sale_date: d.sale_date, gross: d.gross,
+  status: d.status, category: d.category, reason: d.reason,
+});
 function loadReview(file: string, at: string): ReviewRecord {
   try {
     const raw = localStorage.getItem(reviewKey(file, at));
@@ -86,6 +97,7 @@ function loadReview(file: string, at: string): ReviewRecord {
       note: typeof p.note === "string" ? p.note : "",
       status: typeof p.status === "string" ? p.status : "pendente",
       flagged: Array.isArray(p.flagged) ? p.flagged.filter((x): x is string => typeof x === "string") : [],
+      flaggedDetails: p.flaggedDetails && typeof p.flaggedDetails === "object" ? p.flaggedDetails : {},
       updatedAt: typeof p.updatedAt === "string" ? p.updatedAt : "",
     };
   } catch { return EMPTY_REVIEW; }
@@ -186,19 +198,22 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
     const next = flagged
       ? review.flagged.filter((k) => k !== orderKey)
       : [...review.flagged, orderKey];
-    const rec = { ...review, flagged: next, updatedAt: new Date().toISOString() };
+    const detail = result.details.find((d) => d.order_key === orderKey);
+    const flaggedDetails = { ...review.flaggedDetails };
+    if (!flagged && detail) flaggedDetails[orderKey] = flagDetailOf(detail);
+    else delete flaggedDetails[orderKey];
+    const rec = { ...review, flagged: next, flaggedDetails, updatedAt: new Date().toISOString() };
     setReview(rec);
     persistReview(result.file, result.at, rec);
     // Linha rejeitada marcada: vira pendência de verdade na aba
     // Pendências, com o motivo da rejeição — e some de lá ao desmarcar.
-    const detail = result.details.find((d) => d.order_key === orderKey);
     if (detail?.category === "rejeitada") {
       const map = loadPendencias();
       const now = new Date().toISOString();
       if (!flagged) {
         map[orderKey] = {
           order_key: orderKey, external_id: detail.external_id, channel: detail.channel, sku: detail.sku,
-          title: "", buyer_name: "", sale_date: null, gross: 0, status: "Rejeitada",
+          title: detail.title, buyer_name: detail.buyer_name, sale_date: detail.sale_date, gross: detail.gross, status: "Rejeitada",
           packages: 1, note: detail.reason, resolved: false, createdAt: map[orderKey]?.createdAt ?? now, updatedAt: now,
         };
       } else {
@@ -215,7 +230,12 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
     const next = flag
       ? [...new Set([...review.flagged, ...keys])]
       : review.flagged.filter((k) => !keys.includes(k));
-    const rec = { ...review, flagged: next, updatedAt: new Date().toISOString() };
+    const flaggedDetails = { ...review.flaggedDetails };
+    for (const d of filtered) {
+      if (flag) flaggedDetails[d.order_key] = flagDetailOf(d);
+      else delete flaggedDetails[d.order_key];
+    }
+    const rec = { ...review, flagged: next, flaggedDetails, updatedAt: new Date().toISOString() };
     setReview(rec);
     persistReview(result.file, result.at, rec);
     const map = loadPendencias();
@@ -225,7 +245,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
       if (flag) {
         map[d.order_key] = {
           order_key: d.order_key, external_id: d.external_id, channel: d.channel, sku: d.sku,
-          title: "", buyer_name: "", sale_date: null, gross: 0, status: "Rejeitada",
+          title: d.title, buyer_name: d.buyer_name, sale_date: d.sale_date, gross: d.gross, status: "Rejeitada",
           packages: 1, note: d.reason, resolved: false, createdAt: map[d.order_key]?.createdAt ?? now, updatedAt: now,
         };
       } else {

@@ -1,21 +1,85 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CHANNEL_LABEL, fmtBRL, fmtDate, type Order } from "@/lib/finance";
-import { loadImportFlags, loadPendencias, persistPendencias, type Pendencia } from "@/lib/pendencias";
+import {
+  loadImportFlags, loadPendencias, persistPendencias, rejectedExternalId,
+  resolveSaleIdentity, type ExistingSaleRef, type ImportFlag, type Pendencia,
+  type SaleResolution,
+} from "@/lib/pendencias";
 
 export const Route = createFileRoute("/_authenticated/pendencias")({
   head: () => ({ meta: [{ title: "Pendências — Ccabos Gestão" }] }),
   component: Pendencias,
 });
 
+const CATEGORY_LABELS: Record<string, string> = {
+  nova: "Nova", inserida: "Nova", cancelamento: "Cancelamento", cancelada: "Cancelamento",
+  atualizada: "Atualizada", complementada: "Atualizada", ignorada: "Ignorada",
+  duplicada: "Repetida", rejeitada: "Rejeitada",
+};
+
+/** Botão que abre a venda registrada direto no Drawer de Pedidos. */
+function OpenSaleButton({ identity }: { identity: string }) {
+  return (
+    <Button asChild size="sm">
+      <Link to="/pedidos" search={{ venda: identity }}>Abrir venda</Link>
+    </Button>
+  );
+}
+
+/**
+ * Ação de uma pendência/marca conforme a venda exista ou não no banco:
+ * venda registrada abre o Drawer para consertar; linha rejeitada sem
+ * venda diz isso claramente, sem clique morto.
+ */
+function SaleAction({ resolution, checking, reason }: {
+  resolution: SaleResolution | null; checking: boolean; reason?: string | undefined;
+}) {
+  if (checking || !resolution) {
+    return <span className="text-xs text-muted-foreground">Conferindo se a venda está registrada…</span>;
+  }
+  if (resolution.kind === "sale") return <OpenSaleButton identity={resolution.identity} />;
+  if (resolution.kind === "ambiguous") {
+    return (
+      <span className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-muted-foreground">
+          Há {resolution.identities.length} vendas registradas com o ID {resolution.external_id} — escolha qual abrir:
+        </span>
+        {resolution.identities.map((identity) => (
+          <Button key={identity} asChild variant="outline" size="sm">
+            <Link to="/pedidos" search={{ venda: identity }}>{identity}</Link>
+          </Button>
+        ))}
+      </span>
+    );
+  }
+  if (resolution.kind === "rejected-no-sale") {
+    return (
+      <span className="text-xs font-medium text-destructive">
+        Sem venda registrada — linha rejeitada na importação, não há venda para abrir.
+        {reason ? <span className="block font-normal text-muted-foreground">Motivo: {reason}</span> : null}
+      </span>
+    );
+  }
+  return (
+    <span className="text-xs font-medium text-destructive">
+      Venda {resolution.external_id} não encontrada no banco — pode ter sido removida numa limpeza.
+    </span>
+  );
+}
+
 /**
  * Aba Pendências: tudo o que foi marcado para revisar depois, num lugar só.
  * - Vendas marcadas no painel lateral (Drawer), com a caixa "Marcar como pendência".
  * - Linhas marcadas "Revisar depois" no relatório de importação.
  * Salvo em localStorage (neste navegador/dispositivo, não no banco).
+ * Clicar em "Abrir venda" leva a Pedidos e abre o Drawer da venda
+ * direto, para consertar e salvar (2024 abre somente leitura).
  */
 function Pendencias() {
   const [items, setItems] = useState<Pendencia[]>(() => Object.values(loadPendencias()));
@@ -52,12 +116,48 @@ function Pendencias() {
 
   const openCount = items.filter((p) => !p.resolved).length;
 
+  // Confere no banco quais pendências/marcas têm venda registrada, para
+  // o botão abrir a venda certa — e para a linha rejeitada sem venda
+  // dizer isso em vez de ser um clique morto.
+  const externalIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const p of items) ids.add(p.external_id);
+    for (const f of importFlags) {
+      ids.add(f.detail?.external_id || rejectedExternalId(f.order_key) || f.order_key.split("|")[1]?.replace(/#\d+$/, "") || "");
+    }
+    return [...ids].filter(Boolean).sort();
+  }, [items, importFlags]);
+  const existing = useQuery({
+    queryKey: ["pendencias-vendas-existentes", externalIds],
+    enabled: externalIds.length > 0,
+    queryFn: async (): Promise<ExistingSaleRef[]> => {
+      const { data, error } = await supabase
+        .from("orders")
+        .select("order_key,channel,external_id")
+        .in("external_id", externalIds);
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  const checking = externalIds.length > 0 && existing.isLoading;
+  const refs = existing.data ?? [];
+  const resolutionFor = (orderKey: string, channelHint?: string): SaleResolution | null =>
+    checking ? null : resolveSaleIdentity(orderKey, refs, channelHint);
+
+  const flagTitle = (f: ImportFlag) => {
+    const d = f.detail;
+    const externalId = d?.external_id || rejectedExternalId(f.order_key) || f.order_key.split("|")[1] || f.order_key;
+    const channel = d?.channel && CHANNEL_LABEL[d.channel] ? `${CHANNEL_LABEL[d.channel]} · ` : "";
+    const category = d?.category ? CATEGORY_LABELS[d.category] ?? d.category : rejectedExternalId(f.order_key) ? "Rejeitada" : "";
+    return { externalId, channel, category };
+  };
+
   return (
     <div className="max-w-4xl space-y-4">
       <h1 className="text-lg font-semibold">Pendências {openCount > 0 ? `(${openCount} aberta(s))` : ""}</h1>
       <p className="text-sm text-muted-foreground">
         Vendas marcadas como pendência no painel lateral e linhas marcadas para revisar no relatório de importação.
-        Fica salvo neste navegador/dispositivo — ao recarregar, a lista reaparece.
+        “Abrir venda” abre a venda registrada direto para consertar. Fica salvo neste navegador/dispositivo — ao recarregar, a lista reaparece.
       </p>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -76,27 +176,33 @@ function Pendencias() {
         </p>
       ) : (
         <div className="space-y-3">
-          {filtered.map((p) => (
-            <div key={p.order_key} className={`space-y-1 rounded-md border p-3 ${p.resolved ? "opacity-60" : ""}`}>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                <span className="font-mono font-medium">{CHANNEL_LABEL[p.channel as Order["channel"]]} · {p.external_id}</span>
-                {p.packages > 1 && <span className="rounded bg-muted px-2 py-0.5 text-xs">{p.packages} pacotes</span>}
-                <span className="text-muted-foreground">{p.sale_date ? fmtDate(p.sale_date) : "—"}</span>
-                <span className="ml-auto font-medium">{fmtBRL(p.gross)}</span>
+          {filtered.map((p) => {
+            const rejected = rejectedExternalId(p.order_key) != null;
+            return (
+              <div key={p.order_key} className={`space-y-1 rounded-md border p-3 ${p.resolved ? "opacity-60" : ""}`}>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                  <span className="font-mono font-medium">
+                    {rejected ? `Linha rejeitada · ${p.external_id}` : `${CHANNEL_LABEL[p.channel as Order["channel"]] ?? p.channel} · ${p.external_id}`}
+                  </span>
+                  {p.packages > 1 && <span className="rounded bg-muted px-2 py-0.5 text-xs">{p.packages} pacotes</span>}
+                  <span className="text-muted-foreground">{p.sale_date ? fmtDate(p.sale_date) : "—"}</span>
+                  <span className="ml-auto font-medium">{fmtBRL(p.gross)}</span>
+                </div>
+                <p className="text-sm">{p.title || p.buyer_name || "—"} {p.sku ? <span className="font-mono text-xs text-muted-foreground">· {p.sku}</span> : null}</p>
+                {p.note && <p className="text-sm"><span className="font-medium">{rejected ? "Motivo: " : "O que resolver: "}</span>{p.note}</p>}
+                <p className="text-xs text-muted-foreground">Marcada em {fmtDate(p.createdAt)} · Status: {p.status || "—"}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <SaleAction resolution={resolutionFor(p.order_key, p.channel)} checking={checking} reason={rejected ? p.note : undefined} />
+                  {p.resolved ? (
+                    <Button variant="outline" size="sm" onClick={() => update(p.order_key, { resolved: false })}>Reabrir</Button>
+                  ) : (
+                    <Button variant="outline" size="sm" onClick={() => update(p.order_key, { resolved: true })}>Marcar como resolvida</Button>
+                  )}
+                  <Button variant="ghost" size="sm" onClick={() => remove(p.order_key)}>Remover</Button>
+                </div>
               </div>
-              <p className="text-sm">{p.title || p.buyer_name || "—"} {p.sku ? <span className="font-mono text-xs text-muted-foreground">· {p.sku}</span> : null}</p>
-              {p.note && <p className="text-sm"><span className="font-medium">O que resolver: </span>{p.note}</p>}
-              <p className="text-xs text-muted-foreground">Marcada em {fmtDate(p.createdAt)} · Status: {p.status || "—"}</p>
-              <div className="flex gap-2">
-                {p.resolved ? (
-                  <Button variant="outline" size="sm" onClick={() => update(p.order_key, { resolved: false })}>Reabrir</Button>
-                ) : (
-                  <Button size="sm" onClick={() => update(p.order_key, { resolved: true })}>Marcar como resolvida</Button>
-                )}
-                <Button variant="ghost" size="sm" onClick={() => remove(p.order_key)}>Remover</Button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -104,18 +210,44 @@ function Pendencias() {
         <div className="space-y-2 rounded-md border p-3">
           <h2 className="font-medium">Marcadas na importação ({importFlags.length})</h2>
           <p className="text-xs text-muted-foreground">
-            Linhas marcadas “Revisar depois” no relatório de importação, com o arquivo e a observação da revisão.
-            Para ver o motivo de cada uma, abra o relatório na tela Importar.
+            Linhas marcadas “Revisar depois” no relatório de importação. Se a venda está registrada,
+            “Abrir venda” abre direto para consertar; linha rejeitada sem venda diz isso no item.
           </p>
-          <ul className="space-y-1 text-sm">
-            {importFlags.slice(0, 50).map((f, i) => (
-              <li key={`${f.file}:${f.order_key}:${i}`} className="flex flex-wrap gap-x-2">
-                <span className="font-mono text-xs">{f.order_key}</span>
-                <span className="text-muted-foreground">· {f.file}</span>
-                {f.note && <span className="text-xs">· {f.note}</span>}
-              </li>
-            ))}
-          </ul>
+          <div className="space-y-2">
+            {importFlags.slice(0, 50).map((f, i) => {
+              const { externalId, channel, category } = flagTitle(f);
+              const d = f.detail;
+              return (
+                <div key={`${f.file}:${f.at}:${f.order_key}:${i}`} className="space-y-1 rounded-md border p-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                    <span className="font-mono font-medium">{channel}{externalId}</span>
+                    {category && <span className="rounded bg-muted px-2 py-0.5 text-xs">{category}</span>}
+                    {d?.sale_date && <span className="text-muted-foreground">{fmtDate(d.sale_date)}</span>}
+                    {d && d.gross > 0 && <span className="ml-auto font-medium">{fmtBRL(d.gross)}</span>}
+                  </div>
+                  {(d?.title || d?.buyer_name || d?.sku) && (
+                    <p className="text-sm">
+                      {d.title || d.buyer_name || "—"}
+                      {d.sku ? <span className="font-mono text-xs text-muted-foreground"> · {d.sku}</span> : null}
+                    </p>
+                  )}
+                  {d?.reason && <p className="text-sm"><span className="font-medium">Motivo: </span>{d.reason}</p>}
+                  <p className="text-xs text-muted-foreground">
+                    Arquivo: {f.file}{f.at ? ` · importado em ${fmtDate(f.at)}` : ""}
+                    {f.note ? ` · Revisão: ${f.note}` : ""}
+                    {f.status ? ` · Status da revisão: ${f.status}` : ""}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SaleAction
+                      resolution={resolutionFor(f.order_key, d?.channel)}
+                      checking={checking}
+                      reason={d?.reason || "motivo não salvo nesta marcação antiga — abra o relatório na tela Importar ou importe a planilha de novo para ver o motivo."}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
           {importFlags.length > 50 && <p className="text-xs text-muted-foreground">+ {importFlags.length - 50} marcada(s)</p>}
         </div>
       )}

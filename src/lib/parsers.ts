@@ -175,7 +175,10 @@ export type DatePartsResult =
  * - Ano: obrigatório, com 4 dígitos. Sem ano, a linha é rejeitada — nunca
  *   se usa o ano atual nem a data do servidor.
  * - Hora: qualquer forma aceita por parseHour; ausente, assume 00:00 e
- *   registra isso em `hourAssumedMidnight`.
+ *   registra isso em `hourAssumedMidnight`. Serial inteiro de data do
+ *   Excel caído na coluna Hora (ex.: 45841, sempre > 2359) também é
+ *   tratado como hora ausente: a data vale pelas colunas Dia/Mês/Ano e
+ *   a hora assumida é 00:00 — a venda não é rejeitada só por isso.
  */
 export function buildDateFromParts(day: unknown, month: unknown, year: unknown, hour?: unknown): DatePartsResult {
   const d = typeof day === "number"
@@ -190,7 +193,14 @@ export function buildDateFromParts(day: unknown, month: unknown, year: unknown, 
   if (y < 1900 || y > 2100) return { ok: false, error: `Ano fora do intervalo: ${yRaw}` };
   if (d > daysInMonth(y, mo)) return { ok: false, error: `Data inválida: ${d}/${mo}/${y} não existe` };
   const hourEmpty = hour === undefined || hour === null || (typeof hour === "string" && hour.trim() === "");
-  if (hourEmpty) return { ok: true, iso: `${y}-${p(mo)}-${p(d)}T00:00:00-03:00`, hourAssumedMidnight: true };
+  // Serial inteiro de data do Excel na coluna Hora (45841, 45937…):
+  // não é hora nenhuma — é a data da linha separadora/venda sem hora.
+  // Vale Dia/Mês/Ano das colunas e assume 00:00, como hora ausente.
+  const hourSerial = typeof hour === "number"
+    ? hour
+    : typeof hour === "string" && /^\d+$/.test(hour.trim()) ? Number(hour.trim()) : NaN;
+  const hourIsDateSerial = Number.isInteger(hourSerial) && hourSerial > 2359;
+  if (hourEmpty || hourIsDateSerial) return { ok: true, iso: `${y}-${p(mo)}-${p(d)}T00:00:00-03:00`, hourAssumedMidnight: true };
   const parsed = parseHour(hour);
   if (!parsed) return { ok: false, error: `Hora inválida: ${String(hour)}` };
   return { ok: true, iso: `${y}-${p(mo)}-${p(d)}T${p(parsed.hour)}:${p(parsed.minute)}:00-03:00`, hourAssumedMidnight: false };

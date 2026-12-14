@@ -1,5 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DreStrip } from "@/components/app/DreStrip";
@@ -11,10 +12,18 @@ import { CHANNEL_LABEL, computeDre, consolidateSales, fmtBRL, fmtDate, getWeekda
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
   head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:title", content: "Pedidos — Ccabos Gestão" }, { property: "og:description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
+  // Deep-link da venda: /pedidos?venda=<canal|identidade> abre o Drawer
+  // direto naquela venda (é o clique da aba Pendências). Fechar o Drawer
+  // limpa o parâmetro.
+  validateSearch: (search: Record<string, unknown>): { venda?: string | undefined } => ({
+    venda: typeof search['venda'] === "string" && search['venda'] ? search['venda'] : undefined,
+  }),
   component: Pedidos,
 });
 
 function Pedidos() {
+  const { venda } = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
   const [fromD, setFromD] = useState("");
   const [toD, setToD] = useState("");
   const [q, setQ] = useState("");
@@ -45,6 +54,33 @@ function Pedidos() {
   }, [orders, costs, q, channel, status]);
   const filtered = useMemo(() => grouped.flatMap((g) => g.packages), [grouped]);
   const fdre = useMemo(() => (filtered.length === orders.length ? dre : computeDre(filtered, costs)), [filtered, orders, costs, dre]);
+
+  const openSale = (g: ConsolidatedSale) => {
+    setOpen(g);
+    void navigate({ search: { venda: g.key }, replace: true });
+  };
+  const closeSale = () => {
+    setOpen(null);
+    if (venda) void navigate({ search: {}, replace: true });
+  };
+
+  // Deep-link ?venda=<identidade>: abre o Drawer da venda ao carregar,
+  // sem depender dos filtros da lista. Aceita também a order_key de um
+  // pacote. Venda inexistente avisa e limpa o parâmetro (sem clique morto).
+  const handledVenda = useRef<string | null>(null);
+  useEffect(() => {
+    if (!venda || loading || handledVenda.current === venda) return;
+    handledVenda.current = venda;
+    const all = consolidateSales(orders, costs);
+    const sale = all.find((g) => g.key === venda) ??
+      all.find((g) => g.packages.some((p) => p.order_key === venda));
+    if (sale) {
+      setOpen(sale);
+    } else {
+      toast.error(`Venda ${venda.split("|").pop() ?? venda} não encontrada no banco — sem venda registrada para abrir.`);
+      void navigate({ search: {}, replace: true });
+    }
+  }, [venda, loading, orders, costs, navigate]);
 
   return (
     <div className="space-y-4">
@@ -77,7 +113,7 @@ function Pedidos() {
             {grouped.map((g) => {
               const o = g.representative;
               return (
-                <tr key={g.key} onClick={() => setOpen(g)} className="cursor-pointer border-t hover:bg-muted/60">
+                <tr key={g.key} onClick={() => openSale(g)} className="cursor-pointer border-t hover:bg-muted/60">
                   <td className="px-2 font-mono text-xs">{o.invoice_number}</td>
                   <td className="px-2 font-mono text-xs">{o.internal_order_id}</td>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{o.external_id}{g.packageCount > 1 && (
@@ -116,7 +152,7 @@ function Pedidos() {
           </tbody>
         </table>
       </div>
-      <OrderDrawer order={open?.representative ?? null} packages={open?.packages} costs={costs} onClose={() => setOpen(null)} />
+      <OrderDrawer order={open?.representative ?? null} packages={open?.packages} costs={costs} onClose={closeSale} />
       <NewManualOrder open={newOrderOpen} onOpenChange={setNewOrderOpen} />
     </div>
   );

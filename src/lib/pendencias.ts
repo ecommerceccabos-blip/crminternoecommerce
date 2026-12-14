@@ -1,4 +1,4 @@
-import type { Order } from "@/lib/finance";
+import { saleIdentityKey, type Order } from "@/lib/finance";
 
 /**
  * Pendências marcadas pelo usuário.
@@ -70,22 +70,120 @@ export function pendenciaFromOrder(order: Order, packages: number, note: string,
   };
 }
 
+/**
+ * Identidade da venda a partir da order_key de um pacote
+ * (`canal|identidade|sku|volN` → `canal|identidade`, a mesma chave de
+ * saleIdentityKey/ConsolidatedSale.key). É o valor do deep-link
+ * `/pedidos?venda=<identidade>`, que abre o Drawer direto na venda.
+ * Chave de linha rejeitada (`rejeitada:<id>`) não é venda: retorna null.
+ */
+export function saleIdentityFromOrderKey(orderKey: string): string | null {
+  const parts = String(orderKey ?? "").split("|");
+  if (parts.length < 3 || !parts[0] || !parts[1] || parts[0] === "rejeitada") return null;
+  return `${parts[0]}|${parts[1]}`;
+}
+
+/** ID externo de uma chave de linha rejeitada (`rejeitada:<id>`), ou null. */
+export function rejectedExternalId(orderKey: string): string | null {
+  const key = String(orderKey ?? "");
+  return key.startsWith("rejeitada:") ? key.slice("rejeitada:".length) : null;
+}
+
+export type ExistingSaleRef = { order_key: string; channel: string; external_id: string };
+
+export type SaleResolution =
+  | { kind: "sale"; identity: string }
+  | { kind: "rejected-no-sale"; external_id: string }
+  | { kind: "not-found"; external_id: string }
+  | { kind: "ambiguous"; external_id: string; identities: string[] };
+
+/**
+ * Resolve uma pendência/marca de importação contra as vendas que
+ * existem no banco (refs buscadas por external_id):
+ * - order_key de pacote: abre a venda daquela identidade (mesmo que o
+ *   pacote marcado tenha sumido, se outro pacote da venda existir);
+ * - `rejeitada:<id>`: só abre se houver venda registrada com esse ID
+ *   (uma única identidade; com canal conhecido, filtra por ele).
+ *   Sem venda, é linha rejeitada sem registro — nada para abrir.
+ */
+export function resolveSaleIdentity(
+  orderKey: string,
+  existing: ExistingSaleRef[],
+  channelHint?: string,
+): SaleResolution {
+  const rejectedId = rejectedExternalId(orderKey);
+  if (rejectedId != null) {
+    const matches = existing.filter(
+      (o) => o.external_id === rejectedId && (!channelHint || channelHint === "manual" || o.channel === channelHint),
+    );
+    const identities = [...new Set(matches.map((o) => saleIdentityKey(o)))];
+    if (identities.length === 1) return { kind: "sale", identity: identities[0]! };
+    if (identities.length > 1) return { kind: "ambiguous", external_id: rejectedId, identities };
+    return { kind: "rejected-no-sale", external_id: rejectedId };
+  }
+  const identity = saleIdentityFromOrderKey(orderKey);
+  const externalId = orderKey.split("|")[1]?.replace(/#\d+$/, "") ?? orderKey;
+  if (identity && existing.some((o) => saleIdentityKey(o) === identity)) {
+    return { kind: "sale", identity };
+  }
+  return { kind: "not-found", external_id: externalId };
+}
+
+/** Detalhe legível da linha marcada, salvo junto da revisão da importação. */
+export type ImportFlagDetail = {
+  external_id: string; channel: string; sku: string; title: string; buyer_name: string;
+  sale_date: string | null; gross: number; status: string; category: string; reason: string;
+};
+
 /** Linhas marcadas "Revisar depois" no relatório de importação, por arquivo. */
-export type ImportFlag = { file: string; at: string; note: string; status: string; order_key: string };
+export type ImportFlag = {
+  file: string; at: string; note: string; status: string; order_key: string;
+  /** Ausente em marcações antigas, salvas antes do detalhe legível. */
+  detail?: ImportFlagDetail | undefined;
+};
+
+/** `revisao-importacao:<arquivo>:<ISO>` — o ISO tem ":" dentro, então
+ *  separa pelo padrão de data no fim, não pelo último ":". */
+export function parseReviewKey(key: string): { file: string; at: string } | null {
+  if (!key.startsWith(REVIEW_PREFIX)) return null;
+  const rest = key.slice(REVIEW_PREFIX.length);
+  const m = rest.match(/^(.*):(\d{4}-\d{2}-\d{2}T.*)$/);
+  return m ? { file: m[1]!, at: m[2]! } : { file: rest, at: "" };
+}
+
+function sanitizeFlagDetail(v: unknown): ImportFlagDetail | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const d = v as Record<string, unknown>;
+  const str = (x: unknown) => (typeof x === "string" ? x : "");
+  return {
+    external_id: str(d['external_id']), channel: str(d['channel']), sku: str(d['sku']),
+    title: str(d['title']), buyer_name: str(d['buyer_name']),
+    sale_date: typeof d['sale_date'] === "string" ? d['sale_date'] : null,
+    gross: Number(d['gross']) || 0, status: str(d['status']),
+    category: str(d['category']), reason: str(d['reason']),
+  };
+}
 
 export function loadImportFlags(): ImportFlag[] {
   const out: ImportFlag[] = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (!k || !k.startsWith(REVIEW_PREFIX)) continue;
-      const rest = k.slice(REVIEW_PREFIX.length);
-      const sep = rest.lastIndexOf(":");
-      const file = sep > 0 ? rest.slice(0, sep) : rest;
-      const at = sep > 0 ? rest.slice(sep + 1) : "";
-      const p = JSON.parse(localStorage.getItem(k) ?? "{}") as { note?: string; status?: string; flagged?: string[] };
+      if (!k) continue;
+      const parsed = parseReviewKey(k);
+      if (!parsed) continue;
+      const p = JSON.parse(localStorage.getItem(k) ?? "{}") as {
+        note?: string; status?: string; flagged?: string[];
+        flaggedDetails?: Record<string, unknown>;
+      };
       for (const order_key of Array.isArray(p.flagged) ? p.flagged : []) {
-        out.push({ file, at, note: typeof p.note === "string" ? p.note : "", status: typeof p.status === "string" ? p.status : "pendente", order_key });
+        out.push({
+          file: parsed.file, at: parsed.at,
+          note: typeof p.note === "string" ? p.note : "",
+          status: typeof p.status === "string" ? p.status : "pendente",
+          order_key,
+          detail: sanitizeFlagDetail(p.flaggedDetails?.[order_key]),
+        });
       }
     }
   } catch {
