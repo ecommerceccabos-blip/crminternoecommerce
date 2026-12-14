@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { BR_PATHS, BR_STATES, project } from "@/lib/br-geo";
+import { BR_PATHS, BR_STATES, MAP_H, MAP_W, project } from "@/lib/br-geo";
 import { normCity, type Order } from "@/lib/finance";
-import { regionForState, shadedStates } from "@/lib/sales-geography";
+import { shadedStates } from "@/lib/sales-geography";
 
-export function BrazilMap({ orders, selectedRegion = "Geral", onSelectRegion }: { orders: Order[]; selectedRegion?: string; onSelectRegion?: (region: string) => void }) {
+export function BrazilMap({ orders }: { orders: Order[] }) {
   const { data: cities } = useQuery({
     queryKey: ["br-cities"],
     queryFn: async () => (await fetch("/br-cities.json")).json() as Promise<Record<string, [number, number]>>,
@@ -29,18 +29,17 @@ export function BrazilMap({ orders, selectedRegion = "Geral", onSelectRegion }: 
   }, [orders, cities]);
   const max = Math.max(1, ...pins.map((p) => p.count));
   return (
-    <svg aria-label="Mapa de cidades e regiões compradoras" viewBox="-10 0 644 606" preserveAspectRatio="xMidYMid meet" className="block h-full w-full">
+    <svg aria-label="Mapa de cidades e regiões compradoras" viewBox={`40 20 ${MAP_W - 60} ${MAP_H - 20}`} className="h-full w-full">
       {Object.entries(BR_PATHS).map(([uf, d]) => (
-        <path key={uf} data-state={uf} d={d} onClick={() => onSelectRegion?.(regionForState(uf))}
-          className={`${stateOnly.has(uf) ? "fill-primary" : "fill-primary/10"} ${selectedRegion === regionForState(uf) ? "stroke-primary" : "stroke-primary/30"} ${onSelectRegion ? "cursor-pointer" : ""}`}
-          fillOpacity={stateOnly.has(uf) ? 0.35 + 0.55 * ((stateOnly.get(uf) ?? 0) / maxSt) : undefined} strokeWidth={selectedRegion === regionForState(uf) ? 1.8 : 0.8}>
-          <title>{`${BR_STATES[uf]?.name ?? uf} (${regionForState(uf)})${stateOnly.has(uf) ? `: ${stateOnly.get(uf)} venda(s) sem cidade` : ""} — clique para filtrar a região`}</title>
+        <path key={uf} data-state={uf} d={d} className={stateOnly.has(uf) ? "fill-primary stroke-border" : "fill-muted stroke-border"}
+          fillOpacity={stateOnly.has(uf) ? 0.2 + 0.5 * ((stateOnly.get(uf) ?? 0) / maxSt) : undefined} strokeWidth={0.8}>
+          {stateOnly.has(uf) && <title>{`${BR_STATES[uf]?.name ?? uf}: ${stateOnly.get(uf)} venda(s) sem cidade`}</title>}
         </path>
       ))}
       {pins.map((p) => {
         const [x, y] = project(p.lng, p.lat);
         return (
-          <circle key={p.name} cx={x} cy={y} r={2.5 + (p.count / max) * 7} className="pointer-events-none fill-primary/60 stroke-primary" strokeWidth={0.6}>
+          <circle key={p.name} cx={x} cy={y} r={2.5 + (p.count / max) * 7} className="fill-primary/60 stroke-primary" strokeWidth={0.6}>
             <title>{`${p.name}: ${p.count} venda(s)`}</title>
           </circle>
         );

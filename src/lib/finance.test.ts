@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { CHANNEL_LABEL, channelLabel, computeDre, consolidateSales, dedupeOrderWrites, lineMeterCost, sameMonthHistory, type Order } from "./finance";
+import { computeDre, consolidateSales, dedupeOrderWrites, lineMeterCost, type Order } from "./finance";
 import { parseDate, parseMercadoLivreRows, parseShopeeRows, planSync } from "./parsers";
 
 const o = (p: Partial<Order>): Order => ({
@@ -244,32 +244,5 @@ describe("ID repetido e writes duplicados", () => {
     ]);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({ internal_order_id: "G1", total_meters: 100, is_cancelled: true, status: "Cancelado", refunds: 186 });
-  });
-});
-
-describe("correção manual fora das telas", () => {
-  it("Manual não é plataforma exibida, mas Mercado Livre e Shopee são", () => {
-    expect(CHANNEL_LABEL).toEqual({ mercadolivre: "Mercado Livre", shopee: "Shopee" });
-    expect(channelLabel("manual")).toBe("");
-    expect(channelLabel("mercadolivre")).toBe("Mercado Livre");
-    expect(channelLabel("shopee")).toBe("Shopee");
-  });
-});
-
-describe("histórico do mesmo mês", () => {
-  it("mostra dezembro de cada ano até o selecionado, com variação ano a ano", () => {
-    const history = sameMonthHistory([
-      o({ external_id: "a", order_key: "mercadolivre|a|A|vol1", sale_date: "2024-12-10T12:00:00-03:00", gross: 100, g3_cost: 60 }),
-      o({ external_id: "b", order_key: "mercadolivre|b|A|vol1", sale_date: "2025-12-10T12:00:00-03:00", gross: 150, g3_cost: 75 }),
-      o({ external_id: "c", order_key: "mercadolivre|c|A|vol1", sale_date: "2025-11-10T12:00:00-03:00", gross: 999, g3_cost: 1 }),
-      o({ external_id: "d", order_key: "mercadolivre|d|A|vol1", sale_date: "2026-12-10T12:00:00-03:00", gross: 999, g3_cost: 1 }),
-    ], {}, "2025-12");
-    expect(history.map((x) => x.year)).toEqual(["2024", "2025"]);
-    expect(history[1]?.dre.gross).toBe(150);
-    expect(history[1]?.grossChange).toBeCloseTo(0.5);
-    expect(history[1]?.dre.profit).toBe(75);
-  });
-  it("mantém o ano selecionado visível mesmo sem venda naquele mês", () => {
-    expect(sameMonthHistory([], {}, "2026-12").map((x) => [x.year, x.dre.salesCount])).toEqual([["2026", 0]]);
   });
 });

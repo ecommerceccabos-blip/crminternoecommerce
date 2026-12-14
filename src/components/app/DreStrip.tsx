@@ -3,8 +3,8 @@ import { fmtBRL, fmtNum, fmtPct, type Dre, type Order } from "@/lib/finance";
 
 function Cell({ label, value, sub, tone }: { label: string; value: string; sub?: string | undefined; tone?: string | undefined }) {
   return (
-    <div className="border-t-2 border-primary bg-card px-3 py-2.5">
-      <div className="text-[11px] font-medium uppercase tracking-wide text-primary">{label}</div>
+    <div className="bg-card px-3 py-2.5">
+      <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
       <div className={`tabular mt-0.5 text-base font-semibold ${tone ?? ""}`}>{value}</div>
       {sub && <div className="tabular text-xs text-muted-foreground">{sub}</div>}
     </div>
@@ -18,8 +18,8 @@ function Goal({ gross, goalKey }: { gross: number; goalKey: string }) {
   const pct = goal > 0 ? gross / goal : 0;
   const left = Math.max(goal - gross, 0);
   return (
-    <div className="border-t-2 border-primary bg-accent px-3 py-2.5">
-      <div className="text-[11px] font-medium uppercase tracking-wide text-primary">Meta Mensal</div>
+    <div className="bg-accent px-3 py-2.5">
+      <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Meta Mensal</div>
       <input aria-label="Meta Mensal" defaultValue={goal || ""} key={`${goalKey}-${goal}`} onBlur={(e) => save(e.target.value)} placeholder="Definir meta (R$)"
         className="tabular mt-0.5 w-full rounded border bg-card px-1.5 py-0.5 text-sm" />
       {goal > 0 && <>
@@ -49,13 +49,13 @@ export function DreStrip({ dre, orders, goalKey }: { dre: Dre; orders: Order[]; 
   ];
   return (
     <div className="space-y-2">
-      <div className={`grid grid-cols-2 gap-px overflow-hidden rounded-md border border-primary/25 bg-primary/20 ${goalKey ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
+      <div className={`grid grid-cols-2 gap-px overflow-hidden rounded-md border bg-border ${goalKey ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
         <Cell label="Faturamento Bruto" value={fmtBRL(dre.gross)} />
         <Cell label="Ticket Médio Bruto" value={fmtBRL(dre.ticket)} />
         <Cell label="Nº de Vendas Bruto" value={fmtNum(dre.salesCount)} />
         {goalKey && <Goal gross={dre.gross} goalKey={goalKey} />}
       </div>
-      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border border-primary/25 bg-primary/20 sm:grid-cols-4 lg:grid-cols-8">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-4 lg:grid-cols-8">
         {second.map(([l, v, s, t]) => <Cell key={l} label={l} value={v} sub={s} tone={t} />)}
       </div>
       {dre.missingCostSkus.length > 0 && (

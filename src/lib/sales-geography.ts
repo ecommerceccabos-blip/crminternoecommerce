@@ -1,4 +1,3 @@
-import { BR_STATES } from "./br-geo";
 import { normCity, saleIdentityKey } from "./finance";
 
 export const REGION_STATES: Record<string, readonly string[]> = {
@@ -11,30 +10,6 @@ export const REGION_STATES: Record<string, readonly string[]> = {
 
 export function regionStates(value: string): readonly string[] | undefined {
   return REGION_STATES[normCity(value).replace(/\s*-\s*|\s+/g, "-")];
-}
-
-export const REGION_LABELS = ["Norte", "Nordeste", "Centro-Oeste", "Sudeste", "Sul"] as const;
-const REGION_BY_KEY: Record<string, string> = {
-  norte: "Norte",
-  nordeste: "Nordeste",
-  "centro-oeste": "Centro-Oeste",
-  sudeste: "Sudeste",
-  sul: "Sul",
-};
-
-export function regionForState(state: string): string {
-  return BR_STATES[state.trim().toUpperCase()]?.region ?? "N/I";
-}
-
-/** Região da venda para o filtro do Dashboard, inclusive destino só regional. */
-export function orderRegion(order: { state: string; city: string }): string {
-  const byState = BR_STATES[order.state.trim().toUpperCase()]?.region;
-  if (byState) return byState;
-  for (const value of [order.state, order.city]) {
-    const region = REGION_BY_KEY[normCity(value).replace(/\s*-\s*|\s+/g, "-")];
-    if (region) return region;
-  }
-  return "N/I";
 }
 
 type LocationOrder = { channel: string; external_id: string; order_key?: string; state: string; city: string; is_cancelled: boolean };

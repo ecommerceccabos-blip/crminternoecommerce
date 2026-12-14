@@ -6,7 +6,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { channelLabel, fmtBRL, fmtDate, lineCmv, lineMeterCost, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
+import { CHANNEL_LABEL, fmtBRL, fmtDate, lineCmv, lineMeterCost, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 
 /**
@@ -171,7 +171,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
-        <SheetHeader><SheetTitle className="font-mono text-base">{channelLabel(order.channel) ? `${channelLabel(order.channel)} · ` : ""}{order.external_id}{packages.length > 1 ? ` · ${packages.length} pacotes` : ""}</SheetTitle></SheetHeader>
+        <SheetHeader><SheetTitle className="font-mono text-base">{CHANNEL_LABEL[order.channel]} · {order.external_id}{packages.length > 1 ? ` · ${packages.length} pacotes` : ""}</SheetTitle></SheetHeader>
         <div className="space-y-4 px-4 pb-6 text-sm">
           <dl className="grid grid-cols-[120px_1fr] gap-y-1">
             <dt className="text-muted-foreground">Data</dt><dd>{fmtDate(order.sale_date)}</dd>
