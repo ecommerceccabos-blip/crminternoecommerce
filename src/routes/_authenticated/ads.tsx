@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fetchAds } from "@/lib/data";
 import { CHANNEL_LABEL, currentMonth, fmtBRL } from "@/lib/finance";
+import { isLockedSaleDate, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
 
 export const Route = createFileRoute("/_authenticated/ads")({
   head: () => ({ meta: [{ title: "ADS — Ccabos Gestão" }, { name: "description", content: "Investimento em publicidade por mês e canal." }, { property: "og:title", content: "ADS — Ccabos Gestão" }, { property: "og:description", content: "Investimento em publicidade por mês e canal." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
@@ -21,12 +22,15 @@ function Ads() {
   async function addAd() {
     const amount = Number(ad.amount.replace(/\./g, "").replace(",", "."));
     if (!amount) { toast.error("Informe o valor"); return; }
+    const lockedYear = lockedYearOf(`${ad.month}-01`);
+    if (lockedYear != null) { toast.error(lockedYearReason(lockedYear)); return; }
     const { error } = await supabase.from("ad_expenses").insert({ month: `${ad.month}-01`, channel: ad.channel, amount, description: ad.description });
     if (error) { toast.error("Erro ao salvar"); return; }
     setAd({ ...ad, amount: "", description: "" });
     qc.invalidateQueries({ queryKey: ["ads"] });
   }
-  async function delAd(id: string) {
+  async function delAd(id: string, month: string) {
+    if (isLockedSaleDate(month)) { toast.error(lockedYearReason(lockedYearOf(month)!)); return; }
     await supabase.from("ad_expenses").delete().eq("id", id);
     qc.invalidateQueries({ queryKey: ["ads"] });
   }
@@ -49,7 +53,7 @@ function Ads() {
           <thead className="bg-muted text-left text-xs text-muted-foreground"><tr><th className="p-2">Mês</th><th>Canal</th><th>Descrição</th><th className="text-right">Valor</th><th /></tr></thead>
           <tbody>{(ads.data ?? []).map((a) => (
             <tr key={a.id} className="border-t"><td className="p-2">{a.month.slice(0, 7)}</td><td>{CHANNEL_LABEL[a.channel]}</td><td className="truncate">{a.description}</td>
-              <td className="text-right">{fmtBRL(Number(a.amount))}</td><td className="w-10 text-right"><Button variant="ghost" size="sm" onClick={() => delAd(a.id)}>×</Button></td></tr>
+              <td className="text-right">{fmtBRL(Number(a.amount))}</td><td className="w-10 text-right"><Button variant="ghost" size="sm" onClick={() => delAd(a.id, a.month)}>×</Button></td></tr>
           ))}</tbody>
           <tfoot><tr className="border-t font-semibold"><td className="p-2" colSpan={3}>Total</td><td className="text-right">{fmtBRL(total)}</td><td /></tr></tfoot>
         </table>

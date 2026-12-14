@@ -75,7 +75,7 @@ function Custos() {
     <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
       <section className="space-y-3">
         <h1 className="text-lg font-semibold">Custo G3 (CMV) por SKU</h1>
-        <p className="text-sm text-muted-foreground">Custo unitário da mercadoria. SKUs vendidos sem custo aparecem primeiro. Edite o valor e saia do campo para salvar.</p>
+        <p className="text-sm text-muted-foreground">Custo unitário da mercadoria para anos abertos (2025 em diante). 2024 está blindado: mudar custo aqui não altera o resultado de 2024, que usa só o custo gravado em cada venda. SKUs vendidos sem custo aparecem primeiro. Edite o valor e saia do campo para salvar.</p>
         <div className="flex flex-wrap gap-2">
           <Input placeholder="Filtrar SKU ou descrição" value={filter} onChange={(e) => setFilter(e.target.value)} className="w-64" />
           <Input placeholder="Novo SKU" value={newSku.sku} onChange={(e) => setNewSku({ ...newSku, sku: e.target.value })} className="w-32" />

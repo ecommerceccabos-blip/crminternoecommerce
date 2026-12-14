@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { buildDateFromParts, toUF } from "@/lib/parsers";
 import { docType, orderKeyWithVolume } from "@/lib/finance";
+import { lockedDateReason } from "@/lib/locked-years";
 
 /**
  * Valores em reais no formato brasileiro: "123,45", "1.234,56" ou "123.45".
@@ -97,6 +98,8 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
     const [y, mo, d] = form.date.split("-").map(Number);
     const built = buildDateFromParts(d, mo, y, form.time || undefined);
     if (!built.ok) { setError(built.error); toast.error(built.error); return; }
+    const lockedReason = lockedDateReason(built.iso);
+    if (lockedReason) { setError(lockedReason); toast.error(lockedReason); return; }
     // Todo o resto é opcional: sem valor informado, o pré-cadastro fica
     // com zero e é completado depois pela planilha da plataforma.
     const gross = parseMoney(form.gross);

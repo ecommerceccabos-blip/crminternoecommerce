@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CHANNEL_LABEL, fmtBRL, fmtDate, lineCmv, lineMeterCost, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
+import { lockedYearOf, lockedYearReason } from "@/lib/locked-years";
 
 /**
  * Valores em reais no formato brasileiro: "123,45", "1.234,56" ou "123.45".
@@ -66,10 +67,16 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   // Pacotes da venda, na ordem de importação (vol1, vol2, …). Sem a prop,
   // cai para a venda de pacote único (o próprio pedido representativo).
   const packages = sortPackages(packagesProp?.length ? packagesProp : [order]);
+  // Ano blindado (2024): venda somente leitura — LANCE, Custo G3,
+  // Pedido G3, NF-e e observação não salvam. Pendência (localStorage)
+  // continua liberada.
+  const lockedYear = lockedYearOf(order.sale_date) ?? packages.map((x) => lockedYearOf(x.sale_date)).find((y) => y != null) ?? null;
+  const locked = lockedYear != null;
   // Pacotes com as edições aplicadas, para o resultado financeiro recalcular
   // na tela enquanto o usuário digita (o valor salvo só muda ao clicar em
   // "Salvar alterações").
   const effective = packages.map((p) => {
+    if (locked) return p;
     const e = pkgEdits[p.id];
     if (!e) return p;
     const m = parseMeters(e.meters);
@@ -102,6 +109,24 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     setPkgEdits((prev) => ({ ...prev, [id]: { ...(prev[id] ?? { meters: "", g3: "" }), ...patch } }));
   async function save() {
     if (!order) return;
+    if (locked) {
+      const prevPend = loadPendencias()[order.order_key];
+      const pendChanged = isPendencia !== Boolean(prevPend && !prevPend.resolved) ||
+        (isPendencia && pendenciaNote.trim() !== (prevPend?.note ?? ""));
+      if (pendChanged) {
+        const map = loadPendencias();
+        if (isPendencia) {
+          map[order.order_key] = pendenciaFromOrder(order, packages.length, pendenciaNote, prevPend ? { ...prevPend, resolved: false } : undefined);
+        } else {
+          delete map[order.order_key];
+        }
+        persistPendencias(map);
+        toast.success("Pendência salva — venda de ano blindado não foi alterada");
+      } else {
+        toast.error(lockedYearReason(lockedYear!));
+      }
+      return;
+    }
     // Validação: LANCE e Custo G3 por pacote, números >= 0. Custo G3 vazio
     // é válido e vira null (volta a usar o custo por SKU).
     for (let i = 0; i < packages.length; i++) {
@@ -173,6 +198,11 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
         <SheetHeader><SheetTitle className="font-mono text-base">{CHANNEL_LABEL[order.channel]} · {order.external_id}{packages.length > 1 ? ` · ${packages.length} pacotes` : ""}</SheetTitle></SheetHeader>
         <div className="space-y-4 px-4 pb-6 text-sm">
+          {locked && (
+            <div className="rounded-md border border-amber-500/50 bg-amber-50 p-3 text-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
+              <strong>{lockedYear} blindado</strong> — ano fechado, somente leitura. Preços, custos e dados desta venda não podem ser alterados. A pendência abaixo continua liberada.
+            </div>
+          )}
           <dl className="grid grid-cols-[120px_1fr] gap-y-1">
             <dt className="text-muted-foreground">Data</dt><dd>{fmtDate(order.sale_date)}</dd>
             <dt className="text-muted-foreground">Status</dt><dd className={order.is_cancelled ? "text-destructive" : ""}>{order.status}</dd>
@@ -182,9 +212,9 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
             <dt className="text-muted-foreground">{order.doc_type || "Documento"}</dt><dd className="font-mono">{order.document || "—"}</dd>
             <dt className="text-muted-foreground">Local</dt><dd>{[order.city, order.state, order.cep].filter(Boolean).join(" · ") || "—"}</dd>
             <dt className="text-muted-foreground">Publicidade</dt><dd>{order.is_ad_sale ? "Sim" : "Não"}</dd>
-            <dt className="text-muted-foreground">NF-e saída</dt><dd><Input value={invoice} onChange={(e) => setInvoice(e.target.value)} placeholder="Nº da NF-e" className="h-8" /></dd>
+            <dt className="text-muted-foreground">NF-e saída</dt><dd><Input value={invoice} disabled={locked} onChange={(e) => setInvoice(e.target.value)} placeholder="Nº da NF-e" className="h-8" /></dd>
             <dt className="text-muted-foreground">NF-e devolução</dt><dd className="font-mono">{order.cancel_invoice_number || "—"}</dd>
-            <dt className="text-muted-foreground">Pedido G3</dt><dd><Input value={g3Order} onChange={(e) => setG3Order(e.target.value)} placeholder="Nº Pedido G3" className="h-8" /></dd>
+            <dt className="text-muted-foreground">Pedido G3</dt><dd><Input value={g3Order} disabled={locked} onChange={(e) => setG3Order(e.target.value)} placeholder="Nº Pedido G3" className="h-8" /></dd>
             <dt className="text-muted-foreground">METRO G3</dt><dd>{lineMeterCost(effective[0]!) != null ? fmtBRL(lineMeterCost(effective[0]!) ?? 0) : "—"}</dd>
             <dt className="text-muted-foreground">Estoque</dt><dd>{order.stock_source === "full" ? "Full" : "Ccabos"}</dd>
             <dt className="text-muted-foreground">Cliente</dt><dd>{order.is_repeat_customer ? "Recompra" : "1º pedido"}</dd>
@@ -206,11 +236,11 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
                   <div className="grid grid-cols-2 gap-2">
                     <div className="space-y-1">
                       <label className="text-xs font-medium text-muted-foreground">LANCE (m)</label>
-                      <Input inputMode="decimal" value={pkgEdits[p.id]?.meters ?? ""} onChange={(e) => setPkgEdit(p.id, { meters: e.target.value })} placeholder="0" />
+                      <Input inputMode="decimal" disabled={locked} value={pkgEdits[p.id]?.meters ?? ""} onChange={(e) => setPkgEdit(p.id, { meters: e.target.value })} placeholder="0" />
                     </div>
                     <div className="space-y-1">
                       <label className="text-xs font-medium text-muted-foreground">Custo G3 (R$)</label>
-                      <Input inputMode="decimal" value={pkgEdits[p.id]?.g3 ?? ""} onChange={(e) => setPkgEdit(p.id, { g3: e.target.value })} placeholder="vazio = custo por SKU" />
+                      <Input inputMode="decimal" disabled={locked} value={pkgEdits[p.id]?.g3 ?? ""} onChange={(e) => setPkgEdit(p.id, { g3: e.target.value })} placeholder={locked ? "custo gravado na venda" : "vazio = custo por SKU"} />
                     </div>
                   </div>
                 </div>
@@ -236,7 +266,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
           </div>
           <div className="space-y-2">
             <label className="text-sm font-medium">Observação</label>
-            <Textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Motivo de cancelamento, nota fiscal, pedido interno…" />
+            <Textarea rows={4} value={notes} disabled={locked} onChange={(e) => setNotes(e.target.value)} placeholder="Motivo de cancelamento, nota fiscal, pedido interno…" />
             <Button size="sm" onClick={save}>Salvar alterações</Button>
           </div>
         </div>

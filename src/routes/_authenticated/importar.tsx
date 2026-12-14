@@ -14,6 +14,8 @@ import { volumeOfOrderKey } from "@/lib/finance";
 import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type InternalRow, type RejectedInternalRow } from "@/lib/internal-sheet";
 import { loadPendencias, persistPendencias } from "@/lib/pendencias";
 import { errorMessage } from "@/lib/error-message";
+import { isLockedSaleDate, lockedDateReason, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
+import { planRepeatCustomerUpdates, type RepeatOrderRow } from "@/lib/repeat-customers";
 
 export const Route = createFileRoute("/_authenticated/importar")({
   head: () => ({ meta: [{ title: "Importar planilhas — Ccabos Gestão" }, { name: "description", content: "Importação de vendas Mercado Livre e Shopee." }, { property: "og:title", content: "Importar planilhas — Ccabos Gestão" }, { property: "og:description", content: "Importação de vendas Mercado Livre e Shopee." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
@@ -127,14 +129,18 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
     const gross = Number(editForm.gross.replace(/\./g, "").replace(",", "."));
     const meters = Number(editForm.meters.replace(",", "."));
     if (!row.sale_date) { toast.error("Esta linha não tem data válida com ano — corrija a data na planilha e importe de novo; nenhuma data foi inventada."); return; }
+    const lockedReason = lockedDateReason(row.sale_date);
+    if (lockedReason) { toast.error(lockedReason); return; }
     if (!sku) { toast.error("Informe o SKU."); return; }
     if (!Number.isFinite(gross) || gross < 0) { toast.error("Valor bruto inválido."); return; }
     if (editForm.meters !== "" && (!Number.isFinite(meters) || meters < 0)) { toast.error("LANCE inválido."); return; }
     setSavingSale(true);
     try {
       const channel = row.channel ?? "manual";
-      const { data, error } = await supabase.from("orders").select("order_key").eq("channel", channel).eq("external_id", row.external_id);
+      const { data, error } = await supabase.from("orders").select("order_key,sale_date").eq("channel", channel).eq("external_id", row.external_id);
       if (error) throw error;
+      const existingLocked = (data ?? []).map((o) => lockedYearOf(o.sale_date)).find((y) => y != null);
+      if (existingLocked != null) { toast.error(lockedYearReason(existingLocked)); return; }
       const vol = Math.max(0, ...(data ?? []).filter((o) => o.order_key.includes(`|${sku}|`)).map((o) => volumeOfOrderKey(o.order_key))) + 1;
       const { error: insertError } = await supabase.from("orders").insert({
         order_key: orderKeyWithVolume(channel, row.external_id, sku, vol),
@@ -389,6 +395,30 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
   );
 }
 
+/** Recalcula recompra só em anos abertos — a RPC do banco mexeria em
+ * 2024 (ano blindado), então o cálculo roda aqui e só atualiza linhas
+ * fora dos anos fechados. */
+async function recomputeRepeatCustomersOpenYears() {
+  const all: RepeatOrderRow[] = [];
+  for (let page = 0; ; page++) {
+    const { data, error } = await supabase.from("orders")
+      .select("id,channel,external_id,document,sale_date,is_repeat_customer")
+      .order("sale_date", { ascending: true })
+      .range(page * 1000, page * 1000 + 999);
+    if (error) throw error;
+    all.push(...data);
+    if (data.length < 1000) break;
+  }
+  const updates = planRepeatCustomerUpdates(all);
+  for (const flag of [true, false]) {
+    const ids = updates.filter((u) => u.is_repeat_customer === flag).map((u) => u.id);
+    for (let i = 0; i < ids.length; i += 200) {
+      const { error } = await supabase.from("orders").update({ is_repeat_customer: flag }).in("id", ids.slice(i, i + 200));
+      if (error) throw error;
+    }
+  }
+}
+
 function Importar() {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -406,9 +436,9 @@ function Importar() {
       if (!rows.length && !rejected.length) throw new Error("Nenhuma venda encontrada. Confira se a planilha é do canal correto.");
       if (rejected.length) toast.warning(`${rejected.length} linha(s) rejeitada(s) por data ausente, sem ano ou inválida — clique em Rejeitadas no relatório para ver cada uma.`);
       const keys = [...new Set(rows.map((r) => r.order_key))];
-      const existing = new Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number }>();
+      const existing = new Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number; sale_date?: string | null }>();
       for (let i = 0; i < keys.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,is_cancelled,status,gross,refunds").in("order_key", keys.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,is_cancelled,status,gross,refunds,sale_date").in("order_key", keys.slice(i, i + 200));
         if (error) throw error;
         for (const d of data) existing.set(d.order_key, d);
       }
@@ -419,7 +449,7 @@ function Importar() {
       const saleIds = [...new Set(rows.map((r) => r.external_id))];
       const placeholders = new Map<string, PlaceholderRow[]>();
       for (let i = 0; i < saleIds.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,channel,external_id,sku,title,gross,is_cancelled,status,refunds").in("external_id", saleIds.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,channel,external_id,sku,title,gross,is_cancelled,status,refunds,sale_date").in("external_id", saleIds.slice(i, i + 200));
         if (error) throw error;
         for (const d of data) {
           if (Number(d.gross) === 0 && !d.title) {
@@ -438,7 +468,7 @@ function Importar() {
         const { error } = await supabase.from("orders").upsert(chunk, { onConflict: "order_key" });
         if (error) throw error;
       }
-      await supabase.rpc("recompute_repeat_customers");
+      await recomputeRepeatCustomersOpenYears();
       const rejectedDetails = rejected.map(toRejectedDetail);
       setResults((r) => [{
         file: file.name, at: new Date().toISOString(), kind: "platform", total: rows.length + rejected.length,
@@ -480,7 +510,7 @@ function Importar() {
           if (error) throw error;
         }
       }
-      await supabase.rpc("recompute_repeat_customers");
+      await recomputeRepeatCustomersOpenYears();
       // Contagens disjuntas, direto dos detalhes: inserida + complementada
       // + cancelada + ignorada = total de linhas da planilha.
       const count = (cat: string) => plan.details.filter((d) => d.category === cat).length;

@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import { docType, fmtBRL, orderKeyWithVolume, type OrderInput } from "./finance";
+import { isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
 
 const CANCEL_RE = /cancelad|reembols|devolvid|devolu[cç][aã]o (conclu|finaliz|aprovad)|devolução$/i;
 
@@ -454,11 +455,11 @@ export type SyncPlan = {
 /** Pré-cadastro manual de uma venda (só o número do pedido, com ou sem
  *  pacotes), aguardando a planilha completa da plataforma. A chave é
  *  `canal|nº da venda` e a lista vem na ordem dos volumes (vol1, vol2…). */
-export type PlaceholderRow = { order_key: string; is_cancelled: boolean; status: string; gross: number; refunds: number };
+export type PlaceholderRow = { order_key: string; is_cancelled: boolean; status: string; gross: number; refunds: number; sale_date?: string | null };
 
 export function planSync(
   incoming: OrderInput[],
-  existing: Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number }>,
+  existing: Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number; sale_date?: string | null }>,
   placeholders?: Map<string, PlaceholderRow[]>,
 ): SyncPlan {
   const plan: SyncPlan = { toWrite: [], created: 0, cancelled: 0, updated: 0, skipped: 0, details: [], duplicates: 0, dedupedTotal: 0 };
@@ -479,6 +480,15 @@ export function planSync(
     seen.add(o.order_key);
     plan.dedupedTotal++;
     const e = existing.get(o.order_key);
+    // Ano blindado (2024): linha de 2024 não cria, não atualiza e não
+    // cancela nada — nem mesmo uma venda existente de 2024 tocada por
+    // uma linha com data nova. 2025 em diante segue normal.
+    const lockedYear = lockedYearOf(o.sale_date) ?? lockedYearOf(e?.sale_date);
+    if (lockedYear != null) {
+      plan.skipped++;
+      plan.details.push({ ...base, category: "ignorada", reason: lockedYearReason(lockedYear) });
+      continue;
+    }
     if (!e) {
       // Pré-cadastro manual: a venda foi registrada só com o número do
       // pedido (e os pacotes, se for o caso) e agora chega a planilha
@@ -490,6 +500,11 @@ export function planSync(
       const phList = placeholders?.get(phKey);
       const used = usedPlaceholders.get(phKey) ?? 0;
       const ph = phList?.[used];
+      if (ph && isLockedSaleDate(ph.sale_date)) {
+        plan.skipped++;
+        plan.details.push({ ...base, category: "ignorada", reason: lockedYearReason(lockedYearOf(ph.sale_date)!) });
+        continue;
+      }
       if (ph) {
         usedPlaceholders.set(phKey, used + 1);
         const written = { ...o, order_key: ph.order_key };

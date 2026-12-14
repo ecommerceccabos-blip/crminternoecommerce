@@ -2,6 +2,7 @@ import * as XLSX from "xlsx";
 import { dedupeOrderWrites, docType, fmtBRL, orderKeyWithVolume, saleIdentitySegment, volumeOfOrderKey, type OrderInput } from "./finance";
 import { buildDateFromParts, dateRejectionReason, isCancelledStatus, num, parseDate, parsePtDate, toUF } from "./parsers";
 import { regionStates } from "./sales-geography";
+import { lockedYearOf, lockedYearReason } from "./locked-years";
 
 /** One line of the Ccabos internal control sheet (complemento). */
 export type InternalRow = {
@@ -323,6 +324,15 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     const cands = [...identity.existing]
       .sort((a, b) => volumeOfOrderKey(a.order_key) - volumeOfOrderKey(b.order_key));
     let e = cands.find((x) => x.sku === r.sku) ?? (cands.length === 1 || r.compact ? cands[0] : undefined);
+    // Ano blindado (2024): linha com data de 2024 não cria, não
+    // complementa, não cancela e não altera preço — e complemento
+    // compacto (sem data) mirando venda existente de 2024 também não
+    // altera nada. Sem `row` no detalhe: não oferece "Salvar como venda".
+    const lockedYear = lockedYearOf(r.sale_date) ?? cands.map((x) => lockedYearOf(x.sale_date)).find((y) => y != null) ?? null;
+    if (lockedYear != null) {
+      details.push({ ...base(r, e?.order_key ?? ""), category: "ignorada", reason: lockedYearReason(lockedYear) });
+      continue;
+    }
     const extra = {
       invoice_number: r.invoice_number, cancel_invoice_number: r.cancel_invoice_number, internal_order_id: r.internal_order_id,
       total_meters: r.total_meters, g3_cost: r.g3_cost, ...(r.g3_unit_cost != null ? { g3_unit_cost: r.g3_unit_cost } : {}), stock_source: r.stock_source, is_repeat_customer: r.is_repeat_customer, purpose: r.purpose,

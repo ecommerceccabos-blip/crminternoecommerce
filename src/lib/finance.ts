@@ -1,4 +1,7 @@
 import type { Tables } from "@/integrations/supabase/types";
+import { isLockedSaleDate } from "./locked-years";
+
+export { LOCKED_YEARS, isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
 
 export type Order = Tables<"orders">;
 type InternalFields = "invoice_number" | "cancel_invoice_number" | "internal_order_id" | "total_meters" | "g3_cost" | "g3_unit_cost" | "stock_source" | "is_repeat_customer" | "discounts" | "purpose";
@@ -18,10 +21,13 @@ export function lineDeductions(o: Pick<Order, "platform_fees" | "shipping_fees" 
   return Number(o.platform_fees) + Number(o.shipping_fees) + Number(o.reverse_shipping) + Number(o.other_fees) + Number(o.discounts ?? 0);
 }
 
-/** Custo G3 (CMV) de uma linha: a planilha interna conta o custo da venda mesmo quando ela foi cancelada (o cabo já foi cortado) — o TOTAL G3 da linha integrada vale, e a linha de cancelamento não zera o custo. TOTAL G3 da planilha vence a tabela de SKU. Sem custo registrado na linha, a cancelada não cai na tabela de SKU (custo 0). */
-export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { g3_cost?: number | null }, costs: CostMap) {
+/** Custo G3 (CMV) de uma linha: a planilha interna conta o custo da venda mesmo quando ela foi cancelada (o cabo já foi cortado) — o TOTAL G3 da linha integrada vale, e a linha de cancelamento não zera o custo. TOTAL G3 da planilha vence a tabela de SKU. Sem custo registrado na linha, a cancelada não cai na tabela de SKU (custo 0).
+ * Ano blindado (2024): usa SÓ o custo gravado na linha — o fallback da
+ * tabela de SKU (preços de 2025 em diante) nunca altera o resultado de
+ * 2024. Linha de 2024 sem custo gravado vale 0, igual à cancelada. */
+export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { g3_cost?: number | null; sale_date?: string | null }, costs: CostMap) {
   if (o.g3_cost != null) return Number(o.g3_cost);
-  if (o.is_cancelled) return 0;
+  if (o.is_cancelled || isLockedSaleDate(o.sale_date)) return 0;
   return Number(o.quantity) * (costs[o.sku] ?? 0);
 }
 
@@ -211,7 +217,7 @@ export function computeDre(orders: Order[], costs: CostMap): Dre {
     cmv += lineCmv(o, costs);
     ads += lineAdCost(o);
     sales.add(saleIdentityKey(o));
-    if (!o.is_cancelled && o.sku && o.g3_cost == null && costs[o.sku] === undefined) missing.add(o.sku);
+    if (!o.is_cancelled && !isLockedSaleDate(o.sale_date) && o.sku && o.g3_cost == null && costs[o.sku] === undefined) missing.add(o.sku);
   }
   const net = gross - refunds;
   const profit = net - deductions + bonuses - cmv - ads;

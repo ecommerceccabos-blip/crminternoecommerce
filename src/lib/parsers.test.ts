@@ -23,7 +23,7 @@ describe("parseHour — formatos da coluna Hora", () => {
 function incomingRow(order_key: string, external_id: string, gross = 25.71): OrderInput {
   return {
     order_key, channel: "mercadolivre", external_id, sku: "A", title: "Cabo",
-    buyer_name: "Flavio", sale_date: "2024-10-10T23:45:00-03:00", gross,
+    buyer_name: "Flavio", sale_date: "2025-10-10T23:45:00-03:00", gross,
     status: "Concluída", is_cancelled: false, quantity: 1,
     platform_fees: 0, shipping_fees: 0, reverse_shipping: 0, other_fees: 0,
     discounts: 0, bonuses: 0, refunds: 0,

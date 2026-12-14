@@ -73,7 +73,7 @@ describe("parsers", () => {
   });
   it("Shopee order-level values counted once per order", () => {
     const rows = [["ID do pedido","Data de criação do pedido","Status do pedido","Número de referência SKU","Quantidade","Valor Total","Taxa de comissão líquida"],
-      ["S1","2024-11-02 18:13","Concluído","A",1,200,20],["S1","2024-11-02 18:13","Concluído","B",2,200,20]];
+      ["S1","2025-11-02 18:13","Concluído","A",1,200,20],["S1","2025-11-02 18:13","Concluído","B",2,200,20]];
     const r = parseShopeeRows(rows);
     expect(r.reduce((s, x) => s + x.gross, 0)).toBe(200);
     expect(r.reduce((s, x) => s + x.platform_fees, 0)).toBe(20);
@@ -81,7 +81,7 @@ describe("parsers", () => {
   it("sync blocks duplicates, flags new cancellations, never un-cancels", () => {
     // As duas linhas S1/A são pacotes distintos (vol1 e vol2), não
     // duplicatas: vol1 vira cancelamento, vol2 é criado.
-    const base = parseShopeeRows([["ID do pedido","Data de criação do pedido","Status do pedido","Número de referência SKU","Valor Total"],["S1","2024-11-02 18:13","Cancelado","A",10],["S1","2024-11-02 18:13","Cancelado","A",10],["S2","2024-11-02 18:13","Concluído","A",5],["S3","2024-11-02 18:13","Concluído","A",5]]);
+    const base = parseShopeeRows([["ID do pedido","Data de criação do pedido","Status do pedido","Número de referência SKU","Valor Total"],["S1","2025-11-02 18:13","Cancelado","A",10],["S1","2025-11-02 18:13","Cancelado","A",10],["S2","2025-11-02 18:13","Concluído","A",5],["S3","2025-11-02 18:13","Concluído","A",5]]);
     const existing = new Map([
       ["shopee|S1|A|vol1", { is_cancelled: false, status: "Concluído", gross: 10, refunds: 0 }],
       ["shopee|S2|A|vol1", { is_cancelled: true, status: "Cancelado", gross: 5, refunds: 5 }],
@@ -132,7 +132,7 @@ describe("relatório de importação: motivo por linha e categorias disjuntas", 
   });
   it("linha repetida com o mesmo order_key conta como duplicada, fora das categorias disjuntas", () => {
     const rows = parseShopeeRows([["ID do pedido", "Data de criação do pedido", "Status do pedido", "Número de referência SKU", "Valor Total"],
-      ["S1", "2024-11-02 18:13", "Concluído", "A", 10], ["S2", "2024-11-02 18:13", "Concluído", "A", 5]]);
+      ["S1", "2025-11-02 18:13", "Concluído", "A", 10], ["S2", "2025-11-02 18:13", "Concluído", "A", 5]]);
     const p = planSync([...rows, rows[0]!], new Map());
     expect(p.dedupedTotal).toBe(2);
     expect(p.duplicates).toBe(1);
@@ -177,14 +177,14 @@ describe("pacotes múltiplos do mesmo SKU (índice de volume na order_key)", () 
   });
   it("Shopee: 2 pacotes do mesmo SKU geram vol1/vol2 e os valores do pedido contam uma só vez", () => {
     const rows = parseShopeeRows([["ID do pedido","Data de criação do pedido","Status do pedido","Número de referência SKU","Quantidade","Valor Total","Taxa de comissão líquida"],
-      ["S1","2024-11-02 18:13","Concluído","A",1,200,20],["S1","2024-11-02 18:13","Concluído","A",1,200,20]]);
+      ["S1","2025-11-02 18:13","Concluído","A",1,200,20],["S1","2025-11-02 18:13","Concluído","A",1,200,20]]);
     expect(rows.map((r) => r.order_key)).toEqual(["shopee|S1|A|vol1", "shopee|S1|A|vol2"]);
     expect(rows.reduce((s, x) => s + x.gross, 0)).toBe(200);
     expect(rows.reduce((s, x) => s + x.platform_fees, 0)).toBe(20);
   });
   it("Shopee: SKUs diferentes do mesmo pedido começam cada um no vol1", () => {
     const rows = parseShopeeRows([["ID do pedido","Data de criação do pedido","Status do pedido","Número de referência SKU","Quantidade","Valor Total","Taxa de comissão líquida"],
-      ["S1","2024-11-02 18:13","Concluído","A",1,200,20],["S1","2024-11-02 18:13","Concluído","B",2,200,20]]);
+      ["S1","2025-11-02 18:13","Concluído","A",1,200,20],["S1","2025-11-02 18:13","Concluído","B",2,200,20]]);
     expect(rows.map((r) => r.order_key)).toEqual(["shopee|S1|A|vol1", "shopee|S1|B|vol1"]);
   });
   it("venda consolidada: 1 linha por venda, valores somados e METRO G3 ponderado", () => {
