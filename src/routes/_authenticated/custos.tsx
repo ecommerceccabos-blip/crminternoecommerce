@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fetchCosts } from "@/lib/data";
 import { downloadCostSheet, readCostFile } from "@/lib/cost-sheet";
+import { errorMessage } from "@/lib/error-message";
 
 export const Route = createFileRoute("/_authenticated/custos")({
   head: () => ({ meta: [{ title: "Custo G3 — Ccabos Gestão" }, { name: "description", content: "Custo da mercadoria por SKU, manual ou por planilha." }, { property: "og:title", content: "Custo G3 — Ccabos Gestão" }, { property: "og:description", content: "Custo da mercadoria por SKU, manual ou por planilha." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
@@ -66,7 +67,7 @@ function Custos() {
       toast.success(`${items.length} custos atualizados${skipped ? ` · ${skipped} linhas ignoradas` : ""}`);
       qc.invalidateQueries({ queryKey: ["costs"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Erro ao importar planilha");
+      toast.error(errorMessage(e, "Erro ao importar planilha"));
     } finally { setBusy(false); }
   }
 

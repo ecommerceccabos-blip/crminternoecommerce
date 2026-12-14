@@ -1,4 +1,4 @@
-import { normCity } from "./finance";
+import { normCity, saleIdentityKey } from "./finance";
 
 export const REGION_STATES: Record<string, readonly string[]> = {
   norte: ["AC", "AP", "AM", "PA", "RO", "RR", "TO"],
@@ -12,7 +12,7 @@ export function regionStates(value: string): readonly string[] | undefined {
   return REGION_STATES[normCity(value).replace(/\s*-\s*|\s+/g, "-")];
 }
 
-type LocationOrder = { channel: string; external_id: string; state: string; city: string; is_cancelled: boolean };
+type LocationOrder = { channel: string; external_id: string; order_key?: string; state: string; city: string; is_cancelled: boolean };
 
 /** City pins win over state shading; region-only sales illuminate every member state. */
 export function shadedStates(orders: LocationOrder[], cities?: Record<string, [number, number]>) {
@@ -25,7 +25,7 @@ export function shadedStates(orders: LocationOrder[], cities?: Record<string, [n
     const states = region ?? (/^[A-Z]{2}$/.test(state) ? [state] : []);
     for (const uf of states) {
       const ids = sales.get(uf) ?? new Set<string>();
-      ids.add(`${order.channel}|${order.external_id}`);
+      ids.add(saleIdentityKey(order));
       sales.set(uf, ids);
     }
   }

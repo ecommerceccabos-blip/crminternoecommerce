@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeDre, consolidateSales, lineMeterCost, type Order } from "./finance";
+import { computeDre, consolidateSales, dedupeOrderWrites, lineMeterCost, type Order } from "./finance";
 import { parseDate, parseMercadoLivreRows, parseShopeeRows, planSync } from "./parsers";
 
 const o = (p: Partial<Order>): Order => ({
@@ -37,21 +37,23 @@ describe("DRE", () => {
     expect(d.cmv).toBe(345); // 345 da integrada cancelada + 0 da linha de cancelamento + 0 da sem custo
     expect(d.salesCount).toBe(2);
   });
-  it("as 3 vendas canceladas de 2024: custo + bruto da linha de cancelamento tiram 6.195,50 da gordura", () => {
+  it("canceladas de 2024 + ID repetido: Jamerson ativo e Rodrigo cancelado são vendas distintas", () => {
     const cancelled = (id: string, gross: number, cost: number) => [
       o({ external_id: id, gross, refunds: gross, is_cancelled: true, g3_cost: cost }),
       o({ external_id: id, gross, refunds: 0, is_cancelled: true, g3_cost: 0 }),
     ];
+    const id = "2000009931041900";
     const d = computeDre([
       ...cancelled("2000009992274496", 450, 345),
       ...cancelled("2000006673513003", 408.5, 305),
-      ...cancelled("20000069931041909", 186, 6590),
+      o({ external_id: id, order_key: `mercadolivre|${id}|120100|vol1`, buyer_name: "Jamerson Fernandes", gross: 6990, refunds: 0, is_cancelled: false, g3_cost: 6590 }),
+      o({ external_id: id, order_key: `mercadolivre|${id}#2|101126|vol1`, buyer_name: "Rodrigo Teles Da Silva", gross: 186, refunds: 186, is_cancelled: true, g3_cost: 0 }),
     ], {});
-    expect(d.gross).toBe(2089);
+    expect(d.gross).toBe(8893);
     expect(d.refunds).toBe(1044.5);
     expect(d.cmv).toBe(7240);
-    expect(d.profit).toBe(-6195.5);
-    expect(d.salesCount).toBe(3);
+    expect(d.profit).toBe(608.5);
+    expect(d.salesCount).toBe(4);
   });
 });
 
@@ -219,5 +221,28 @@ describe("pacotes múltiplos do mesmo SKU (índice de volume na order_key)", () 
     const [sale] = consolidateSales(pkgs, {});
     expect(sale!.isCancelled).toBe(true);
     expect(sale!.status).toBe("Cancelado");
+  });
+});
+
+describe("ID repetido e writes duplicados", () => {
+  it("mesmo external_id com segmento #2 consolida como duas vendas", () => {
+    const id = "2000009931041900";
+    const sales = consolidateSales([
+      o({ external_id: id, order_key: `mercadolivre|${id}|120100|vol1`, buyer_name: "Jamerson Fernandes", gross: 6990, g3_cost: 6590 }),
+      o({ external_id: id, order_key: `mercadolivre|${id}#2|101126|vol1`, buyer_name: "Rodrigo Teles Da Silva", gross: 186, refunds: 186, is_cancelled: true, g3_cost: 0 }),
+    ], {});
+    expect(sales).toHaveLength(2);
+    expect(sales.map((s) => s.representative.buyer_name)).toEqual(["Jamerson Fernandes", "Rodrigo Teles Da Silva"]);
+    expect(sales.map((s) => s.isCancelled)).toEqual([false, true]);
+  });
+
+  it("dedupeOrderWrites junta a mesma order_key sem desfazer cancelamento", () => {
+    const rows = dedupeOrderWrites([
+      { order_key: "mercadolivre|1|A|vol1", internal_order_id: "G1", total_meters: 100, is_cancelled: false, status: "Integrado", refunds: 0 },
+      { order_key: "mercadolivre|1|A|vol1", is_cancelled: true, status: "Cancelado", refunds: 186 },
+      { order_key: "mercadolivre|2|A|vol1", is_cancelled: false, status: "Integrado", refunds: 0 },
+    ]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ internal_order_id: "G1", total_meters: 100, is_cancelled: true, status: "Cancelado", refunds: 186 });
   });
 });

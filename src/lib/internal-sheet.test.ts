@@ -314,7 +314,11 @@ describe("pacotes múltiplos do mesmo SKU na planilha manual", () => {
       { order_key: "mercadolivre|100|A|vol1", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Integrado", refunds: 0, gross: 50 },
     ];
     const plan = planInternal(rows, existing);
-    expect(plan.updates).toHaveLength(2);
+    // Complemento + cancelamento do mesmo pacote viram UM write só:
+    // upsert em lote com a mesma order_key duas vezes é recusado pelo
+    // Postgres e derrubava a importação inteira.
+    expect(plan.updates).toHaveLength(1);
+    expect(plan.updates[0]).toMatchObject({ order_key: "mercadolivre|100|A|vol1", internal_order_id: "G1", total_meters: 42, is_cancelled: true, refunds: 30 });
     expect(plan.cancelled).toBe(1);
     expect(plan.details.map((d) => d.category)).toEqual(["complementada", "cancelada"]);
     expect(plan.details.filter((d) => d.reason.includes("Linha repetida"))).toHaveLength(0);
@@ -396,5 +400,54 @@ describe("cancelamento antes do registro (venda cancelada sem linha integrada)",
       expect(written.has(d.order_key)).toBe(true);
     }
     expect(plan.inserts.filter((i) => i.is_cancelled)).toHaveLength(3); // vol1 + vol2 da 2000009992274496 e vol1 da 20000069931041909
+  });
+});
+
+describe("ID repetido para vendas diferentes (blindagem da planilha)", () => {
+  const HC = [...H, "CLIENTE"];
+  const id = "2000009931041900";
+  const jamerson = ["1", "", "G1", "Integrado", 0, id, "", "", "Mercado Livre", "", "SP", "120100", 1000, 6990, 0, 0, 0, 0, 6990, 1000, 6590, 400, "", "", "Jamerson Fernandes"];
+  const rodrigo = ["", "99", "G2", "Cancelado", 186, id, "", "", "Mercado Livre", "", "SP", "101126", 100, 186, 0, 0, 0, 0, 0, 0, 0, 0, "", "", "Rodrigo Teles Da Silva"];
+
+  it("cancelamento de outro cliente não cancela a venda do mesmo ID", () => {
+    const rows = parseInternalRows([HC, jamerson, rodrigo]);
+    const plan = planInternal(rows, []);
+    expect(plan.details.map((d) => d.category)).toEqual(["inserida", "cancelada"]);
+    expect(plan.details[1]!.reason).toContain("ID repetido de outra venda");
+    expect(plan.inserts).toHaveLength(2);
+    expect(plan.inserts[0]).toMatchObject({
+      order_key: `mercadolivre|${id}|120100|vol1`, external_id: id,
+      buyer_name: "Jamerson Fernandes", gross: 6990, refunds: 0, g3_cost: 6590, is_cancelled: false,
+    });
+    expect(plan.inserts[1]).toMatchObject({
+      order_key: `mercadolivre|${id}#2|101126|vol1`, external_id: id,
+      buyer_name: "Rodrigo Teles Da Silva", gross: 186, refunds: 186, is_cancelled: true,
+    });
+    // Preços da planilha preservados: bruto e estorno somam uma vez cada.
+    expect(plan.inserts.reduce((s, r) => s + Number(r.gross), 0)).toBe(7176);
+    expect(plan.inserts.reduce((s, r) => s + Number(r.refunds), 0)).toBe(186);
+  });
+
+  it("reimportar a mesma planilha não duplica nem recancela a venda errada", () => {
+    const rows = parseInternalRows([HC, jamerson, rodrigo]);
+    const first = planInternal(rows, []);
+    const existing = first.inserts.map((r) => ({
+      order_key: r.order_key, external_id: r.external_id, sku: r.sku, channel: r.channel,
+      is_cancelled: r.is_cancelled, status: r.status, refunds: Number(r.refunds), gross: Number(r.gross),
+      buyer_name: r.buyer_name, document: r.document,
+    }));
+    const second = planInternal(rows, existing);
+    expect(second.inserts).toHaveLength(0);
+    expect(second.details.map((d) => d.category)).toEqual(["complementada", "ignorada"]);
+    expect(second.updates.every((u) => !String(u.order_key).includes("#2"))).toBe(true);
+  });
+
+  it("preços em formato brasileiro entram sem perder centavos", () => {
+    const rows = parseInternalRows([H,
+      ["1", "", "G1", "Integrado", "R$ 1.234,56", "777", "", "", "Mercado Livre", "", "SP", "120100", 100, "R$ 6.990,00", "R$ 10,50", "R$ 1.234,56", "R$ 98,76", "R$ 12,34", 0, 100, "R$ 6.590,00", 0, "", ""]]);
+    expect(rows[0]).toMatchObject({
+      gross: 6990, discounts: 10.5, platform_fees: 1234.56, shipping_fees: 98.76,
+      bonuses: 12.34, refunds: 1234.56, g3_cost: 6590,
+    });
   });
 });

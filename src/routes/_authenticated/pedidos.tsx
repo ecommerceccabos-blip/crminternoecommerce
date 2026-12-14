@@ -26,7 +26,7 @@ function Pedidos() {
   const to = toD ? new Date(new Date(`${toD}T00:00:00-03:00`).getTime() + 86400000).toISOString() : undefined;
   const { orders, costs, dre, loading } = usePeriod(from, to);
 
-  // Uma linha por venda: agrupa os pacotes por channel|external_id e
+  // Uma linha por venda: agrupa os pacotes pela identidade da venda e
   // filtra por venda — se qualquer pacote casa com a busca, a venda
   // inteira entra (todos os pacotes). O DreStrip continua calculado a
   // partir das linhas individuais (filtered), não do agrupado.

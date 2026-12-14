@@ -8,11 +8,12 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { docType, fmtBRL, fmtDate, orderKeyWithVolume } from "@/lib/finance";
+import { dedupeOrderWrites, docType, fmtBRL, fmtDate, orderKeyWithVolume } from "@/lib/finance";
 import { parseMercadoLivre, parseShopee, planSync, type PlaceholderRow, type SyncDetail } from "@/lib/parsers";
 import { volumeOfOrderKey } from "@/lib/finance";
 import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type InternalRow, type RejectedInternalRow } from "@/lib/internal-sheet";
 import { loadPendencias, persistPendencias } from "@/lib/pendencias";
+import { errorMessage } from "@/lib/error-message";
 
 export const Route = createFileRoute("/_authenticated/importar")({
   head: () => ({ meta: [{ title: "Importar planilhas — Ccabos Gestão" }, { name: "description", content: "Importação de vendas Mercado Livre e Shopee." }, { property: "og:title", content: "Importar planilhas — Ccabos Gestão" }, { property: "og:description", content: "Importação de vendas Mercado Livre e Shopee." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
@@ -155,7 +156,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
       onDetailSaved(detail.idx);
       setEditing(null);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Erro ao salvar a venda.");
+      toast.error(errorMessage(e, "Erro ao salvar a venda."));
     } finally {
       setSavingSale(false);
     }
@@ -427,8 +428,9 @@ function Importar() {
       }
       for (const list of placeholders.values()) list.sort((a, b) => volumeOfOrderKey(a.order_key) - volumeOfOrderKey(b.order_key));
       const plan = planSync(rows, existing, placeholders);
-      for (let i = 0; i < plan.toWrite.length; i += 500) {
-        const chunk = plan.toWrite.slice(i, i + 500).map((r) => ({ ...r, updated_at: new Date().toISOString() }));
+      const platformWrites = dedupeOrderWrites(plan.toWrite);
+      for (let i = 0; i < platformWrites.length; i += 500) {
+        const chunk = platformWrites.slice(i, i + 500).map((r) => ({ ...r, updated_at: new Date().toISOString() }));
         const { error } = await supabase.from("orders").upsert(chunk, { onConflict: "order_key" });
         if (error) throw error;
       }
@@ -442,7 +444,7 @@ function Importar() {
       toast.success(`${file.name}: ${plan.created} novas, ${plan.cancelled} cancelamentos`);
       qc.invalidateQueries({ queryKey: ["orders"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Erro ao importar");
+      toast.error(errorMessage(e, "Erro ao importar"));
     } finally {
       setBusy(false);
       setBusyKind(null);
@@ -460,13 +462,13 @@ function Importar() {
       const ids = [...new Set(rows.map((r) => r.external_id))];
       const existing: Existing[] = [];
       for (let i = 0; i < ids.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,external_id,sku,channel,is_cancelled,status,refunds,gross").in("external_id", ids.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,external_id,sku,channel,is_cancelled,status,refunds,gross,buyer_name,document").in("external_id", ids.slice(i, i + 200));
         if (error) throw error;
         existing.push(...data);
       }
       const plan = planInternal(rows, existing);
       const now = new Date().toISOString();
-      for (const list of [plan.updates, plan.inserts as Record<string, unknown>[]]) {
+      for (const list of [dedupeOrderWrites(plan.updates), dedupeOrderWrites(plan.inserts)] as Record<string, unknown>[][]) {
         for (let i = 0; i < list.length; i += 500) {
           const chunk = list.slice(i, i + 500).map((r) => ({ ...r, updated_at: now })) as never[];
           const { error } = await supabase.from("orders").upsert(chunk, { onConflict: "order_key" });
@@ -487,7 +489,7 @@ function Importar() {
       toast.success(`${file.name}: ${plan.updates.length} complementadas, ${plan.inserts.length} novas${rejected.length ? `, ${rejected.length} rejeitada(s)` : ""}`);
       qc.invalidateQueries({ queryKey: ["orders"] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Erro ao importar");
+      toast.error(errorMessage(e, "Erro ao importar"));
     } finally {
       setBusy(false);
       setBusyKind(null);

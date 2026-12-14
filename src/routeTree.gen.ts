@@ -18,6 +18,7 @@ import { Route as AuthenticatedDashboardRouteImport } from './routes/_authentica
 import { Route as AuthenticatedFechamentoAnualRouteImport } from './routes/_authenticated/fechamento-anual'
 import { Route as AuthenticatedImportarRouteImport } from './routes/_authenticated/importar'
 import { Route as AuthenticatedPedidosRouteImport } from './routes/_authenticated/pedidos'
+import { Route as AuthenticatedPendenciasRouteImport } from './routes/_authenticated/pendencias'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -64,6 +65,11 @@ const AuthenticatedPedidosRoute = AuthenticatedPedidosRouteImport.update({
   path: '/pedidos',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedPendenciasRoute = AuthenticatedPendenciasRouteImport.update({
+  id: '/pendencias',
+  path: '/pendencias',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -74,6 +80,7 @@ export interface FileRoutesByFullPath {
   '/fechamento-anual': typeof AuthenticatedFechamentoAnualRoute
   '/importar': typeof AuthenticatedImportarRoute
   '/pedidos': typeof AuthenticatedPedidosRoute
+  '/pendencias': typeof AuthenticatedPendenciasRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -84,6 +91,7 @@ export interface FileRoutesByTo {
   '/fechamento-anual': typeof AuthenticatedFechamentoAnualRoute
   '/importar': typeof AuthenticatedImportarRoute
   '/pedidos': typeof AuthenticatedPedidosRoute
+  '/pendencias': typeof AuthenticatedPendenciasRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -96,6 +104,7 @@ export interface FileRoutesById {
   '/_authenticated/fechamento-anual': typeof AuthenticatedFechamentoAnualRoute
   '/_authenticated/importar': typeof AuthenticatedImportarRoute
   '/_authenticated/pedidos': typeof AuthenticatedPedidosRoute
+  '/_authenticated/pendencias': typeof AuthenticatedPendenciasRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -108,6 +117,7 @@ export interface FileRouteTypes {
     | '/fechamento-anual'
     | '/importar'
     | '/pedidos'
+    | '/pendencias'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -118,6 +128,7 @@ export interface FileRouteTypes {
     | '/fechamento-anual'
     | '/importar'
     | '/pedidos'
+    | '/pendencias'
   id:
     | '__root__'
     | '/'
@@ -129,6 +140,7 @@ export interface FileRouteTypes {
     | '/_authenticated/fechamento-anual'
     | '/_authenticated/importar'
     | '/_authenticated/pedidos'
+    | '/_authenticated/pendencias'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -202,6 +214,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPedidosRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/pendencias': {
+      id: '/_authenticated/pendencias'
+      path: '/pendencias'
+      fullPath: '/pendencias'
+      preLoaderRoute: typeof AuthenticatedPendenciasRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
   }
 }
 
@@ -212,6 +231,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedFechamentoAnualRoute: typeof AuthenticatedFechamentoAnualRoute
   AuthenticatedImportarRoute: typeof AuthenticatedImportarRoute
   AuthenticatedPedidosRoute: typeof AuthenticatedPedidosRoute
+  AuthenticatedPendenciasRoute: typeof AuthenticatedPendenciasRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -221,6 +241,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedFechamentoAnualRoute: AuthenticatedFechamentoAnualRoute,
   AuthenticatedImportarRoute: AuthenticatedImportarRoute,
   AuthenticatedPedidosRoute: AuthenticatedPedidosRoute,
+  AuthenticatedPendenciasRoute: AuthenticatedPendenciasRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

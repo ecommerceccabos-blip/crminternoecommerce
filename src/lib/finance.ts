@@ -58,6 +58,55 @@ export function volumeOfOrderKey(orderKey: string): number {
   return m ? Number(m[1]) : 1;
 }
 
+/**
+ * Identidade da venda dentro do canal. Normalmente é o próprio
+ * external_id, mas a planilha pode repetir o mesmo ID para vendas
+ * diferentes (cliente, SKU e valor diferentes). Nesse caso o
+ * importador grava o segundo segmento da order_key como
+ * `external_id#2`, `external_id#3`… e mantém o external_id original
+ * para exibição. Agrupar por essa identidade evita juntar duas
+ * vendas distintas só porque o ID veio repetido.
+ */
+export function saleIdentitySegment(order: { external_id: string; order_key?: string | null }): string {
+  const parts = String(order.order_key ?? "").split("|");
+  const segment = parts.length >= 3 ? parts[1] : "";
+  if (segment && (segment === order.external_id || segment.startsWith(`${order.external_id}#`))) return segment;
+  return order.external_id;
+}
+
+export function saleIdentityKey(order: { channel: string; external_id: string; order_key?: string | null }): string {
+  return `${order.channel}|${saleIdentitySegment(order)}`;
+}
+
+/**
+ * Junta writes repetidos da mesma order_key antes do upsert. O
+ * Postgres recusa um upsert em lote com a mesma chave duas vezes
+ * ("ON CONFLICT DO UPDATE command cannot affect row a second time"),
+ * e a planilha interna pode tocar o mesmo pacote em mais de uma linha
+ * (complemento + cancelamento, por exemplo). Campos posteriores
+ * vencem, mas cancelamento nunca é desfeito e o estorno fica o maior.
+ */
+export function dedupeOrderWrites<T extends { order_key: string }>(rows: T[]): T[] {
+  const byKey = new Map<string, T>();
+  for (const row of rows) {
+    const prev = byKey.get(row.order_key);
+    if (!prev) {
+      byKey.set(row.order_key, row);
+      continue;
+    }
+    const merged = { ...prev, ...row } as T & Record<string, unknown>;
+    const prevRecord = prev as Record<string, unknown>;
+    const rowRecord = row as Record<string, unknown>;
+    if (prevRecord.is_cancelled || rowRecord.is_cancelled) {
+      merged.is_cancelled = true;
+      merged.status = rowRecord.is_cancelled ? rowRecord.status : prevRecord.status;
+      merged.refunds = Math.max(Number(prevRecord.refunds) || 0, Number(rowRecord.refunds) || 0);
+    }
+    byKey.set(row.order_key, merged);
+  }
+  return [...byKey.values()];
+}
+
 /** Pacotes de uma mesma venda, na ordem de importação (import_position, depois volume). */
 export function sortPackages(packages: Order[]): Order[] {
   return [...packages].sort((a, b) =>
@@ -98,7 +147,7 @@ export function consolidateSale(packages: Order[], costs: CostMap): Consolidated
   const distinctSkus = [...new Set(sorted.map((o) => o.sku).filter(Boolean))];
   const distinctTitles = [...new Set(sorted.map((o) => o.title).filter(Boolean))];
   return {
-    key: `${first.channel}|${first.external_id}`,
+    key: saleIdentityKey(first),
     channel: first.channel, external_id: first.external_id,
     packages: sorted, representative: first, packageCount: sorted.length,
     skuLabel: distinctSkus.length <= 1 ? (first.sku || "") : `${first.sku} +${distinctSkus.length - 1}`,
@@ -119,11 +168,11 @@ export function consolidateSale(packages: Order[], costs: CostMap): Consolidated
   };
 }
 
-/** Agrupa pedidos por venda (channel|external_id), na ordem em que aparecem. */
+/** Agrupa pedidos por venda (identidade do canal), na ordem em que aparecem. */
 export function groupSales(orders: Order[]): Order[][] {
   const groups = new Map<string, Order[]>();
   for (const o of orders) {
-    const k = `${o.channel}|${o.external_id}`;
+    const k = saleIdentityKey(o);
     groups.set(k, [...(groups.get(k) ?? []), o]);
   }
   return [...groups.values()].map(sortPackages);
@@ -160,7 +209,7 @@ export function computeDre(orders: Order[], costs: CostMap): Dre {
     bonuses += Number(o.bonuses);
     cmv += lineCmv(o, costs);
     ads += lineAdCost(o);
-    sales.add(`${o.channel}|${o.external_id}`);
+    sales.add(saleIdentityKey(o));
     if (!o.is_cancelled && o.sku && o.g3_cost == null && costs[o.sku] === undefined) missing.add(o.sku);
   }
   const net = gross - refunds;

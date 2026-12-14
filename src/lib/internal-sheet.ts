@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { docType, fmtBRL, orderKeyWithVolume, volumeOfOrderKey, type OrderInput } from "./finance";
+import { dedupeOrderWrites, docType, fmtBRL, orderKeyWithVolume, saleIdentitySegment, volumeOfOrderKey, type OrderInput } from "./finance";
 import { buildDateFromParts, isCancelledStatus, num, parseDate, parsePtDate, toUF } from "./parsers";
 import { regionStates } from "./sales-geography";
 
@@ -168,7 +168,7 @@ export function parseInternalWithRejections(buf: ArrayBuffer): { rows: InternalR
   return { rows: [], rejected: [] };
 }
 
-export type Existing = { order_key: string; external_id: string; sku: string; channel: string; is_cancelled: boolean; status: string; refunds: number; gross: number };
+export type Existing = { order_key: string; external_id: string; sku: string; channel: string; is_cancelled: boolean; status: string; refunds: number; gross: number; buyer_name?: string; document?: string };
 
 /** Categoria de UMA linha da planilha interna no relatório de importação.
  *  As categorias são disjuntas e somam o total de linhas da planilha:
@@ -187,9 +187,7 @@ export type InternalDetail = {
  *  Cada linha cai em exatamente UMA categoria de `details`, com o motivo
  *  em português claro, para o relatório clicável de importação. */
 export function planInternal(rows: InternalRow[], existing: Existing[]) {
-  const byId = new Map<string, Existing[]>();
-  for (const e of existing) byId.set(e.external_id, [...(byId.get(e.external_id) ?? []), e]);
-  const updates: Record<string, unknown>[] = [];
+  const updates: (Record<string, unknown> & { order_key: string })[] = [];
   const inserts: OrderInput[] = [];
   const details: InternalDetail[] = [];
   let cancelled = 0;
@@ -204,8 +202,8 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
   // Vendas já canceladas nesta leva (o cancelamento vale para todos os
   // pacotes da venda, não só para o primeiro).
   const cancelledSales = new Set<string>();
-  const base = (r: InternalRow, order_key: string) => ({
-    order_key, channel: r.channel ?? "manual", external_id: r.external_id, sku: r.sku,
+  const base = (r: InternalRow, order_key: string, channel?: string) => ({
+    order_key, channel: channel ?? r.channel ?? "manual", external_id: r.external_id, sku: r.sku,
     title: "", buyer_name: r.buyer_name ?? "", sale_date: r.sale_date, gross: Number(r.gross) || 0,
     status: r.status ?? "",
   });
@@ -221,22 +219,93 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
   // Pacotes criados nesta leva, por venda — a linha de cancelamento
   // cancela o que acabou de ser criado, em vez de virar outro pacote.
   const insertedBySale = new Map<string, OrderInput[]>();
-  // Próximo volume extra para (canal, venda, SKU): maior volume que já
-  // existe no banco para esse SKU + os extras já criados nesta leva + 1.
-  const extraVol = (channel: string, externalId: string, sku: string): number => {
-    const volBase = `${channel}|${externalId}|${sku}`;
-    const dbMax = Math.max(0, ...(byId.get(externalId) ?? []).filter((x) => x.channel === channel && x.sku === sku).map((x) => volumeOfOrderKey(x.order_key)));
+  // Identidade da venda: o ID da planilha pode vir repetido para vendas
+  // diferentes. Cliente/documento diferentes, junto com SKU e valor
+  // diferentes, indicam outra venda — ela recebe o segmento
+  // `external_id#2` na order_key (o external_id exibido continua o da
+  // planilha) e nunca cancela/complementa a venda do outro cliente.
+  // Sem essa separação, o cancelamento de uma venda caía na outra só
+  // porque o ID era igual.
+  type SaleIdentity = {
+    key: string; segment: string; channel: string; external_id: string;
+    buyer_name: string; document: string; skus: Set<string>; grosses: number[]; existing: Existing[];
+  };
+  const identities: SaleIdentity[] = [];
+  const digits = (v: unknown) => String(v ?? "").replace(/\D/g, "");
+  const addIdentityMeta = (identity: SaleIdentity, buyer: string, document: string, sku: string, gross: number) => {
+    if (!identity.buyer_name && buyer) identity.buyer_name = buyer;
+    if (!identity.document && document) identity.document = document;
+    if (sku) identity.skus.add(sku);
+    if (Number(gross) > 0 && !identity.grosses.some((g) => Math.abs(g - Number(gross)) < 0.005)) identity.grosses.push(Number(gross));
+  };
+  for (const e of existing) {
+    const segment = saleIdentitySegment(e);
+    const key = `${e.channel}|${segment}`;
+    let identity = identities.find((x) => x.key === key);
+    if (!identity) {
+      identity = { key, segment, channel: e.channel, external_id: e.external_id, buyer_name: "", document: "", skus: new Set(), grosses: [], existing: [] };
+      identities.push(identity);
+    }
+    identity.existing.push(e);
+    addIdentityMeta(identity, e.buyer_name ?? "", e.document ?? "", e.sku, Number(e.gross));
+  }
+  const identityMatches = (r: InternalRow, identity: SaleIdentity): boolean => {
+    const rowDoc = digits(r.document);
+    const identityDoc = digits(identity.document);
+    if (rowDoc && identityDoc) return rowDoc === identityDoc;
+    const rowBuyer = norm(r.buyer_name);
+    const identityBuyer = norm(identity.buyer_name);
+    if (!rowBuyer || !identityBuyer || rowBuyer === identityBuyer) return true;
+    const skuDiff = !!r.sku && identity.skus.size > 0 && !identity.skus.has(r.sku);
+    const grossDiff = Number(r.gross) > 0 && identity.grosses.length > 0 &&
+      !identity.grosses.some((g) => Math.abs(g - Number(r.gross)) < 0.005);
+    return !(skuDiff && grossDiff);
+  };
+  const resolveIdentity = (r: InternalRow): { identity: SaleIdentity; distinct: boolean } => {
+    const sameId = identities.filter((x) => x.external_id === r.external_id);
+    const candidates = sameId.filter((x) => !r.channel || x.channel === r.channel);
+    const matching = candidates.find((x) => identityMatches(r, x));
+    if (matching) return { identity: matching, distinct: false };
+    // Cancelamento com canal em branco/diferente ainda encontra a venda
+    // criada nesta leva em outro canal, desde que cliente/SKU/valor batam.
+    if (r.is_cancelled) {
+      const otherChannel = sameId.find((x) => x.channel !== r.channel && identityMatches(r, x));
+      if (otherChannel) return { identity: otherChannel, distinct: false };
+    }
+    const channel = r.channel ?? candidates[0]?.channel ?? "manual";
+    let segment = r.external_id;
+    if (candidates.length) {
+      const suffixes = candidates.filter((x) => x.channel === channel).map((x) => {
+        const m = x.segment.match(/#(\d+)$/);
+        return m ? Number(m[1]) : 1;
+      });
+      segment = `${r.external_id}#${Math.max(1, ...suffixes) + 1}`;
+    }
+    const identity: SaleIdentity = {
+      key: `${channel}|${segment}`, segment, channel, external_id: r.external_id,
+      buyer_name: "", document: "", skus: new Set(), grosses: [], existing: [],
+    };
+    identities.push(identity);
+    return { identity, distinct: candidates.length > 0 };
+  };
+  // Próximo volume extra para (canal, identidade da venda, SKU): maior
+  // volume que já existe no banco para esse SKU + os extras já criados
+  // nesta leva + 1.
+  const extraVol = (channel: string, segment: string, sku: string): number => {
+    const volBase = `${channel}|${segment}|${sku}`;
+    const dbMax = Math.max(0, ...existing.filter((x) => x.channel === channel && saleIdentitySegment(x) === segment && x.sku === sku).map((x) => volumeOfOrderKey(x.order_key)));
     const extra = insertVol.get(volBase) ?? 0;
     insertVol.set(volBase, extra + 1);
     return dbMax + extra + 1;
   };
   for (const r of rows) {
-    // Candidatos em ordem de volume: o complemento (sem volume na
-    // planilha) atualiza o primeiro pacote (vol1) quando há vários
-    // pacotes do mesmo SKU; pacotes seguintes só são tocados por uma
-    // linha que os identifique individualmente.
-    const cands = (byId.get(r.external_id) ?? [])
-      .filter((e) => !r.channel || e.channel === r.channel)
+    const { identity, distinct: distinctIdentity } = resolveIdentity(r);
+    addIdentityMeta(identity, r.buyer_name, r.document, r.sku, r.gross);
+    // Candidatos em ordem de volume, só da identidade resolvida: o
+    // complemento (sem volume na planilha) atualiza o primeiro pacote
+    // (vol1) quando há vários pacotes do mesmo SKU; pacotes seguintes
+    // só são tocados por uma linha que os identifique individualmente.
+    const cands = [...identity.existing]
       .sort((a, b) => volumeOfOrderKey(a.order_key) - volumeOfOrderKey(b.order_key));
     let e = cands.find((x) => x.sku === r.sku) ?? (cands.length === 1 || r.compact ? cands[0] : undefined);
     const extra = {
@@ -253,7 +322,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     // Pacote adicional desta venda: registra em insertedBySale para a
     // linha de cancelamento cancelar o que foi criado nesta leva.
     const pushExtraPackage = (channel: string, vol: number): string => {
-      const key = orderKeyWithVolume(channel, r.external_id, r.sku, vol);
+      const key = orderKeyWithVolume(channel, identity.segment, r.sku, vol);
       const ins: OrderInput = {
         order_key: key, channel, external_id: r.external_id, sale_date: r.sale_date ?? new Date().toISOString(),
         status: r.status || "Concluída", is_cancelled: false, sku: r.sku, title: "", quantity: r.quantity,
@@ -262,8 +331,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...extra, is_ad_sale: !!r.is_ad_sale,
       };
       inserts.push(ins);
-      const saleKey = `${channel}|${r.external_id}`;
-      insertedBySale.set(saleKey, [...(insertedBySale.get(saleKey) ?? []), ins]);
+      insertedBySale.set(identity.key, [...(insertedBySale.get(identity.key) ?? []), ins]);
       return key;
     };
     // Linha de cancelamento da planilha: a planilha soma o bruto dela
@@ -272,8 +340,8 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     // estorno e sem custo), além de cancelar os pacotes. Sem ela, o
     // fechamento ficaria abaixo do total da planilha.
     const pushCancellationLine = (channel: string, sku: string, saleDate: string): string => {
-      const vol = extraVol(channel, r.external_id, sku);
-      const key = orderKeyWithVolume(channel, r.external_id, sku, vol);
+      const vol = extraVol(channel, identity.segment, sku);
+      const key = orderKeyWithVolume(channel, identity.segment, sku, vol);
       const ins: OrderInput = {
         order_key: key, channel, external_id: r.external_id, sale_date: saleDate,
         status: r.status || "Cancelado", is_cancelled: true, sku, title: "", quantity: r.quantity,
@@ -285,8 +353,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         is_ad_sale: !!r.is_ad_sale,
       };
       inserts.push(ins);
-      const saleKey = `${channel}|${r.external_id}`;
-      insertedBySale.set(saleKey, [...(insertedBySale.get(saleKey) ?? []), ins]);
+      insertedBySale.set(identity.key, [...(insertedBySale.get(identity.key) ?? []), ins]);
       return key;
     };
     // Cancelamento: vale para a venda inteira — todos os pacotes dela
@@ -295,8 +362,8 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     // Fica ANTES do complemento compacto: a 2ª linha da venda, que
     // sinaliza o cancelamento (custos zerados, estorno), cancelava a
     // venda — mas caía no "linha repetida" do complemento e era descartada.
-    if (e && r.is_cancelled && !cancelledSales.has(r.external_id)) {
-      cancelledSales.add(r.external_id);
+    if (e && r.is_cancelled && !cancelledSales.has(identity.key)) {
+      cancelledSales.add(identity.key);
       const toCancel = cands.filter((x) => !x.is_cancelled);
       if (!toCancel.length) {
         details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento.", row: r });
@@ -331,7 +398,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         // (bruto, cliente…); o complemento puro (só metragem/Pedido G3)
         // continua complementando.
         if (diffs.length > 0 && (r.gross > 0 || r.buyer_name || r.status)) {
-          const vol = extraVol(e.channel, r.external_id, r.sku);
+          const vol = extraVol(e.channel, identity.segment, r.sku);
           const key = pushExtraPackage(e.channel, vol);
           details.push({ ...base(r, key), category: "inserida", reason: `Pacote ${vol} adicional da mesma venda — difere em: ${diffs.join(", ")}.` });
           continue;
@@ -356,7 +423,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     if (e) {
       // Segunda linha de cancelamento da mesma venda nesta leva: os
       // pacotes já foram todos cancelados acima — não duplica o estorno.
-      if (r.is_cancelled && cancelledSales.has(r.external_id)) {
+      if (r.is_cancelled && cancelledSales.has(identity.key)) {
         details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Cancelamento já aplicado a todos os pacotes desta venda nesta importação.", row: r });
         continue;
       }
@@ -375,7 +442,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       const sameSku = cands.filter((x) => x.sku === r.sku);
       const pkgList = sameSku.length > 0 ? sameSku : cands;
       {
-        const baseKey = `${r.channel ?? e.channel}|${r.external_id}|${r.sku}`;
+        const baseKey = `${identity.key}|${r.sku}`;
         const idx = processedByBase.get(baseKey) ?? 0;
         processedByBase.set(baseKey, idx + 1);
         if (idx >= pkgList.length) {
@@ -393,7 +460,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         // é outro pacote — inclui em vez de descartar como repetida.
         if (diffs.length > 0) {
           const channel = r.channel ?? e.channel;
-          const vol = extraVol(channel, r.external_id, r.sku);
+          const vol = extraVol(channel, identity.segment, r.sku);
           const key = pushExtraPackage(channel, vol);
           details.push({ ...base(r, key), category: "inserida", reason: `Pacote ${vol} adicional da mesma venda — difere em: ${diffs.join(", ")}.` });
           continue;
@@ -451,23 +518,16 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       // cancelamento como pacote cancelado à parte, porque a planilha
       // soma o bruto dela no fechamento.
       if (r.is_cancelled) {
-        if (cancelledSales.has(r.external_id)) {
+        if (cancelledSales.has(identity.key)) {
           details.push({ ...base(r, ""), category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento.", row: r });
           continue;
         }
-        const saleKey = `${r.channel ?? "manual"}|${r.external_id}`;
-        let created = (insertedBySale.get(saleKey) ?? []).filter((x) => !x.is_cancelled);
-        if (!created.length) {
-          // A linha de cancelamento pode vir com o canal em branco ou
-          // diferente da linha integrada — procura o pacote criado nesta
-          // leva pela venda, em qualquer canal, antes de desistir.
-          for (const list of insertedBySale.values()) {
-            created = list.filter((x) => x.external_id === r.external_id && !x.is_cancelled);
-            if (created.length) break;
-          }
-        }
+        // Só cancela pacotes da mesma identidade. Se o ID veio repetido
+        // para outro cliente/SKU/valor, a identidade é outra e esta
+        // linha cria a venda cancelada dela, sem tocar na primeira.
+        const created = (insertedBySale.get(identity.key) ?? []).filter((x) => !x.is_cancelled);
         if (created.length > 0) {
-          cancelledSales.add(r.external_id);
+          cancelledSales.add(identity.key);
           for (const ins of created) {
             ins.is_cancelled = true;
             ins.status = r.status || "Cancelado";
@@ -486,11 +546,11 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
           continue;
         }
       }
-      const channel = r.channel ?? "manual";
-      const volBase = `${channel}|${r.external_id}|${r.sku}`;
+      const channel = identity.channel;
+      const volBase = `${identity.key}|${r.sku}`;
       const vol = (insertVol.get(volBase) ?? 0) + 1;
       insertVol.set(volBase, vol);
-      const key = orderKeyWithVolume(channel, r.external_id, r.sku, vol);
+      const key = orderKeyWithVolume(channel, identity.segment, r.sku, vol);
       seen.add(key);
       touchedRow.set(key, r);
       if (r.is_cancelled) cancelled++;
@@ -505,9 +565,17 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...extra, is_ad_sale: !!r.is_ad_sale,
       };
       inserts.push(ins);
-      const saleKey = `${channel}|${r.external_id}`;
-      insertedBySale.set(saleKey, [...(insertedBySale.get(saleKey) ?? []), ins]);
-      details.push({ ...base(r, key), category: "inserida", reason: r.is_cancelled ? "Venda nova criada a partir da planilha interna (já cancelada)." : "Venda nova criada a partir da planilha interna." });
+      insertedBySale.set(identity.key, [...(insertedBySale.get(identity.key) ?? []), ins]);
+      details.push({
+        ...base(r, key, channel),
+        category: r.is_cancelled ? "cancelada" : "inserida",
+        reason: distinctIdentity
+          ? `ID repetido de outra venda — separado pelo cliente, SKU e valor; ${r.is_cancelled ? `cancelamento registrado com estorno ${fmtBRL(r.refunds || r.gross)}` : "venda nova criada"} sem tocar na venda do outro cliente.`
+          : r.is_cancelled
+            ? `Cancelamento sem linha integrada — venda cancelada registrada com bruto e estorno de ${fmtBRL(r.refunds || r.gross)}.`
+            : "Venda nova criada a partir da planilha interna.",
+        ...(r.is_cancelled ? { row: r } : {}),
+      });
     }
   }
   // Garantia: toda venda marcada "cancelada" no relatório tem que
@@ -544,5 +612,5 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     });
     writtenKeys.add(key);
   }
-  return { updates, inserts, cancelled, details };
+  return { updates: dedupeOrderWrites(updates), inserts: dedupeOrderWrites(inserts), cancelled, details };
 }

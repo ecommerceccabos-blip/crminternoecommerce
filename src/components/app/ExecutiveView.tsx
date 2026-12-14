@@ -8,7 +8,7 @@ import { BrazilMap } from "@/components/app/BrazilMap";
 import { usePeriod } from "@/lib/hooks";
 import { BR_STATES } from "@/lib/br-geo";
 import { regionStates } from "@/lib/sales-geography";
-import { CHANNEL_LABEL, currentMonth, dayKey, fmtBRL, fmtNum, getDayType, monthRange, weekdayIndexFromISO, type DayType } from "@/lib/finance";
+import { CHANNEL_LABEL, currentMonth, dayKey, fmtBRL, fmtNum, getDayType, monthRange, saleIdentityKey, weekdayIndexFromISO, type DayType } from "@/lib/finance";
 
 const COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 const WEEK = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
@@ -92,7 +92,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       const mm = months[Number(dayKey(o.sale_date).slice(5, 7)) - 1];
       if (!mm) continue;
       mm.valor += Number(o.gross);
-      const saleKey = `${o.channel}|${o.external_id}`;
+      const saleKey = saleIdentityKey(o);
       if (!seenMonthSales.has(saleKey)) { seenMonthSales.add(saleKey); mm.vendas++; }
     }
     return {
