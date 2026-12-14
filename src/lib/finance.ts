@@ -5,11 +5,20 @@ type InternalFields = "invoice_number" | "cancel_invoice_number" | "internal_ord
 export type OrderInput = Omit<Order, "id" | "created_at" | "updated_at" | "import_position" | "notes" | InternalFields> & { notes?: string } & Partial<Pick<Order, InternalFields>>;
 export type CostMap = Record<string, number>;
 
+/**
+ * Plataformas exibidas nas telas. O canal interno `manual` é só
+ * correção/ajuste de planilha — não é plataforma e não deve constar
+ * em gráfico, filtro nem rótulo. Os valores dele continuam contando
+ * nos totais financeiros; só o nome some da exibição.
+ */
 export const CHANNEL_LABEL: Record<string, string> = {
   mercadolivre: "Mercado Livre",
   shopee: "Shopee",
-  manual: "Manual",
 };
+
+export function channelLabel(channel: string): string {
+  return CHANNEL_LABEL[channel] ?? "";
+}
 
 export const TZ = "America/Sao_Paulo";
 

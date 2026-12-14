@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { CHANNEL_LABEL, fmtBRL, fmtDate, type Order } from "@/lib/finance";
+import { channelLabel, fmtBRL, fmtDate, type Order } from "@/lib/finance";
 import { loadImportFlags, loadPendencias, persistPendencias, type Pendencia } from "@/lib/pendencias";
 
 export const Route = createFileRoute("/_authenticated/pendencias")({
@@ -79,7 +79,7 @@ function Pendencias() {
           {filtered.map((p) => (
             <div key={p.order_key} className={`space-y-1 rounded-md border p-3 ${p.resolved ? "opacity-60" : ""}`}>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                <span className="font-mono font-medium">{CHANNEL_LABEL[p.channel as Order["channel"]]} · {p.external_id}</span>
+                <span className="font-mono font-medium">{channelLabel(p.channel) ? `${channelLabel(p.channel)} · ` : ""}{p.external_id}</span>
                 {p.packages > 1 && <span className="rounded bg-muted px-2 py-0.5 text-xs">{p.packages} pacotes</span>}
                 <span className="text-muted-foreground">{p.sale_date ? fmtDate(p.sale_date) : "—"}</span>
                 <span className="ml-auto font-medium">{fmtBRL(p.gross)}</span>

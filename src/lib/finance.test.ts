@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeDre, consolidateSales, dedupeOrderWrites, lineMeterCost, type Order } from "./finance";
+import { CHANNEL_LABEL, channelLabel, computeDre, consolidateSales, dedupeOrderWrites, lineMeterCost, type Order } from "./finance";
 import { parseDate, parseMercadoLivreRows, parseShopeeRows, planSync } from "./parsers";
 
 const o = (p: Partial<Order>): Order => ({
@@ -244,5 +244,14 @@ describe("ID repetido e writes duplicados", () => {
     ]);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({ internal_order_id: "G1", total_meters: 100, is_cancelled: true, status: "Cancelado", refunds: 186 });
+  });
+});
+
+describe("correção manual fora das telas", () => {
+  it("Manual não é plataforma exibida, mas Mercado Livre e Shopee são", () => {
+    expect(CHANNEL_LABEL).toEqual({ mercadolivre: "Mercado Livre", shopee: "Shopee" });
+    expect(channelLabel("manual")).toBe("");
+    expect(channelLabel("mercadolivre")).toBe("Mercado Livre");
+    expect(channelLabel("shopee")).toBe("Shopee");
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { regionStates, shadedStates } from "./sales-geography";
+import { orderRegion, regionStates, shadedStates } from "./sales-geography";
 
 const sale = { channel: "mercadolivre", external_id: "1", state: "", city: "", is_cancelled: false };
 
@@ -26,5 +26,13 @@ describe("destinos regionais", () => {
     expect([...shadedStates([{ ...sale, state: "Sul", is_cancelled: true }])]).toEqual([]);
     expect([...shadedStates([{ ...sale, state: "SP", city: "Campinas" }], { "SP|campinas": [-22.9, -47.1] })]).toEqual([]);
     expect([...shadedStates([{ ...sale, state: "SP" }])]).toEqual([["SP", 1]]);
+  });
+});
+describe("filtro de região do Dashboard", () => {
+  it("resolve UF, destino só regional e desconhecido", () => {
+    expect(orderRegion({ state: "SP", city: "Campinas" })).toBe("Sudeste");
+    expect(orderRegion({ state: "Centro Oeste", city: "" })).toBe("Centro-Oeste");
+    expect(orderRegion({ state: "", city: "Nordeste" })).toBe("Nordeste");
+    expect(orderRegion({ state: "", city: "" })).toBe("N/I");
   });
 });

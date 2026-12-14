@@ -38,7 +38,7 @@ function Ads() {
         <Input type="month" value={ad.month} onChange={(e) => setAd({ ...ad, month: e.target.value })} />
         <Select value={ad.channel} onValueChange={(v) => setAd({ ...ad, channel: v })}>
           <SelectTrigger><SelectValue /></SelectTrigger>
-          <SelectContent>{Object.entries(CHANNEL_LABEL).filter(([k]) => k !== "manual").map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+          <SelectContent>{Object.entries(CHANNEL_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
         </Select>
         <Input placeholder="Valor (R$)" value={ad.amount} onChange={(e) => setAd({ ...ad, amount: e.target.value })} />
         <Input placeholder="Descrição" value={ad.description} onChange={(e) => setAd({ ...ad, description: e.target.value })} />

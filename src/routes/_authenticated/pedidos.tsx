@@ -7,7 +7,7 @@ import { OrderDrawer } from "@/components/app/OrderDrawer";
 import { NewManualOrder } from "@/components/app/NewManualOrder";
 import { Button } from "@/components/ui/button";
 import { usePeriod } from "@/lib/hooks";
-import { CHANNEL_LABEL, computeDre, consolidateSales, fmtBRL, fmtDate, getWeekdayLabel, type ConsolidatedSale } from "@/lib/finance";
+import { channelLabel, CHANNEL_LABEL, computeDre, consolidateSales, fmtBRL, fmtDate, getWeekdayLabel, type ConsolidatedSale } from "@/lib/finance";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
   head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:title", content: "Pedidos — Ccabos Gestão" }, { property: "og:description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
@@ -85,7 +85,7 @@ function Pedidos() {
                   <td className="whitespace-nowrap px-2 py-1.5">{fmtDate(o.sale_date)}</td>
                   {/* Só o dia da semana, calculado da data — sem selo de fim de semana nem de feriado. */}
                   <td className="whitespace-nowrap px-2 py-1.5">{getWeekdayLabel(o.sale_date)}</td>
-                  <td className="px-2">{CHANNEL_LABEL[o.channel]}</td>
+                  <td className="px-2">{channelLabel(o.channel)}</td>
                   <td className="max-w-40 truncate px-2" title={o.buyer_name}>{o.buyer_name}</td>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{o.document}{o.doc_type ? ` (${o.doc_type})` : ""}</td>
                   <td className="px-2">{o.state}</td>
