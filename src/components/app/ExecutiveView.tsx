@@ -126,26 +126,26 @@ function DonutCard({ sides, countLabel }: { sides: [SplitSide, SplitSide]; count
   );
 }
 
-/** Barra única dividida nas porcentagens, com linhas de resultado. */
-function StackedCard({ sides, countLabel }: { sides: [SplitSide, SplitSide]; countLabel?: (side: SplitSide) => string }) {
-  const [a, b] = sides;
-  const total = a.value + b.value;
-  const pctA = pctOf(a.value, total) * 100;
-  const pctB = 100 - pctA;
+/** Barra única dividida nas porcentagens (2 ou 3 fatias), com linhas de resultado sempre visíveis. */
+const STACK_COLORS = [ORANGE, BLACK, "#fdba74"];
+function StackedCard({ sides, countLabel }: { sides: SplitSide[]; countLabel?: (side: SplitSide) => string }) {
+  const total = sides.reduce((s, side) => s + side.value, 0);
   return (
     <div>
       <div className="my-7 flex h-11 overflow-hidden rounded-md bg-muted text-xs font-extrabold">
-        <div className="flex items-center justify-center overflow-hidden whitespace-nowrap text-zinc-900" style={{ width: `${pctA}%`, background: ORANGE }}>
-          {pctA >= 8 ? fmtPct(pctA / 100) : ""}
-        </div>
-        <div className="flex items-center justify-center overflow-hidden whitespace-nowrap text-white" style={{ width: `${pctB}%`, background: BLACK }}>
-          {pctB >= 8 ? fmtPct(pctB / 100) : ""}
-        </div>
+        {sides.map((side, i) => {
+          const pct = pctOf(side.value, total) * 100;
+          return (
+            <div key={side.label} className={`flex items-center justify-center overflow-hidden whitespace-nowrap ${i === 1 ? "text-white" : "text-zinc-900"}`} style={{ width: `${pct}%`, background: STACK_COLORS[i] ?? ORANGE }}>
+              {pct >= 8 ? fmtPct(pct / 100) : ""}
+            </div>
+          );
+        })}
       </div>
-      {[a, b].map((side, i) => (
+      {sides.map((side, i) => (
         <div key={side.label} className="my-2.5 flex items-center justify-between gap-2 text-xs">
           <span>
-            <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm" style={{ background: i ? BLACK : ORANGE }} />
+            <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm" style={{ background: STACK_COLORS[i] ?? ORANGE }} />
             {side.label}
           </span>
           <b className="tabular whitespace-nowrap">

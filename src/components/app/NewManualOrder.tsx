@@ -195,6 +195,7 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
             <select className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm" value={form.platform} onChange={(e) => set({ platform: e.target.value })}>
               <option value="mercadolivre">Mercado Livre</option>
               <option value="shopee">Shopee</option>
+              <option value="amazon">Amazon</option>
               <option value="manual">Balcão / WhatsApp</option>
             </select>
           </div>

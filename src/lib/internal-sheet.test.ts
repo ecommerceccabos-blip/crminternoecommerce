@@ -35,6 +35,14 @@ describe("planilha interna", () => {
     const plan = planInternal(rows, [{ order_key: "mercadolivre|100001|A", external_id: "100001", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 }]);
     expect(plan.updates[0]).toMatchObject({ order_key: "mercadolivre|100001|A", sale_date: "2024-01-30T20:58:00-03:00" });
   });
+  it("linha Amazon vira channel amazon na order_key, por plataforma ou origem", () => {
+    const rows = parseInternalRows([H, ["1", "", "G1", "", "", "7021234567", "15/11/2024", "", "Amazon", "", "SP", "A", 1, 120, 0, 10, 5, 0, 105, 10, 60, 0, "", ""]]);
+    expect(rows[0]).toMatchObject({ channel: "amazon", gross: 120 });
+    const plan = planInternal(rows, []);
+    expect(plan.inserts[0]).toMatchObject({ channel: "amazon", order_key: "amazon|7021234567|A|vol1" });
+    const byOrigin = parseInternalRows([["ID DA VENDA", "SKU", "ORIGEM DA VENDA", "DATA"], ["888", "A", "AMAZON.COM.BR", "15/11/2024"]]);
+    expect(byOrigin[0]!.channel).toBe("amazon");
+  });
   it("cria venda que não existe no sistema", () => {
     const rows = parseInternalRows([H, ["1", "", "", "", "", "555", "02/11/2024", "", "", "", "MG", "X", 2, 80, 0, 0, 0, 0, 80, 20, 30, 0, "", ""]]);
     const plan = planInternal(rows, []);

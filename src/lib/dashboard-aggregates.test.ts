@@ -79,15 +79,17 @@ describe("dashboard aggregates", () => {
       o({ external_id: "1", order_key: "mercadolivre|1|A|vol2", gross: 50, doc_type: "CNPJ", document: "1", buyer_name: "Empresa" }),
       o({ external_id: "2", channel: "shopee", order_key: "shopee|2|A|vol1", gross: 30, buyer_name: "Ana", is_ad_sale: true, stock_source: "full", is_repeat_customer: true }),
       o({ external_id: "3", channel: "manual", order_key: "manual|3|A|vol1", gross: 20, buyer_name: "Beto" }),
+      o({ external_id: "4", channel: "amazon", order_key: "amazon|4|A|vol1", gross: 20, buyer_name: "Caio" }),
     ];
     expect(customerSplit(orders)).toEqual([
-      expect.objectContaining({ label: "Consumidor final", value: 50, sales: 2, clients: 2 }),
+      expect.objectContaining({ label: "Consumidor final", value: 70, sales: 3, clients: 3 }),
       expect.objectContaining({ label: "CNPJ", value: 150, sales: 1, clients: 1 }),
     ]);
-    expect(platformSplit(orders).map((x) => [x.label, x.value])).toEqual([["Mercado Livre", 150], ["Shopee", 30]]);
-    expect(stockSplit(orders).map((x) => x.value)).toEqual([170, 30]);
-    expect(organicSplit(orders).map((x) => x.value)).toEqual([170, 30]);
-    expect(repeatSplit(orders).map((x) => [x.value, x.sales])).toEqual([[170, 2], [30, 1]]);
+    // ML + Shopee + Amazon somam 200 (100% das visíveis); Manual (20) fica fora.
+    expect(platformSplit(orders).map((x) => [x.label, x.value, x.sales])).toEqual([["Mercado Livre", 150, 1], ["Shopee", 30, 1], ["Amazon", 20, 1]]);
+    expect(stockSplit(orders).map((x) => x.value)).toEqual([190, 30]);
+    expect(organicSplit(orders).map((x) => x.value)).toEqual([190, 30]);
+    expect(repeatSplit(orders).map((x) => [x.value, x.sales])).toEqual([[190, 3], [30, 1]]);
   });
 
   it("dia da semana conta 1 por venda; tipo de dia e tops só não canceladas", () => {

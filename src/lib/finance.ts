@@ -8,6 +8,7 @@ export type CostMap = Record<string, number>;
 export const CHANNEL_LABEL: Record<string, string> = {
   mercadolivre: "Mercado Livre",
   shopee: "Shopee",
+  amazon: "Amazon",
   manual: "Manual",
 };
 

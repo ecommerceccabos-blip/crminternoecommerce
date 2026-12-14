@@ -121,10 +121,20 @@ export function customerSplit(orders: Order[]): [SplitSide, SplitSide] {
   return [final, cnpj];
 }
 
-/** Plataformas exibidas: Mercado Livre e Shopee. Manual é correção e não aparece. */
-export function platformSplit(orders: Order[]): [SplitSide, SplitSide] {
-  const visible = orders.filter((o) => o.channel === "mercadolivre" || o.channel === "shopee");
-  return splitBy(visible, "Mercado Livre", "Shopee", (o) => o.channel === "shopee");
+/** Plataformas exibidas: Mercado Livre, Shopee e Amazon. Manual é correção e não aparece nem entra no denominador. */
+export function platformSplit(orders: Order[]): [SplitSide, SplitSide, SplitSide] {
+  const channels: [string, string][] = [["mercadolivre", "Mercado Livre"], ["shopee", "Shopee"], ["amazon", "Amazon"]];
+  return channels.map(([channel, label]) => {
+    const side: SplitSide = { label, value: 0, sales: 0 };
+    const sales = new Set<string>();
+    for (const o of orders) {
+      if (o.channel !== channel) continue;
+      side.value += Number(o.gross) || 0;
+      sales.add(saleIdentityKey(o));
+    }
+    side.sales = sales.size;
+    return side;
+  }) as [SplitSide, SplitSide, SplitSide];
 }
 
 export function stockSplit(orders: Order[]): [SplitSide, SplitSide] {

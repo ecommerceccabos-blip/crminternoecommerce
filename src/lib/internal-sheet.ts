@@ -5,7 +5,7 @@ import { regionStates } from "./sales-geography";
 
 /** One line of the Ccabos internal control sheet (complemento). */
 export type InternalRow = {
-  external_id: string; sku: string; channel: "mercadolivre" | "shopee" | "manual" | null;
+  external_id: string; sku: string; channel: "mercadolivre" | "shopee" | "amazon" | "manual" | null;
   invoice_number: string; cancel_invoice_number: string; internal_order_id: string;
   status: string; is_cancelled: boolean; refunds: number; sale_date: string | null;
   purpose: string; state: string; quantity: number; gross: number; discounts: number;
@@ -36,6 +36,7 @@ export function splitSaleCell(v: unknown, year?: unknown): { id: string; date: s
 export function channelOf(v: unknown): InternalRow["channel"] {
   const s = norm(v);
   if (!s) return null;
+  if (/amazon/.test(s)) return "amazon";
   if (/mercado|^ml\b|meli/.test(s)) return "mercadolivre";
   if (/shopee/.test(s)) return "shopee";
   return "manual";
@@ -144,7 +145,7 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
     const city = str(at(r, c.city));
     const destination = str(at(r, c.dest)) || (regionStates(city) ? city : "");
     out.push({
-      external_id: id, sku: str(at(r, c.sku)), channel: channelOf(at(r, c.plat)),
+      external_id: id, sku: str(at(r, c.sku)), channel: /amazon/.test(norm(at(r, c.plat))) || /amazon/.test(origin) ? "amazon" : channelOf(at(r, c.plat)),
       invoice_number: str(at(r, c.nf)), cancel_invoice_number: nfd, internal_order_id: str(at(r, c.g3)),
       status, is_cancelled: isCancelledStatus(status) || !!nfd, refunds: abs(at(r, c.refund)),
       sale_date: saleDate,
