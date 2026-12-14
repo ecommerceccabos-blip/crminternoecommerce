@@ -232,6 +232,51 @@ export function computeDre(orders: Order[], costs: CostMap): Dre {
   };
 }
 
+export type SameMonthYear = {
+  year: string;
+  dre: Dre;
+  grossChange: number | null;
+  salesChange: number | null;
+  profitChange: number | null;
+  marginChange: number | null;
+};
+
+/**
+ * Histórico do mesmo mês em cada ano até o ano selecionado. O ano
+ * selecionado entra mesmo sem vendas, para o mês atual ficar visível
+ * ao lado dos anos anteriores assim que as planilhas forem subidas.
+ */
+export function sameMonthHistory(orders: Order[], costs: CostMap, month: string): SameMonthYear[] {
+  const selectedYear = month.slice(0, 4);
+  const selectedMonth = month.slice(5, 7);
+  const byYear = new Map<string, Order[]>();
+  byYear.set(selectedYear, []);
+  for (const order of orders) {
+    const key = dayKey(order.sale_date);
+    const year = key.slice(0, 4);
+    if (key.slice(5, 7) !== selectedMonth || year > selectedYear) continue;
+    const rows = byYear.get(year) ?? [];
+    rows.push(order);
+    byYear.set(year, rows);
+  }
+  const change = (current: number, previous: number | undefined) =>
+    previous == null || previous === 0 ? null : (current - previous) / Math.abs(previous);
+  let previous: Dre | undefined;
+  return [...byYear.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([year, rows]) => {
+    const dre = computeDre(rows, costs);
+    const result = {
+      year,
+      dre,
+      grossChange: change(dre.gross, previous?.gross),
+      salesChange: change(dre.salesCount, previous?.salesCount),
+      profitChange: change(dre.profit, previous?.profit),
+      marginChange: previous ? dre.margin - previous.margin : null,
+    };
+    previous = dre;
+    return result;
+  });
+}
+
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 export const fmtBRL = (n: number) => brl.format(n || 0);
 export const fmtPct = (n: number) => `${(n * 100).toFixed(1).replace(".", ",")}%`;

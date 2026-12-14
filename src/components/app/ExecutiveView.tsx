@@ -7,7 +7,8 @@ import { DreStrip } from "@/components/app/DreStrip";
 import { BrazilMap } from "@/components/app/BrazilMap";
 import { usePeriod } from "@/lib/hooks";
 import { orderRegion, REGION_LABELS } from "@/lib/sales-geography";
-import { CHANNEL_LABEL, computeDre, currentMonth, dayKey, fmtBRL, fmtNum, getDayType, monthRange, saleIdentityKey, weekdayIndexFromISO, type DayType } from "@/lib/finance";
+import { CHANNEL_LABEL, computeDre, currentMonth, dayKey, fmtBRL, fmtNum, fmtPct, getDayType, monthRange, saleIdentityKey, sameMonthHistory, weekdayIndexFromISO, type DayType } from "@/lib/finance";
+import { fetchOrders } from "@/lib/data";
 
 const COLORS = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
 const WEEK = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
@@ -19,6 +20,8 @@ const DAY_TYPE_ROWS: { tipo: DayType; label: string }[] = [
   { tipo: "ponto facultativo", label: "Ponto facultativo" },
 ];
 const MONTHS = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+const MONTH_FULL = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const signedPct = (value: number | null) => value == null ? "—" : `${value > 0 ? "+" : ""}${fmtPct(value)}`;
 
 async function fetchYears(): Promise<string[]> {
   const first = await supabase.from("orders").select("sale_date").order("sale_date", { ascending: true }).limit(1);
@@ -49,6 +52,7 @@ export function ExecutiveView({ initialMode = "month" }: { initialMode?: "month"
   const [from, to] = yearly ? [`${year}-01-01T00:00:00-03:00`, `${Number(year) + 1}-01-01T00:00:00-03:00`] as [string, string] : monthRange(month);
   const { orders: allOrders, costs, loading } = usePeriod(from, to);
   const years = useQuery({ queryKey: ["order-years"], queryFn: fetchYears, enabled: yearly });
+  const historyQuery = useQuery({ queryKey: ["orders-history"], queryFn: () => fetchOrders(), enabled: !yearly });
   const [selectedRegion, setSelectedRegion] = useState("Geral");
   const orders = useMemo(
     () => selectedRegion === "Geral" ? allOrders : allOrders.filter((o) => orderRegion(o) === selectedRegion),
@@ -71,6 +75,12 @@ export function ExecutiveView({ initialMode = "month" }: { initialMode?: "month"
       .map(([name, total]) => ({ name, valor: total.valor, vendas: total.sales.size }));
   }, [allOrders]);
   const chooseRegion = (name: string) => setSelectedRegion((current) => name === "Geral" || current === name ? "Geral" : name);
+  const sameMonth = useMemo(() => {
+    const historyOrders = selectedRegion === "Geral"
+      ? (historyQuery.data ?? [])
+      : (historyQuery.data ?? []).filter((o) => orderRegion(o) === selectedRegion);
+    return sameMonthHistory(historyOrders, costs, month);
+  }, [historyQuery.data, selectedRegion, costs, month]);
 
   const agg = useMemo(() => {
     const b2: Record<string, { clientes: Set<string>; valor: number }> = { B2C: { clientes: new Set(), valor: 0 }, B2B: { clientes: new Set(), valor: 0 } };
@@ -179,6 +189,54 @@ export function ExecutiveView({ initialMode = "month" }: { initialMode?: "month"
       </section>
       <DreStrip dre={dre} orders={orders} goalKey={!yearly && selectedRegion === "Geral" ? month : undefined} />
       {!loading && orders.length === 0 && <p className="text-sm text-muted-foreground">{selectedRegion === "Geral" ? (yearly ? "Nenhuma venda neste ano." : "Nenhuma venda neste mês.") : `Nenhuma venda de ${selectedRegion} neste período.`} {selectedRegion === "Geral" ? "Importe planilhas para começar." : "Clique em Geral para ver o resultado completo."}</p>}
+      {!yearly && (
+        <Panel title={`Histórico de ${MONTH_FULL[Number(month.slice(5, 7)) - 1]} — mesmo mês nos anos anteriores`}>
+          <div className="grid gap-4 xl:grid-cols-[minmax(260px,0.8fr)_minmax(0,1.6fr)]">
+            <div className="h-56">
+              <ResponsiveContainer>
+                <BarChart data={sameMonth.map((x) => ({ ano: x.year, bruto: x.dre.gross, gordura: x.dre.profit }))}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                  <XAxis dataKey="ano" fontSize={11} />
+                  <YAxis fontSize={11} tickFormatter={brlTick} />
+                  <Tooltip formatter={(v: number) => fmtBRL(v)} />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Bar dataKey="bruto" name="Bruto" fill="var(--chart-5)">
+                    {sameMonth.map((x) => <Cell key={x.year} fill={x.year === month.slice(0, 4) ? "var(--chart-1)" : "var(--chart-5)"} />)}
+                  </Bar>
+                  <Bar dataKey="gordura" name="Gordura" fill="var(--chart-4)" />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="tabular w-full min-w-[720px] text-sm">
+                <thead><tr className="text-left text-xs font-medium text-primary"><th className="py-1 pr-3">Ano</th><th className="py-1 pr-3 text-right">Vendas</th><th className="py-1 pr-3 text-right">Bruto</th><th className="py-1 pr-3 text-right">Var. bruto</th><th className="py-1 pr-3 text-right">Ticket</th><th className="py-1 pr-3 text-right">Cancelamentos</th><th className="py-1 pr-3 text-right">Gordura</th><th className="py-1 text-right">Margem</th></tr></thead>
+                <tbody>
+                  {sameMonth.map((x) => {
+                    const current = x.year === month.slice(0, 4);
+                    return (
+                      <tr key={x.year} className={`border-t border-primary/15 ${current ? "bg-accent font-semibold" : ""}`}>
+                        <td className="py-1.5 pr-3">{x.year}{current ? " (selecionado)" : ""}</td>
+                        <td className="py-1.5 pr-3 text-right">{fmtNum(x.dre.salesCount)}</td>
+                        <td className="py-1.5 pr-3 text-right">{fmtBRL(x.dre.gross)}</td>
+                        <td className={`py-1.5 pr-3 text-right ${x.grossChange != null && x.grossChange < 0 ? "text-destructive" : x.grossChange != null && x.grossChange > 0 ? "text-positive" : ""}`}>{signedPct(x.grossChange)}</td>
+                        <td className="py-1.5 pr-3 text-right">{fmtBRL(x.dre.ticket)}</td>
+                        <td className="py-1.5 pr-3 text-right">{fmtBRL(x.dre.refunds)}</td>
+                        <td className={`py-1.5 pr-3 text-right ${x.dre.profit < 0 ? "text-destructive" : ""}`}>{fmtBRL(x.dre.profit)}</td>
+                        <td className="py-1.5 text-right">{fmtPct(x.dre.margin)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <p className="mt-2 text-xs text-muted-foreground">
+                {historyQuery.isLoading ? "Carregando histórico…" : sameMonth.length > 1
+                  ? `Comparação ano a ano de ${MONTH_FULL[Number(month.slice(5, 7)) - 1]}, respeitando o filtro ${selectedRegion === "Geral" ? "geral" : `da região ${selectedRegion}`}.`
+                  : "Quando as planilhas dos anos anteriores forem subidas, o mesmo mês de cada ano aparece aqui automaticamente."}
+              </p>
+            </div>
+          </div>
+        </Panel>
+      )}
       {yearly && (
         <Panel title="Total de Vendas por Mês">
           <div className="h-72"><ResponsiveContainer>
