@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeDre, consolidateSales, dedupeOrderWrites, lineMeterCost, type Order } from "./finance";
+import { computeDre, consolidateSales, dedupeOrderWrites, groupOrderWritesByShape, lineMeterCost, sanitizeOrderWrite, type Order } from "./finance";
 import { parseDate, parseMercadoLivreRows, parseShopeeRows, planSync } from "./parsers";
 
 const o = (p: Partial<Order>): Order => ({
@@ -244,5 +244,27 @@ describe("ID repetido e writes duplicados", () => {
     ]);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({ internal_order_id: "G1", total_meters: 100, is_cancelled: true, status: "Cancelado", refunds: 186 });
+  });
+
+  it("state null/ausente nunca vai ao banco: sanitiza e agrupa por formato (23502)", () => {
+    // Update parcial sem state + insert completo com state no mesmo
+    // lote fazia o PostgREST mandar state=NULL no parcial.
+    const groups = groupOrderWritesByShape([
+      { order_key: "mercadolivre|1|A|vol1", channel: "mercadolivre", external_id: "1", state: "SP", gross: 10 },
+      { order_key: "mercadolivre|2|A|vol1", internal_order_id: "G2", total_meters: 5 },
+      { order_key: "mercadolivre|3|A|vol1", channel: "mercadolivre", external_id: "3", state: null, gross: 0 },
+    ] as Record<string, unknown>[]);
+    expect(groups).toHaveLength(3);
+    for (const g of groups) for (const r of g) expect(r.state).not.toBeNull();
+    expect(sanitizeOrderWrite({ order_key: "x", state: null, city: undefined, g3_cost: null }))
+      .toEqual({ order_key: "x", g3_cost: null });
+  });
+
+  it("dedupe: campo posterior null não apaga state anterior", () => {
+    const rows = dedupeOrderWrites([
+      { order_key: "mercadolivre|1|A|vol1", state: "SP", is_cancelled: false, status: "Integrado", refunds: 0 },
+      { order_key: "mercadolivre|1|A|vol1", state: null, is_cancelled: true, status: "Cancelado", refunds: 10 },
+    ] as { order_key: string; state: string | null; is_cancelled: boolean; status: string; refunds: number }[]);
+    expect(rows[0]!.state).toBe("SP");
   });
 });

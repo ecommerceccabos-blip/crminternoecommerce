@@ -93,6 +93,56 @@ export function saleIdentityKey(order: { channel: string; external_id: string; o
  * (complemento + cancelamento, por exemplo). Campos posteriores
  * vencem, mas cancelamento nunca é desfeito e o estorno fica o maior.
  */
+/** Colunas NOT NULL de orders (só g3_cost, g3_unit_cost e
+ * import_position aceitam null). */
+const ORDER_NOT_NULL = new Set([
+  "bonuses", "buyer_name", "cancel_invoice_number", "cep", "channel", "city",
+  "created_at", "discounts", "doc_type", "document", "external_id", "gross",
+  "internal_order_id", "invoice_number", "is_ad_sale", "is_cancelled",
+  "is_repeat_customer", "notes", "order_key", "other_fees", "platform_fees",
+  "purpose", "quantity", "refunds", "reverse_shipping", "sale_date",
+  "shipping_fees", "sku", "state", "status", "stock_source", "title",
+  "total_meters", "updated_at",
+]);
+
+/**
+ * Sanitização final de um write em orders: null/undefined em coluna
+ * NOT NULL sai do objeto — nunca vai para o banco. Remover (em vez de
+ * preencher ""/0) preserva o valor existente num update parcial e deixa
+ * o default do banco valer num insert (ex.: state ausente grava "").
+ * Null continua permitido em g3_cost/g3_unit_cost/import_position.
+ */
+export function sanitizeOrderWrite<T extends Record<string, unknown>>(row: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (value === undefined) continue;
+    if (value === null && ORDER_NOT_NULL.has(key)) continue;
+    out[key] = value;
+  }
+  return out as T;
+}
+
+/**
+ * Agrupa writes pelo conjunto exato de chaves antes do upsert em lote.
+ * Causa raiz do erro 23502 em `state`: o PostgREST monta um INSERT com
+ * a união das chaves do lote e manda NULL nas chaves ausentes de cada
+ * objeto — furando o default do banco. Update parcial sem `state`
+ * misturado com insert completo com `state` virava state=NULL e o
+ * Postgres recusava, mesmo a linha já existindo. Lotes homogêneos:
+ * chave ausente não é enviada, default/existente é preservado.
+ */
+export function groupOrderWritesByShape<T extends Record<string, unknown>>(rows: T[]): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const clean = sanitizeOrderWrite(row);
+    const shape = Object.keys(clean).sort().join(",");
+    const list = groups.get(shape) ?? [];
+    list.push(clean);
+    groups.set(shape, list);
+  }
+  return [...groups.values()];
+}
+
 export function dedupeOrderWrites<T extends { order_key: string }>(rows: T[]): T[] {
   const byKey = new Map<string, T>();
   for (const row of rows) {
@@ -101,7 +151,12 @@ export function dedupeOrderWrites<T extends { order_key: string }>(rows: T[]): T
       byKey.set(row.order_key, row);
       continue;
     }
-    const merged = { ...prev, ...row } as T & Record<string, unknown>;
+    // Campo posterior null/undefined não apaga o valor anterior
+    // (ex.: complemento sem state não zera a UF já conhecida).
+    const later = Object.fromEntries(
+      Object.entries(row as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined),
+    );
+    const merged = { ...prev, ...later } as T & Record<string, unknown>;
     const prevRecord = prev as Record<string, unknown>;
     const rowRecord = row as Record<string, unknown>;
     if (prevRecord.is_cancelled || rowRecord.is_cancelled) {

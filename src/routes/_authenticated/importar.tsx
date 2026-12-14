@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { dedupeOrderWrites, docType, fmtBRL, fmtDate, orderKeyWithVolume } from "@/lib/finance";
+import { dedupeOrderWrites, docType, fmtBRL, fmtDate, groupOrderWritesByShape, orderKeyWithVolume, sanitizeOrderWrite } from "@/lib/finance";
 import { parseMercadoLivreWithRejections, parseShopeeWithRejections, planSync, type PlaceholderRow, type RejectedPlatformRow, type SyncDetail } from "@/lib/parsers";
 import { volumeOfOrderKey } from "@/lib/finance";
 import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type InternalRow, type RejectedInternalRow } from "@/lib/internal-sheet";
@@ -154,23 +154,25 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
       const existingLocked = (data ?? []).map((o) => lockedYearOf(o.sale_date)).find((y) => y != null);
       if (existingLocked != null) { toast.error(lockedYearReason(existingLocked)); return; }
       const vol = Math.max(0, ...(data ?? []).filter((o) => o.order_key.includes(`|${sku}|`)).map((o) => volumeOfOrderKey(o.order_key))) + 1;
-      const { error: insertError } = await supabase.from("orders").insert({
+      // Campo opcional não preenchido sobe igual com padrão vazio/zero
+      // (coisa velha não tem esses dados) — nunca null em NOT NULL.
+      const { error: insertError } = await supabase.from("orders").insert(sanitizeOrderWrite({
         order_key: orderKeyWithVolume(channel, row.external_id, sku, vol),
         channel, external_id: row.external_id,
         sale_date: row.sale_date,
         status: row.is_cancelled ? "Cancelado" : (row.status || "Concluída"),
-        is_cancelled: row.is_cancelled, sku, title: "", quantity: row.quantity,
-        total_meters: editForm.meters === "" ? row.total_meters : meters,
-        gross, platform_fees: row.platform_fees, shipping_fees: row.shipping_fees,
-        reverse_shipping: 0, other_fees: 0, bonuses: row.bonuses,
-        refunds: row.is_cancelled ? row.refunds || gross : row.refunds, discounts: row.discounts,
-        buyer_name: editForm.buyer.trim(), document: row.document, doc_type: docType(row.document),
-        city: row.city, state: row.state, cep: "",
+        is_cancelled: !!row.is_cancelled, sku, title: "", quantity: row.quantity || 1,
+        total_meters: editForm.meters === "" ? (row.total_meters ?? 0) : meters,
+        gross, platform_fees: row.platform_fees ?? 0, shipping_fees: row.shipping_fees ?? 0,
+        reverse_shipping: 0, other_fees: 0, bonuses: row.bonuses ?? 0,
+        refunds: row.is_cancelled ? row.refunds || gross : (row.refunds ?? 0), discounts: row.discounts ?? 0,
+        buyer_name: editForm.buyer.trim(), document: row.document ?? "", doc_type: docType(row.document ?? ""),
+        city: row.city ?? "", state: row.state ?? "", cep: "",
         invoice_number: editForm.invoice.trim(), internal_order_id: editForm.g3Order.trim(),
-        g3_cost: row.g3_cost, ...(row.g3_unit_cost != null ? { g3_unit_cost: row.g3_unit_cost } : {}),
-        stock_source: row.stock_source, is_repeat_customer: row.is_repeat_customer, purpose: row.purpose,
+        g3_cost: row.g3_cost ?? null, ...(row.g3_unit_cost != null ? { g3_unit_cost: row.g3_unit_cost } : {}),
+        stock_source: row.stock_source ?? "ccabos", is_repeat_customer: !!row.is_repeat_customer, purpose: row.purpose ?? "",
         is_ad_sale: !!row.is_ad_sale,
-      });
+      }) as never);
       if (insertError) throw insertError;
       toast.success(`Venda ${row.external_id} salva como pacote ${vol}`);
       qc.invalidateQueries({ queryKey: ["orders"] });
@@ -482,11 +484,15 @@ function Importar() {
       }
       for (const list of placeholders.values()) list.sort((a, b) => volumeOfOrderKey(a.order_key) - volumeOfOrderKey(b.order_key));
       const plan = planSync(rows, existing, placeholders);
-      const platformWrites = dedupeOrderWrites(plan.toWrite);
-      for (let i = 0; i < platformWrites.length; i += 500) {
-        const chunk = platformWrites.slice(i, i + 500).map((r) => ({ ...r, updated_at: new Date().toISOString() }));
-        const { error } = await supabase.from("orders").upsert(chunk, { onConflict: "order_key" });
-        if (error) throw error;
+      // Lotes homogêneos por formato: misturar update parcial (sem
+      // state) com insert completo faz o PostgREST mandar state=NULL
+      // e o banco recusar (23502). Campo opcional vazio nunca bloqueia.
+      for (const group of groupOrderWritesByShape(dedupeOrderWrites(plan.toWrite) as Record<string, unknown>[])) {
+        for (let i = 0; i < group.length; i += 500) {
+          const chunk = group.slice(i, i + 500).map((r) => ({ ...r, updated_at: new Date().toISOString() }));
+          const { error } = await supabase.from("orders").upsert(chunk as never[], { onConflict: "order_key" });
+          if (error) throw error;
+        }
       }
       await recomputeRepeatCustomersOpenYears();
       const rejectedDetails = rejected.map(toRejectedDetail);
@@ -524,10 +530,14 @@ function Importar() {
       const plan = planInternal(rows, existing);
       const now = new Date().toISOString();
       for (const list of [dedupeOrderWrites(plan.updates), dedupeOrderWrites(plan.inserts)] as Record<string, unknown>[][]) {
-        for (let i = 0; i < list.length; i += 500) {
-          const chunk = list.slice(i, i + 500).map((r) => ({ ...r, updated_at: now })) as never[];
-          const { error } = await supabase.from("orders").upsert(chunk, { onConflict: "order_key" });
-          if (error) throw error;
+        // Mesmo cuidado do caminho de plataforma: lote homogêneo por
+        // formato, senão chave ausente vira NULL no upsert (23502).
+        for (const group of groupOrderWritesByShape(list)) {
+          for (let i = 0; i < group.length; i += 500) {
+            const chunk = group.slice(i, i + 500).map((r) => ({ ...r, updated_at: now })) as never[];
+            const { error } = await supabase.from("orders").upsert(chunk, { onConflict: "order_key" });
+            if (error) throw error;
+          }
         }
       }
       await recomputeRepeatCustomersOpenYears();

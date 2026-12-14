@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import { dedupeOrderWrites, docType, fmtBRL, orderKeyWithVolume, saleIdentitySegment, volumeOfOrderKey, type OrderInput } from "./finance";
-import { buildDateFromParts, dateRejectionReason, isCancelledStatus, num, parseDate, parsePtDate, toUF } from "./parsers";
+import { assumedSaleDate, buildDateFromParts, currentYearSaoPaulo, isCancelledStatus, num, parseDate, parseMonth, parsePtDate, predominantYear, toUF } from "./parsers";
 import { regionStates } from "./sales-geography";
 import { lockedYearOf, lockedYearReason } from "./locked-years";
 
@@ -17,6 +17,9 @@ export type InternalRow = {
   compact?: boolean;
   /** Verdadeiro quando a data veio das colunas Dia/Mês/Ano sem coluna Hora (assume 00:00). */
   hour_assumed_midnight?: boolean;
+  /** Data assumida do ano predominante da planilha (sem data válida na
+   *  linha): nota para o relatório, para revisar/marcar pendência. */
+  date_assumed_note?: string;
   /** Linha separadora/cabeçalho de data da planilha: sem SKU, sem valor,
    *  sem produto/cliente — não é venda. Entra no relatório como ignorada
    *  (para as somas fecharem), nunca é gravada nem oferece salvar como venda. */
@@ -107,6 +110,7 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
   const at = (r: unknown[], i: number) => (i >= 0 ? r[i] : undefined);
   const out: InternalRow[] = [];
   const rejected: RejectedInternalRow[] = [];
+  const pendingDate: { row: InternalRow; raw: unknown }[] = [];
   for (const r of rows.slice(hi + 1)) {
     const id = hasSeparateDate ? saleIdOf(at(r, c.id)) : splitSaleCell(at(r, c.id), at(r, c.year)).id;
     if (!id) continue;
@@ -121,37 +125,39 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
       && !(compact && (num(at(r, c.meters)) > 0 || num(at(r, c.qty)) > 0 || str(at(r, c.g3))));
     let saleDate: string | null = null;
     let hourAssumedMidnight = false;
+    let assumedRaw: unknown = null;
+    let needsAssumedDate = false;
     if (separator) {
       // Sem data: separador não entra no banco, só no relatório.
     } else if (hasSeparateDate) {
-      if (yearCol < 0) {
-        rejected.push({ external_id: id, reason: "Coluna Ano ausente — a data por colunas separadas exige Dia, Mês e Ano" });
-        continue;
+      const yearRaw = yearCol >= 0 ? str(at(r, yearCol)) : "";
+      // Ano de 2 dígitos na coluna Ano é ano explícito (25 = 2025).
+      const yearValue = /^\d{2}$/.test(yearRaw) ? String(Number(yearRaw) <= 49 ? 2000 + Number(yearRaw) : 1900 + Number(yearRaw)) : at(r, yearCol);
+      const built = yearCol >= 0
+        ? buildDateFromParts(at(r, dayCol), at(r, monthCol), yearValue, hourCol >= 0 ? at(r, hourCol) : undefined)
+        : { ok: false as const, error: "sem coluna Ano" };
+      if (built.ok) {
+        saleDate = built.iso;
+        hourAssumedMidnight = built.hourAssumedMidnight;
+      } else if (!compact) {
+        // Só o nº da venda é obrigatório: sem data válida/sem ano a
+        // linha sobe igual, com data assumida do ano predominante da
+        // planilha (preenchida no fim, marcada para revisão). Dia/mês
+        // aproveitáveis das colunas são mantidos.
+        needsAssumedDate = true;
+        const mo = parseMonth(at(r, monthCol));
+        assumedRaw = mo ? `${str(at(r, dayCol))}/${mo}` : null;
       }
-      const built = buildDateFromParts(at(r, dayCol), at(r, monthCol), at(r, yearCol), hourCol >= 0 ? at(r, hourCol) : undefined);
-      if (!built.ok) {
-        rejected.push({ external_id: id, reason: built.error });
-        continue;
-      }
-      saleDate = built.iso;
-      hourAssumedMidnight = built.hourAssumedMidnight;
     } else {
       const cell = splitSaleCell(at(r, c.id), at(r, c.year));
       const dateRaw = at(r, c.date) ?? at(r, c.month);
       saleDate = cell.date ?? (dateRaw !== undefined && str(dateRaw) ? parseDate(dateRaw) : null);
-      // Sem data válida e com ano, a linha é rejeitada — nunca ganha a
-      // data de hoje. Exceção: o complemento compacto (só metragem e
-      // Pedido G3), que só atualiza uma venda que já existe no banco e
-      // já tem a data dela; se ele precisar criar pacote, planInternal
-      // usa a data da venda existente ou ignora a linha.
+      // Sem data válida: sobe igual com data assumida do ano da
+      // planilha. Exceção: complemento compacto, que só atualiza venda
+      // existente (usa a data dela) e nunca cria venda nova.
       if (!saleDate && !compact) {
-        rejected.push({
-          external_id: id,
-          reason: dateRaw !== undefined && str(dateRaw)
-            ? dateRejectionReason(dateRaw)
-            : "Data da venda ausente ou sem ano na célula VENDA — linha rejeitada; nenhuma data foi inventada.",
-        });
-        continue;
+        needsAssumedDate = true;
+        assumedRaw = dateRaw !== undefined && str(dateRaw) ? dateRaw : str(at(r, c.id));
       }
     }
     const status = str(at(r, c.status));
@@ -165,7 +171,7 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
     const origin = norm(at(r, c.origin));
     const city = str(at(r, c.city));
     const destination = str(at(r, c.dest)) || (regionStates(city) ? city : "");
-    out.push({
+    const row: InternalRow = {
       external_id: id, sku: str(at(r, c.sku)), channel: /amazon/.test(norm(at(r, c.plat))) || /amazon/.test(origin) ? "amazon" : channelOf(at(r, c.plat)),
       invoice_number: str(at(r, c.nf)), cancel_invoice_number: nfd, internal_order_id: str(at(r, c.g3)),
       status, is_cancelled: isCancelledStatus(status) || !!nfd, refunds: abs(at(r, c.refund)),
@@ -177,7 +183,17 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
       buyer_name: str(at(r, c.client)), document: str(at(r, c.doc)), city: regionStates(city) ? "" : city,
       hour_assumed_midnight: hourAssumedMidnight,
       ...(separator ? { separator: true } : {}),
-    });
+    };
+    if (needsAssumedDate) pendingDate.push({ row, raw: assumedRaw });
+    out.push(row);
+  }
+  if (pendingDate.length) {
+    const year = predominantYear(out.map((r) => r.sale_date)) ?? currentYearSaoPaulo();
+    for (const { row, raw } of pendingDate) {
+      const assumed = assumedSaleDate(raw, year);
+      row.sale_date = assumed.iso;
+      row.date_assumed_note = assumed.note;
+    }
   }
   return { rows: out, rejected };
 }
@@ -218,6 +234,7 @@ export type InternalDetail = {
   /** Linha original da planilha (só nas ignoradas): permite abrir, corrigir
    *  e salvar a linha como venda no relatório de importação. */
   row?: InternalRow;
+  date_assumed_note?: string;
 };
 
 /** Complement existing platform sales; create the ones that are not in the system yet. Never un-cancels.
@@ -242,7 +259,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
   const base = (r: InternalRow, order_key: string, channel?: string) => ({
     order_key, channel: channel ?? r.channel ?? "manual", external_id: r.external_id, sku: r.sku,
     title: "", buyer_name: r.buyer_name ?? "", sale_date: r.sale_date, gross: Number(r.gross) || 0,
-    status: r.status ?? "",
+    status: r.status ?? "", ...(r.date_assumed_note ? { date_assumed_note: r.date_assumed_note } : {}),
   });
   // Regra da venda: duas linhas da mesma venda são o mesmo pacote só
   // quando TODOS os campos batem. Basta 1 campo diferente (bruto,
@@ -683,6 +700,10 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       purpose: r.purpose, is_ad_sale: !!r.is_ad_sale,
     });
     writtenKeys.add(key);
+  }
+  for (const d of details) {
+    const note = d.date_assumed_note ?? d.row?.date_assumed_note;
+    if (note && !d.reason.includes(note)) d.reason = `${d.reason} ${note}.`;
   }
   return { updates: dedupeOrderWrites(updates), inserts: dedupeOrderWrites(inserts), cancelled, details };
 }

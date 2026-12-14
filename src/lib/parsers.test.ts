@@ -83,7 +83,7 @@ describe("planSync — pré-cadastro manual", () => {
 import { dateRejectionReason, parseDate, parseMercadoLivreRowsDetailed, parseShopeeRowsDetailed } from "./parsers";
 import { parseInternalRowsDetailed } from "./internal-sheet";
 
-describe("parseDate — nenhuma data inventada", () => {
+describe("parseDate — só o nº da venda é obrigatório", () => {
   it("data inválida, ausente ou sem ano retorna null, nunca a data de hoje", () => {
     const hoje = new Date().toISOString().slice(0, 10);
     for (const v of ["", null, undefined, "abc", "02/11", "2 nov 18:13 hs", "30/02/2024", "29/02/2025", "2024-02-30", "31/04/2024 10:00", "02/11/2024 25:00", 0, 0.87]) {
@@ -102,30 +102,40 @@ describe("parseDate — nenhuma data inventada", () => {
     expect(parseDate("12 de novembro de 2026 10:59 hs.")).toBe("2026-11-12T10:59:00-03:00");
     expect(parseDate(45598.75902777778)).toBe("2024-11-02T18:13:00-03:00");
   });
-  it("Mercado Livre e Shopee rejeitam linha sem ano/inválida com motivo, sem criar venda", () => {
+  it("Mercado Livre e Shopee: sem data válida sobe com data assumida do ano da planilha", () => {
     const ml = parseMercadoLivreRowsDetailed([[], [], [], [], [],
       ["N.º de venda", "Data de venda", "Estado", "Unidades", "Receita por produtos (BRL)", "SKU"],
       ["100", "02/11", "Concluída", 1, 100, "A"],
-      ["200", "30/02/2024", "Concluída", 1, 100, "A"],
-      ["300", "02/11/2024 18:13", "Concluída", 1, 100, "A"]]);
-    expect(ml.rows.map((r) => r.external_id)).toEqual(["300"]);
-    expect(ml.rejected.map((r) => r.external_id)).toEqual(["100", "200"]);
-    expect(ml.rejected[0]!.reason).toContain("sem ano");
-    expect(ml.rejected[1]!.reason).toContain("inválida");
+      ["200", "30/02/2025", "Concluída", 1, 100, "A"],
+      ["300", "02/11/2025 18:13", "Concluída", 1, 100, "A"],
+      ["400", "", "Concluída", 1, 100, "A"]]);
+    expect(ml.rejected).toEqual([]);
+    expect(ml.rows.map((r) => r.external_id)).toEqual(["100", "200", "300", "400"]);
+    // Dia/mês aproveitáveis mantidos, ano predominante (2025).
+    expect(ml.rows[0]).toMatchObject({ sale_date: "2025-11-02T00:00:00-03:00" });
+    expect(ml.rows[0]!.date_assumed_note).toContain("Data assumida do ano da planilha (2025)");
+    // 30/02 não existe: cai para 01/01 do ano da planilha, marcado.
+    expect(ml.rows[1]!.sale_date).toBe("2025-01-01T00:00:00-03:00");
+    expect(ml.rows[2]!.date_assumed_note).toBeUndefined();
+    expect(ml.rows[3]!.sale_date).toBe("2025-01-01T00:00:00-03:00");
 
     const sh = parseShopeeRowsDetailed([
       ["ID do pedido", "Data de criação do pedido", "Status do pedido", "Número de referência SKU", "Valor Total"],
       ["S1", "", "Concluído", "A", 10],
-      ["S2", "2024-11-02 18:13", "Concluído", "A", 10]]);
-    expect(sh.rows.map((r) => r.external_id)).toEqual(["S2"]);
-    expect(sh.rejected).toHaveLength(1);
-    expect(sh.rejected[0]!.reason).toContain("ausente");
+      ["S2", "2025-11-02 18:13", "Concluído", "A", 10]]);
+    expect(sh.rejected).toEqual([]);
+    expect(sh.rows.map((r) => r.external_id)).toEqual(["S1", "S2"]);
+    expect(sh.rows[0]!.sale_date).toBe("2025-01-01T00:00:00-03:00");
+    expect(sh.rows[0]!.date_assumed_note).toContain("revisar");
   });
-  it("planilha interna sem colunas separadas rejeita data ausente/sem ano/inválida", () => {
+  it("planilha interna sem colunas separadas: sem data sobe assumida, marcada", () => {
     const detailed = parseInternalRowsDetailed([["ID DA VENDA", "SKU", "DATA"],
-      ["1", "A", ""], ["2", "A", "02/11"], ["3", "A", "30/02/2024"], ["4", "A", "02/11/24"]]);
-    expect(detailed.rows.map((r) => r.external_id)).toEqual(["4"]);
-    expect(detailed.rows[0]!.sale_date).toBe("2024-11-02T00:00:00-03:00");
-    expect(detailed.rejected.map((r) => r.external_id)).toEqual(["1", "2", "3"]);
+      ["1", "A", ""], ["2", "A", "02/11"], ["3", "A", "30/02/2025"], ["4", "A", "02/11/25"]]);
+    expect(detailed.rejected).toEqual([]);
+    expect(detailed.rows.map((r) => r.external_id)).toEqual(["1", "2", "3", "4"]);
+    expect(detailed.rows[3]!.sale_date).toBe("2025-11-02T00:00:00-03:00");
+    expect(detailed.rows[1]!.sale_date).toBe("2025-11-02T00:00:00-03:00");
+    expect(detailed.rows[0]!.sale_date).toBe("2025-01-01T00:00:00-03:00");
+    expect(detailed.rows[0]!.date_assumed_note).toContain("Data assumida do ano da planilha (2025)");
   });
 });

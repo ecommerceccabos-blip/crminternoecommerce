@@ -292,6 +292,48 @@ export function dateRejectionReason(v: unknown): string {
 }
 
 
+/** Ano predominante das datas válidas da própria planilha (moda). */
+export function predominantYear(isos: (string | null | undefined)[]): number | null {
+  const counts = new Map<number, number>();
+  for (const iso of isos) {
+    const y = Number(String(iso ?? "").slice(0, 4));
+    if (y >= 1900 && y <= 2100) counts.set(y, (counts.get(y) ?? 0) + 1);
+  }
+  let best: number | null = null, bestCount = 0;
+  for (const [y, n] of counts) if (n > bestCount) { best = y; bestCount = n; }
+  return best;
+}
+
+export function currentYearSaoPaulo(now = new Date()): number {
+  return Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Sao_Paulo", year: "numeric" }).format(now));
+}
+
+/** Dia/mês/hora aproveitáveis de uma data sem ano ou inválida. */
+export function extractDayMonth(raw: unknown): { day: number; month: number; hour: number; minute: number } | null {
+  const s = String(raw ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  let day = 0, month = 0;
+  let m = s.match(/(\d{1,2})\s*(?:de\s+)?(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*/);
+  if (m) { day = Number(m[1]); month = MON3[m[2]!] ?? 0; }
+  else if ((m = s.match(/(\d{1,2})[/.-](\d{1,2})(?:[/.-]\d{2,4})?/))) { day = Number(m[1]); month = Number(m[2]); }
+  else if ((m = s.match(/\d{4}-(\d{1,2})-(\d{1,2})/))) { month = Number(m[1]); day = Number(m[2]); }
+  if (!day || !month || month > 12) return null;
+  const time = s.match(/(\d{1,2})[:h](\d{2})/);
+  const hour = time ? Number(time[1]) : 0, minute = time ? Number(time[2]) : 0;
+  return { day, month, hour: hour <= 23 ? hour : 0, minute: minute <= 59 ? minute : 0 };
+}
+
+/**
+ * Data assumida para venda com nº mas sem data válida/sem ano (regra do
+ * usuário: só o nº da venda é obrigatório, o resto sobe igual). Usa o ano
+ * predominante da planilha; dia/mês aproveitáveis são mantidos, senão
+ * 01/01 00:00 -03:00. A nota marca a linha no relatório para revisão.
+ */
+export function assumedSaleDate(raw: unknown, year: number): { iso: string; note: string } {
+  const dm = extractDayMonth(raw);
+  const iso = (dm && validIso(year, dm.month, dm.day, dm.hour, dm.minute)) || `${year}-01-01T00:00:00-03:00`;
+  return { iso, note: `Data assumida do ano da planilha (${year}) — revisar` };
+}
+
 function indexer(header: unknown[]) {
   const h = header.map((x) => str(x).toLowerCase());
   return (name: string, which: "first" | "last" = "first", prefix = false) => {
@@ -317,7 +359,20 @@ export type RejectedPlatformRow = {
   buyer_name: string; gross: number; status: string; reason: string;
 };
 
-export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: OrderInput[]; rejected: RejectedPlatformRow[] } {
+/** Preenche data assumida (ano predominante) nas linhas sem data válida. */
+function fillAssumedDates(out: PlatformOrderInput[], pending: { row: PlatformOrderInput; raw: unknown }[]) {
+  if (!pending.length) return;
+  const year = predominantYear(out.map((r) => r.sale_date)) ?? currentYearSaoPaulo();
+  for (const { row, raw } of pending) {
+    const assumed = assumedSaleDate(raw, year);
+    row.sale_date = assumed.iso;
+    row.date_assumed_note = assumed.note;
+  }
+}
+
+export type PlatformOrderInput = OrderInput & { date_assumed_note?: string };
+
+export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: PlatformOrderInput[]; rejected: RejectedPlatformRow[] } {
   const headerIdx = rows.findIndex((r) => str(r[0]) === "N.º de venda");
   const hi = headerIdx >= 0 ? headerIdx : 5;
   const ix = indexer(rows[hi] ?? []);
@@ -329,8 +384,9 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: OrderI
     sku: ix("SKU"), title: ix("Título do anúncio"), buyer: ix("Comprador"), cpf: ix("CPF"),
     doc: ix("Tipo e número do documento"), city: ix("Cidade"), uf: ix("Estado", "last"), cep: ix("CEP"),
   };
-  const out: OrderInput[] = [];
+  const out: PlatformOrderInput[] = [];
   const rejected: RejectedPlatformRow[] = [];
+  const pendingDate: { row: PlatformOrderInput; raw: unknown }[] = [];
   // Índice de volume: vendas com vários pacotes do mesmo SKU geram
   // chaves distintas (vol1, vol2, …) na ordem das linhas — sem isso,
   // planSync faria dedup por order_key e descartaria os demais pacotes.
@@ -347,28 +403,23 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: OrderI
     const document = (str(at(r, c.cpf)) || str(at(r, c.doc))).replace(/\D/g, "");
     const sku = str(at(r, c.sku));
     const saleDate = parseDate(at(r, c.date));
-    if (!saleDate) {
-      rejected.push({
-        external_id: id, channel: "mercadolivre", sku, title: str(at(r, c.title)),
-        buyer_name: str(at(r, c.buyer)), gross, status: status || desc,
-        reason: dateRejectionReason(at(r, c.date)),
-      });
-      continue;
-    }
     const volBase = `mercadolivre|${id}|${sku}`;
     const vol = (volCounts.get(volBase) ?? 0) + 1;
     volCounts.set(volBase, vol);
-    out.push({
+    const row: PlatformOrderInput = {
       order_key: orderKeyWithVolume("mercadolivre", id, sku, vol), channel: "mercadolivre", external_id: id,
-      sale_date: saleDate, status: status || desc, is_cancelled: cancelled,
+      sale_date: saleDate ?? "", status: status || desc, is_cancelled: cancelled,
       sku, title: str(at(r, c.title)), quantity: num(at(r, c.units)) || 1, gross,
       platform_fees: abs(at(r, c.fee)), shipping_fees: abs(at(r, c.ship)), reverse_shipping: 0,
       other_fees: abs(at(r, c.diff)), bonuses: num(at(r, c.bonus)), refunds,
       is_ad_sale: /^sim/i.test(str(at(r, c.ads))), buyer_name: str(at(r, c.buyer)),
       document, doc_type: docType(document), city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))),
       cep: str(at(r, c.cep)).replace(/\D/g, ""),
-    });
+    };
+    if (!saleDate) pendingDate.push({ row, raw: at(r, c.date) });
+    out.push(row);
   }
+  fillAssumedDates(out, pendingDate);
   return { rows: out, rejected };
 }
 
@@ -376,7 +427,7 @@ export function parseMercadoLivreRows(rows: unknown[][]): OrderInput[] {
   return parseMercadoLivreRowsDetailed(rows).rows;
 }
 
-export function parseShopeeRowsDetailed(rows: unknown[][]): { rows: OrderInput[]; rejected: RejectedPlatformRow[] } {
+export function parseShopeeRowsDetailed(rows: unknown[][]): { rows: PlatformOrderInput[]; rejected: RejectedPlatformRow[] } {
   const ix = indexer(rows[0] ?? []);
   const c = {
     id: ix("ID do pedido"), date: ix("Data de criação do pedido"), status: ix("Status do pedido"),
@@ -387,8 +438,9 @@ export function parseShopeeRowsDetailed(rows: unknown[][]): { rows: OrderInput[]
     city: ix("Cidade", "last"), uf: ix("UF"), cep: ix("CEP"),
   };
   const seen = new Set<string>();
-  const out: OrderInput[] = [];
+  const out: PlatformOrderInput[] = [];
   const rejected: RejectedPlatformRow[] = [];
+  const pendingDate: { row: PlatformOrderInput; raw: unknown }[] = [];
   // Índice de volume por (pedido, SKU): pacotes repetidos do mesmo SKU
   // geram vol1, vol2, … em vez de colidir na order_key. Valores de nível
   // de pedido (gross, taxas) continuam só na primeira linha do pedido.
@@ -405,19 +457,11 @@ export function parseShopeeRowsDetailed(rows: unknown[][]): { rows: OrderInput[]
     const sku = str(at(r, c.sku)) || str(at(r, c.skuMain));
     const document = str(at(r, c.cpf)).replace(/\D/g, "");
     const saleDate = parseDate(at(r, c.date));
-    if (!saleDate) {
-      rejected.push({
-        external_id: id, channel: "shopee", sku, title: str(at(r, c.title)),
-        buyer_name: str(at(r, c.name)), gross, status,
-        reason: dateRejectionReason(at(r, c.date)),
-      });
-      continue;
-    }
     const volBase = `shopee|${id}|${sku}`;
     const vol = (volCounts.get(volBase) ?? 0) + 1;
     volCounts.set(volBase, vol);
-    out.push({
-      order_key: orderKeyWithVolume("shopee", id, sku, vol), channel: "shopee", external_id: id, sale_date: saleDate,
+    const row: PlatformOrderInput = {
+      order_key: orderKeyWithVolume("shopee", id, sku, vol), channel: "shopee", external_id: id, sale_date: saleDate ?? "",
       status: ret && cancelled ? `${status} / ${ret}` : status, is_cancelled: cancelled, sku,
       title: str(at(r, c.title)), quantity: num(at(r, c.qty)) || 1, gross,
       platform_fees: first ? abs(at(r, c.commission)) + abs(at(r, c.service)) + abs(at(r, c.trans)) : 0,
@@ -425,8 +469,11 @@ export function parseShopeeRowsDetailed(rows: unknown[][]): { rows: OrderInput[]
       other_fees: first ? abs(at(r, c.discount)) : 0, bonuses: 0, refunds: cancelled ? gross : 0,
       is_ad_sale: false, buyer_name: str(at(r, c.name)), document, doc_type: docType(document),
       city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))), cep: str(at(r, c.cep)).replace(/\D/g, ""),
-    });
+    };
+    if (!saleDate) pendingDate.push({ row, raw: at(r, c.date) });
+    out.push(row);
   }
+  fillAssumedDates(out, pendingDate);
   return { rows: out, rejected };
 }
 
@@ -468,7 +515,7 @@ export type SyncPlan = {
 export type PlaceholderRow = { order_key: string; is_cancelled: boolean; status: string; gross: number; refunds: number; sale_date?: string | null };
 
 export function planSync(
-  incoming: OrderInput[],
+  incoming: PlatformOrderInput[],
   existing: Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number; sale_date?: string | null }>,
   placeholders?: Map<string, PlaceholderRow[]>,
 ): SyncPlan {
@@ -477,6 +524,8 @@ export function planSync(
   // Quantos pré-cadastros de cada venda já foram consumidos nesta importação.
   const usedPlaceholders = new Map<string, number>();
   for (const o of incoming) {
+    const assumedSuffix = o.date_assumed_note ? ` ${o.date_assumed_note}.` : "";
+    const { date_assumed_note: _note, ...clean } = o;
     const base = {
       order_key: o.order_key, channel: o.channel, external_id: o.external_id, sku: o.sku,
       title: o.title ?? "", buyer_name: o.buyer_name ?? "", sale_date: o.sale_date, gross: Number(o.gross) || 0,
@@ -517,7 +566,7 @@ export function planSync(
       }
       if (ph) {
         usedPlaceholders.set(phKey, used + 1);
-        const written = { ...o, order_key: ph.order_key };
+        const written = { ...clean, order_key: ph.order_key };
         if (ph.is_cancelled && !o.is_cancelled) {
           plan.skipped++;
           plan.details.push({ ...base, category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento." });
@@ -528,13 +577,13 @@ export function planSync(
         } else {
           plan.updated++;
           plan.toWrite.push(written);
-          plan.details.push({ ...base, category: "atualizada", reason: "Pré-cadastro manual atualizado com os dados completos da plataforma." });
+          plan.details.push({ ...base, category: "atualizada", reason: `Pré-cadastro manual atualizado com os dados completos da plataforma.${assumedSuffix}` });
         }
         continue;
       }
       plan.created++;
-      plan.toWrite.push(o);
-      plan.details.push({ ...base, category: "nova", reason: "Venda nova — não existia no banco." });
+      plan.toWrite.push(clean);
+      plan.details.push({ ...base, category: "nova", reason: `Venda nova — não existia no banco.${assumedSuffix}` });
       continue;
     }
     if (e.is_cancelled && !o.is_cancelled) {
@@ -544,7 +593,7 @@ export function planSync(
     }
     if (!e.is_cancelled && o.is_cancelled) {
       plan.cancelled++;
-      plan.toWrite.push(o);
+      plan.toWrite.push(clean);
       plan.details.push({ ...base, category: "cancelamento", reason: `Status "${e.status || "Concluída"}" → "Cancelado"; estorno ${fmtBRL(Number(o.refunds) || 0)}.` });
       continue;
     }
@@ -554,8 +603,8 @@ export function planSync(
     if (Number(e.refunds) !== Number(o.refunds)) changes.push(`Estorno ${fmtBRL(Number(e.refunds))} → ${fmtBRL(Number(o.refunds))}`);
     if (changes.length) {
       plan.updated++;
-      plan.toWrite.push(o);
-      plan.details.push({ ...base, category: "atualizada", reason: `Mudou: ${changes.join("; ")}.` });
+      plan.toWrite.push(clean);
+      plan.details.push({ ...base, category: "atualizada", reason: `Mudou: ${changes.join("; ")}.${assumedSuffix}` });
       continue;
     }
     plan.skipped++;

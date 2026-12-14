@@ -48,6 +48,18 @@ describe("planilha interna", () => {
     const plan = planInternal(rows, []);
     expect(plan.inserts[0]).toMatchObject({ order_key: "manual|555|X|vol1", gross: 80, g3_cost: 30 });
   });
+  it("linha antiga cheia de campos vazios sobe igual com padrão vazio/zero", () => {
+    // Coisa velha não tem UF/cidade/cliente/documento/NF-e/Pedido G3/
+    // LANCE/custo/taxas: nada disso bloqueia, só data e ano blindado.
+    const { rows, rejected } = parseInternalRowsDetailed([H,
+      ["", "", "", "", "", "777", "02/11/2025", "", "", "", "", "", "", 120, "", "", "", "", "", "", "", "", "", ""]]);
+    expect(rejected).toHaveLength(0);
+    expect(rows[0]).toMatchObject({ external_id: "777", sku: "", state: "", city: "", buyer_name: "", document: "", gross: 120, platform_fees: 0, shipping_fees: 0, total_meters: 0 });
+    const plan = planInternal(rows, []);
+    expect(plan.inserts).toHaveLength(1);
+    expect(plan.inserts[0]).toMatchObject({ external_id: "777", state: "", city: "", buyer_name: "", gross: 120 });
+    for (const v of Object.values(plan.inserts[0]!)) expect(v).not.toBeUndefined();
+  });
   it("separa ID e data da célula VENDA usando a coluna Ano", () => {
     expect(splitSaleCell("#2000015826576379 #48410047384 2 nov 18:13 hs", 2024)).toEqual({ id: "2000015826576379", date: "2024-11-02T18:13:00-03:00" });
     const rows = parseInternalRows([["VENDA", "Ano", "SKU"], ["#2000015826576379 #48410047384 2 nov 18:13 hs", 2023, "A"]]);
@@ -121,25 +133,30 @@ describe("leitor de data por colunas separadas (Dia, Mês, Ano, Hora)", () => {
     const rows = parseInternalRows([H2, ["3", "2", "nov", "2025", "", "A"]]);
     expect(rows[0]).toMatchObject({ sale_date: "2025-11-02T00:00:00-03:00", hour_assumed_midnight: true });
   });
-  it("29/02 vale em ano bissexto e é rejeitado fora dele; 30/02 sempre rejeita", () => {
+  it("29/02 vale em ano bissexto; fora dele sobe com data assumida marcada", () => {
     expect(buildDateFromParts(29, 2, 2024, "10:00").ok).toBe(true);
     expect(buildDateFromParts(29, 2, 2025, "10:00")).toEqual({ ok: false, error: "Data inválida: 29/2/2025 não existe" });
     expect(buildDateFromParts(30, 2, 2024, "10:00").ok).toBe(false);
     const ok = parseInternalRows([H2, ["4", "29", "fev", "2024", "10:00", "A"]]);
     expect(ok[0]!.sale_date).toBe("2024-02-29T10:00:00-03:00");
-    const bad = parseInternalRowsDetailed([H2, ["5", "29", "fev", "2025", "10:00", "A"]]);
-    expect(bad.rows).toHaveLength(0);
-    expect(bad.rejected).toHaveLength(1);
-    expect(bad.rejected[0]!.reason).toContain("não existe");
+    const bad = parseInternalRowsDetailed([H2, ["5", "29", "fev", "2025", "10:00", "A"], ["55", "2", "nov", "2025", "10:00", "A"]]);
+    expect(bad.rejected).toEqual([]);
+    expect(bad.rows[0]!.sale_date).toBe("2025-01-01T00:00:00-03:00");
+    expect(bad.rows[0]!.date_assumed_note).toContain("Data assumida do ano da planilha (2025)");
   });
-  it("ano em branco ou com 2 dígitos rejeita a linha com motivo claro", () => {
+  it("ano em branco assume ano da planilha; ano de 2 dígitos é explícito", () => {
     expect(buildDateFromParts(2, "nov", "", "18:13")).toEqual({ ok: false, error: "Ano ausente ou inválido — a coluna Ano é obrigatória (4 dígitos)" });
     expect(buildDateFromParts(2, "nov", 25, "18:13").ok).toBe(false);
     const detailed = parseInternalRowsDetailed([H2,
       ["6", "2", "nov", "", "18:13", "A"],
-      ["7", "2", "nov", "2025", "18:13", "A"]]);
-    expect(detailed.rows.map((r) => r.external_id)).toEqual(["7"]);
-    expect(detailed.rejected).toEqual([{ external_id: "6", reason: "Ano ausente ou inválido — a coluna Ano é obrigatória (4 dígitos)" }]);
+      ["7", "2", "nov", "2025", "18:13", "A"],
+      ["8", "3", "nov", "25", "18:13", "A"]]);
+    expect(detailed.rejected).toEqual([]);
+    expect(detailed.rows.map((r) => r.external_id)).toEqual(["6", "7", "8"]);
+    expect(detailed.rows[0]!.sale_date).toBe("2025-11-02T00:00:00-03:00");
+    expect(detailed.rows[0]!.date_assumed_note).toContain("(2025)");
+    expect(detailed.rows[2]!.sale_date).toBe("2025-11-03T18:13:00-03:00");
+    expect(detailed.rows[2]!.date_assumed_note).toBeUndefined();
   });
   it("colunas separadas têm precedência sobre a data embutida na célula da venda", () => {
     // A célula traz 5 dez, mas as colunas dizem 2 nov 2025 18:13 — valem as colunas.
@@ -147,13 +164,14 @@ describe("leitor de data por colunas separadas (Dia, Mês, Ano, Hora)", () => {
     expect(rows[0]).toMatchObject({ external_id: "2000015826576379", sale_date: "2025-11-02T18:13:00-03:00" });
   });
   it("não confunde 'Dia' com 'DIA DA SEMANA'", () => {
-    // Sem coluna "Dia" exata, o modo de colunas separadas não dispara:
-    // "DIA DA SEMANA" não é lido como dia da venda e o texto do dia da
-    // semana nunca vira data — sem nenhuma data na linha, sale_date fica null.
+    // Sem coluna "Dia" exata, o modo de colunas separadas não dispara e
+    // o texto do dia da semana nunca vira dia/mês: só o nº da venda é
+    // obrigatório, então sobe com data assumida marcada para revisão.
     const detailed = parseInternalRowsDetailed([["ID DA VENDA", "DIA DA SEMANA", "SKU"], ["8", "segunda-feira", "A"]]);
-    expect(detailed.rows).toHaveLength(0);
-    expect(detailed.rejected[0]).toMatchObject({ external_id: "8" });
-    expect(detailed.rejected[0]!.reason).toContain("nenhuma data foi inventada");
+    expect(detailed.rejected).toEqual([]);
+    expect(detailed.rows).toHaveLength(1);
+    expect(detailed.rows[0]!.sale_date).toMatch(/-01-01T00:00:00-03:00$/);
+    expect(detailed.rows[0]!.date_assumed_note).toContain("Data assumida");
   });
 });
 
@@ -492,10 +510,23 @@ describe("separador de data e serial do Excel na Hora (FECHAMENTO 2025)", () => 
     expect(rows[0]).toMatchObject({ sale_date: "2025-11-02T00:00:00-03:00", hour_assumed_midnight: true, gross: 100 });
     expect(rows[0]!.separator).toBeUndefined();
   });
-  it("venda de verdade com data inválida continua rejeitada", () => {
-    const detailed = parseInternalRowsDetailed([HS, ["900003", "30", "fev", "2025", 45937, "A", "Ana", 100]]);
-    expect(detailed.rows).toHaveLength(0);
-    expect(detailed.rejected).toHaveLength(1);
-    expect(detailed.rejected[0]!.reason).toContain("não existe");
+  it("venda de verdade com data inválida sobe assumida e marcada no relatório", () => {
+    const detailed = parseInternalRowsDetailed([HS,
+      ["900003", "30", "fev", "2025", 45937, "A", "Ana", 100],
+      ["900004", "2", "nov", "2025", "18:13", "A", "Ana", 100]]);
+    expect(detailed.rejected).toEqual([]);
+    expect(detailed.rows[0]!.sale_date).toBe("2025-01-01T00:00:00-03:00");
+    const plan = planInternal(detailed.rows, []);
+    expect(plan.inserts).toHaveLength(2);
+    expect(plan.details[0]!.reason).toContain("Data assumida do ano da planilha (2025) — revisar");
+  });
+  it("data assumida em ano blindado cai na blindagem, não grava", () => {
+    const detailed = parseInternalRowsDetailed([HS,
+      ["900005", "", "", "", "", "A", "Ana", 100],
+      ["900006", "2", "nov", "2024", "18:13", "A", "Ana", 100]]);
+    expect(detailed.rows[0]!.sale_date).toBe("2024-01-01T00:00:00-03:00");
+    const plan = planInternal(detailed.rows, []);
+    expect(plan.inserts).toHaveLength(0);
+    expect(plan.details.every((d) => d.category === "ignorada" && d.reason.includes("blindado"))).toBe(true);
   });
 });
