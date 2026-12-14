@@ -1,47 +1,45 @@
-import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
-import { BR_PATHS, BR_STATES, MAP_H, MAP_W, project } from "@/lib/br-geo";
-import { normCity, type Order } from "@/lib/finance";
-import { shadedStates } from "@/lib/sales-geography";
+import { BR_PATHS, BR_STATES } from "@/lib/br-geo";
+import type { DashboardRegion } from "@/lib/dashboard-aggregates";
 
-export function BrazilMap({ orders }: { orders: Order[] }) {
-  const { data: cities } = useQuery({
-    queryKey: ["br-cities"],
-    queryFn: async () => (await fetch("/br-cities.json")).json() as Promise<Record<string, [number, number]>>,
-    staleTime: Infinity,
-  });
-  const stateOnly = useMemo(() => shadedStates(orders, cities), [orders, cities]);
-  const maxSt = Math.max(1, ...stateOnly.values());
-  const pins = useMemo(() => {
-    const m = new Map<string, { name: string; count: number; lat: number; lng: number }>();
-    if (!cities) return [];
-    for (const o of orders) {
-      if (o.is_cancelled || !o.state) continue;
-      const key = `${o.state}|${normCity(o.city)}`;
-      const st = BR_STATES[o.state];
-      const c = cities[key];
-      if (!c || !st) continue;
-      const e = m.get(key) ?? { name: `${o.city || "?"} - ${o.state}`, count: 0, lat: c[0], lng: c[1] };
-      e.count++;
-      m.set(key, e);
-    }
-    return [...m.values()];
-  }, [orders, cities]);
-  const max = Math.max(1, ...pins.map((p) => p.count));
+/**
+ * Mapa do Brasil sozinho no quadrante: preenchimento laranja por região
+ * (intensidade pelo bruto da região). Com uma região selecionada, as
+ * outras somem do preenchimento mas a borda do mapa inteiro fica em
+ * cinza claro. Clicar numa região seleciona; clicar de novo restaura.
+ */
+export function BrazilMap({
+  regionGross,
+  selectedRegion,
+  onSelectRegion,
+}: {
+  regionGross: Record<string, number>;
+  selectedRegion: DashboardRegion | null;
+  onSelectRegion: (region: DashboardRegion) => void;
+}) {
+  const max = Math.max(1, ...Object.values(regionGross));
   return (
-    <svg aria-label="Mapa de cidades e regiões compradoras" viewBox={`40 20 ${MAP_W - 60} ${MAP_H - 20}`} className="h-full w-full">
-      {Object.entries(BR_PATHS).map(([uf, d]) => (
-        <path key={uf} data-state={uf} d={d} className={stateOnly.has(uf) ? "fill-primary stroke-border" : "fill-muted stroke-border"}
-          fillOpacity={stateOnly.has(uf) ? 0.2 + 0.5 * ((stateOnly.get(uf) ?? 0) / maxSt) : undefined} strokeWidth={0.8}>
-          {stateOnly.has(uf) && <title>{`${BR_STATES[uf]?.name ?? uf}: ${stateOnly.get(uf)} venda(s) sem cidade`}</title>}
-        </path>
-      ))}
-      {pins.map((p) => {
-        const [x, y] = project(p.lng, p.lat);
+    <svg aria-label="Mapa de vendas por região" viewBox="-10 0 644 606" className="h-full w-full" preserveAspectRatio="xMidYMid meet">
+      {Object.entries(BR_PATHS).map(([uf, d]) => {
+        const region = BR_STATES[uf]?.region as DashboardRegion | undefined;
+        const hidden = !!selectedRegion && region !== selectedRegion;
+        const gross = region ? (regionGross[region] ?? 0) : 0;
         return (
-          <circle key={p.name} cx={x} cy={y} r={2.5 + (p.count / max) * 7} className="fill-primary/60 stroke-primary" strokeWidth={0.6}>
-            <title>{`${p.name}: ${p.count} venda(s)`}</title>
-          </circle>
+          <path
+            key={uf}
+            data-state={uf}
+            data-region={region}
+            d={d}
+            role="button"
+            aria-label={region ? `Selecionar região ${region}` : uf}
+            onClick={() => region && onSelectRegion(region)}
+            className="cursor-pointer"
+            fill="#f97316"
+            fillOpacity={hidden ? 0 : 0.18 + 0.72 * (gross / max)}
+            stroke={hidden ? "#d4d4d8" : selectedRegion && region === selectedRegion ? "#9a3412" : "#ffffff"}
+            strokeWidth={selectedRegion && region === selectedRegion ? 1.6 : 0.8}
+          >
+            <title>{`${BR_STATES[uf]?.name ?? uf}${region ? ` — ${region}` : ""}`}</title>
+          </path>
         );
       })}
     </svg>

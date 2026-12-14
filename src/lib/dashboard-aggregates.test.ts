@@ -1,0 +1,107 @@
+import { describe, expect, it } from "vitest";
+import type { Order } from "./finance";
+import {
+  customerSplit,
+  dailyGross,
+  dayTypeRows,
+  filterOrdersByRegion,
+  monthlyGross,
+  organicSplit,
+  platformSplit,
+  regionOfOrder,
+  regionTotals,
+  repeatSplit,
+  stockSplit,
+  topClients,
+  topSkus,
+  weekdayFlow,
+} from "./dashboard-aggregates";
+
+const o = (p: Partial<Order>): Order => ({
+  id: "x", order_key: "mercadolivre|1|A|vol1", channel: "mercadolivre", external_id: "1",
+  sale_date: "2024-11-04T10:00:00-03:00", status: "", is_cancelled: false,
+  sku: "A", title: "", quantity: 1, gross: 0, platform_fees: 0, shipping_fees: 0, reverse_shipping: 0, other_fees: 0,
+  bonuses: 0, refunds: 0, is_ad_sale: false, buyer_name: "", document: "", doc_type: "", city: "", state: "", cep: "",
+  notes: "", created_at: "", updated_at: "", invoice_number: "", cancel_invoice_number: "", internal_order_id: "",
+  import_position: 1, total_meters: 0, g3_unit_cost: null, g3_cost: null, stock_source: "ccabos",
+  is_repeat_customer: false, discounts: 0, purpose: "", ...p,
+});
+
+describe("dashboard aggregates", () => {
+  it("resolve região por UF e por destino só com região", () => {
+    expect(regionOfOrder(o({ state: "SP" }))).toBe("Sudeste");
+    expect(regionOfOrder(o({ state: "Sudeste" }))).toBe("Sudeste");
+    expect(regionOfOrder(o({ state: "", city: "Nordeste" }))).toBe("Nordeste");
+    expect(regionOfOrder(o({ state: "XX" }))).toBeNull();
+  });
+
+  it("regiões somam bruto e cancelamentos do DRE, incluindo canceladas e N/I", () => {
+    const orders = [
+      o({ external_id: "1", state: "SP", gross: 450, refunds: 450, is_cancelled: true }),
+      o({ external_id: "1", order_key: "mercadolivre|1|A|vol2", state: "SP", gross: 450, is_cancelled: true }),
+      o({ external_id: "2", state: "BA", gross: 100 }),
+      o({ external_id: "3", state: "", gross: 50, refunds: 10 }),
+    ];
+    const totals = regionTotals(orders);
+    expect(totals.reduce((s, r) => s + r.gross, 0)).toBe(1050);
+    expect(totals.reduce((s, r) => s + r.refunds, 0)).toBe(460);
+    expect(totals.find((r) => r.region === "Sudeste")).toMatchObject({ gross: 900, refunds: 450 });
+    expect(totals.find((r) => r.region === "N/I")).toMatchObject({ gross: 50, refunds: 10 });
+    expect(filterOrdersByRegion(orders, "Sudeste")).toHaveLength(2);
+    expect(filterOrdersByRegion(orders, null)).toHaveLength(4);
+  });
+
+  it("fluxo mensal é só faturamento do ano, com canceladas", () => {
+    const months = monthlyGross([
+      o({ sale_date: "2024-01-10T10:00:00-03:00", gross: 100 }),
+      o({ sale_date: "2024-01-20T10:00:00-03:00", gross: 50, is_cancelled: true, refunds: 50 }),
+      o({ sale_date: "2023-01-10T10:00:00-03:00", gross: 999 }),
+    ], "2024");
+    expect(months[0]).toBe(150);
+    expect(months.reduce((a, b) => a + b, 0)).toBe(150);
+  });
+
+  it("fluxo diário da Prévia do Mês só tem dias e números do mês escolhido", () => {
+    const days = dailyGross([
+      o({ sale_date: "2024-02-01T10:00:00-03:00", gross: 100 }),
+      o({ sale_date: "2024-02-29T10:00:00-03:00", gross: 50, is_cancelled: true, refunds: 50 }),
+      o({ sale_date: "2024-03-01T10:00:00-03:00", gross: 999 }),
+    ], "2024-02");
+    expect(days).toHaveLength(29);
+    expect(days[0]).toBe(100);
+    expect(days[28]).toBe(50);
+    expect(days.reduce((a, b) => a + b, 0)).toBe(150);
+  });
+
+  it("splits contam vendas distintas e plataforma esconde Manual", () => {
+    const orders = [
+      o({ external_id: "1", gross: 100, doc_type: "CNPJ", document: "1", buyer_name: "Empresa" }),
+      o({ external_id: "1", order_key: "mercadolivre|1|A|vol2", gross: 50, doc_type: "CNPJ", document: "1", buyer_name: "Empresa" }),
+      o({ external_id: "2", channel: "shopee", order_key: "shopee|2|A|vol1", gross: 30, buyer_name: "Ana", is_ad_sale: true, stock_source: "full", is_repeat_customer: true }),
+      o({ external_id: "3", channel: "manual", order_key: "manual|3|A|vol1", gross: 20, buyer_name: "Beto" }),
+    ];
+    expect(customerSplit(orders)).toEqual([
+      expect.objectContaining({ label: "Consumidor final", value: 50, sales: 2, clients: 2 }),
+      expect.objectContaining({ label: "CNPJ", value: 150, sales: 1, clients: 1 }),
+    ]);
+    expect(platformSplit(orders).map((x) => [x.label, x.value])).toEqual([["Mercado Livre", 150], ["Shopee", 30]]);
+    expect(stockSplit(orders).map((x) => x.value)).toEqual([170, 30]);
+    expect(organicSplit(orders).map((x) => x.value)).toEqual([170, 30]);
+    expect(repeatSplit(orders).map((x) => [x.value, x.sales])).toEqual([[170, 2], [30, 1]]);
+  });
+
+  it("dia da semana conta 1 por venda; tipo de dia e tops só não canceladas", () => {
+    const orders = [
+      // 2024-11-04 é segunda-feira; dois pacotes da mesma venda contam 1 pedido.
+      o({ external_id: "1", gross: 100, quantity: 2, buyer_name: "Ana" }),
+      o({ external_id: "1", order_key: "mercadolivre|1|A|vol2", gross: 50, quantity: 1, buyer_name: "Ana" }),
+      o({ external_id: "2", sale_date: "2024-11-03T10:00:00-03:00", gross: 70, buyer_name: "Beto" }),
+      o({ external_id: "3", gross: 999, is_cancelled: true, refunds: 999, buyer_name: "Ana" }),
+    ];
+    expect(weekdayFlow(orders)).toEqual([2, 0, 0, 0, 0, 0, 1]);
+    expect(dayTypeRows(orders).find((r) => r.label === "Útil")).toMatchObject({ sales: 2, gross: 150 });
+    expect(dayTypeRows(orders).find((r) => r.label === "Fim de semana")).toMatchObject({ sales: 1, gross: 70 });
+    expect(topSkus(orders)[0]).toMatchObject({ sku: "A", qty: 4, gross: 220 });
+    expect(topClients(orders)[0]).toMatchObject({ name: "Ana", sales: 1, gross: 150 });
+  });
+});
