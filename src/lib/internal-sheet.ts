@@ -244,6 +244,12 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       total_meters: r.total_meters, g3_cost: r.g3_cost, ...(r.g3_unit_cost != null ? { g3_unit_cost: r.g3_unit_cost } : {}), stock_source: r.stock_source, is_repeat_customer: r.is_repeat_customer, purpose: r.purpose,
       ...(r.is_ad_sale !== null ? { is_ad_sale: r.is_ad_sale } : {}),
     };
+    // Cancelamento: a linha de cancelamento não toca no custo nem na
+    // metragem da linha integrada — só status, estorno, NF-e e Pedido G3.
+    // O upsert aplica TODOS os campos do update, então espalhar `extra`
+    // aqui zeraria o TOTAL G3 da venda (a linha de cancelamento traz 0)
+    // e desfaria o fechamento "jeito da planilha" na próxima importação.
+    const { g3_cost: _custoDaLinhaDeCancelamento, g3_unit_cost: _metroDaLinhaDeCancelamento, total_meters: _metragemDaLinhaDeCancelamento, ...cancelExtra } = extra;
     // Pacote adicional desta venda: registra em insertedBySale para a
     // linha de cancelamento cancelar o que foi criado nesta leva.
     const pushExtraPackage = (channel: string, vol: number): string => {
@@ -254,6 +260,29 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         gross: r.gross, platform_fees: r.platform_fees, shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,
         bonuses: r.bonuses, refunds: r.refunds, discounts: r.discounts,
         buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...extra, is_ad_sale: !!r.is_ad_sale,
+      };
+      inserts.push(ins);
+      const saleKey = `${channel}|${r.external_id}`;
+      insertedBySale.set(saleKey, [...(insertedBySale.get(saleKey) ?? []), ins]);
+      return key;
+    };
+    // Linha de cancelamento da planilha: a planilha soma o bruto dela
+    // (2ª linha da venda) e o custo da linha integrada. Por isso o
+    // cancelamento registra uma linha própria (vol N+1, cancelada, sem
+    // estorno e sem custo), além de cancelar os pacotes. Sem ela, o
+    // fechamento ficaria abaixo do total da planilha.
+    const pushCancellationLine = (channel: string, sku: string, saleDate: string): string => {
+      const vol = extraVol(channel, r.external_id, sku);
+      const key = orderKeyWithVolume(channel, r.external_id, sku, vol);
+      const ins: OrderInput = {
+        order_key: key, channel, external_id: r.external_id, sale_date: saleDate,
+        status: r.status || "Cancelado", is_cancelled: true, sku, title: "", quantity: r.quantity,
+        gross: r.gross, platform_fees: 0, shipping_fees: 0, reverse_shipping: 0, other_fees: 0,
+        bonuses: 0, refunds: 0, discounts: 0,
+        buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "",
+        invoice_number: r.invoice_number, cancel_invoice_number: r.cancel_invoice_number, internal_order_id: r.internal_order_id,
+        total_meters: 0, g3_cost: 0, stock_source: r.stock_source, is_repeat_customer: r.is_repeat_customer, purpose: r.purpose,
+        is_ad_sale: !!r.is_ad_sale,
       };
       inserts.push(ins);
       const saleKey = `${channel}|${r.external_id}`;
@@ -276,7 +305,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       for (const cand of toCancel) {
         const refunds = r.refunds || Number(cand.gross);
         updates.push({
-          order_key: cand.order_key, channel: cand.channel, external_id: cand.external_id, ...extra, is_cancelled: true,
+          order_key: cand.order_key, channel: cand.channel, external_id: cand.external_id, ...cancelExtra, is_cancelled: true,
           ...(r.sale_date ? { sale_date: r.sale_date } : {}),
           ...(r.state ? { state: r.state } : {}),
           ...(r.city ? { city: r.city } : {}),
@@ -284,6 +313,8 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         });
         cancelled++;
       }
+      // A linha de cancelamento conta no fechamento (bruto da 2ª linha).
+      pushCancellationLine(e.channel, e.sku, r.sale_date ?? new Date().toISOString());
       details.push({ ...base(r, e.order_key), category: "cancelada", reason: `Status "${e.status || "Concluída"}" → "Cancelado" em ${toCancel.length} pacote(s); estorno ${fmtBRL(toCancel.reduce((s, x) => s + (r.refunds || Number(x.gross)), 0))}.`, row: r });
       continue;
     }
@@ -377,7 +408,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         cancelled++;
         const refunds = r.refunds || Number(e.gross);
         updates.push({
-          order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...extra, is_cancelled: true,
+          order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...cancelExtra, is_cancelled: true,
           ...(r.sale_date ? { sale_date: r.sale_date } : {}),
           ...(r.state ? { state: r.state } : {}),
           ...(r.city ? { city: r.city } : {}),
@@ -415,9 +446,15 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     } else {
       // Linha de cancelamento de uma venda criada nesta mesma importação
       // (a 1ª linha, integrada, acabou de entrar): cancela os pacotes
-      // que acabaram de ser criados — com o estorno e sem os custos —
-      // em vez de virar um pacote novo cancelado ao lado da venda ativa.
+      // que acabaram de ser criados — com o estorno, mantendo o custo
+      // da linha integrada (jeito da planilha) — e registra a linha de
+      // cancelamento como pacote cancelado à parte, porque a planilha
+      // soma o bruto dela no fechamento.
       if (r.is_cancelled) {
+        if (cancelledSales.has(r.external_id)) {
+          details.push({ ...base(r, ""), category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento.", row: r });
+          continue;
+        }
         const saleKey = `${r.channel ?? "manual"}|${r.external_id}`;
         let created = (insertedBySale.get(saleKey) ?? []).filter((x) => !x.is_cancelled);
         if (!created.length) {
@@ -435,13 +472,15 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
             ins.is_cancelled = true;
             ins.status = r.status || "Cancelado";
             ins.refunds = r.refunds || Number(ins.gross);
-            ins.total_meters = r.total_meters;
-            ins.g3_cost = r.g3_cost;
-            if (r.g3_unit_cost != null) ins.g3_unit_cost = r.g3_unit_cost;
+            // O custo e a metragem da linha integrada continuam contando
+            // no fechamento (jeito da planilha) — a linha de cancelamento
+            // não os zera.
             ins.invoice_number = r.invoice_number;
             ins.cancel_invoice_number = r.cancel_invoice_number;
             ins.internal_order_id = r.internal_order_id;
           }
+          // A linha de cancelamento conta no fechamento (bruto da 2ª linha).
+          pushCancellationLine(created[0]!.channel, created[0]!.sku, created[0]!.sale_date);
           cancelled += created.length;
           details.push({ ...base(r, created[0]!.order_key), category: "cancelada", reason: `Status "Concluída" → "Cancelado" em ${created.length} pacote(s); estorno ${fmtBRL(created.reduce((s, x) => s + (r.refunds || Number(x.gross)), 0))}.`, row: r });
           continue;

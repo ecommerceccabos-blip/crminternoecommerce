@@ -3,9 +3,7 @@
 Crie um sistema interno de Gestão Financeira, Pedidos e BI para e-commerce (Mercado Livre, Shopee e Vendas Manuais) com banco de dados no Lovable Cloud e foco na robustez da estrutura, conciliação e cálculos de lucro real (Custo G3). Adote um visual direto, minimalista e limpo (sem desperdício de tokens com animações decorativas), priorizando tabelas, parsers confiáveis e lógica de negócio.
 
 1. Autenticação e Acesso:
-- Login inicial com as credenciais fixas:
-  * Usuário/Login: loja ccabos
-  * Senha: kecommerce
+- Conta de login criada no Supabase Auth (não versionar usuário/senha no repositório).
 - Manter sessão ativa no navegador após login.
 
 2. Motor de Importação e Sincronização Inteligente (Anti-duplicação):

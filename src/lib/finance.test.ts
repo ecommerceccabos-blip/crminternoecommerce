@@ -20,10 +20,38 @@ describe("DRE", () => {
     expect(d.gross).toBe(150);
     expect(d.net).toBe(100);
     expect(d.deductions).toBe(33);
-    expect(d.cmv).toBe(40); // cancelled line has no CMV
+    expect(d.cmv).toBe(40); // cancelled line without recorded cost has no CMV
     expect(d.profit).toBe(100 - 33 + 5 - 40);
     expect(d.salesCount).toBe(2);
     expect(d.ticket).toBe(75);
+  });
+  it("venda cancelada com TOTAL G3 registrado conta o custo (jeito da planilha); sem custo, vale 0", () => {
+    const d = computeDre(
+      [o({ external_id: "1", gross: 450, refunds: 450, is_cancelled: true, g3_cost: 345 }),
+       o({ external_id: "1", gross: 450, is_cancelled: true, g3_cost: 0 }),
+       o({ external_id: "2", gross: 50, refunds: 50, is_cancelled: true })],
+      { A: 20 },
+    );
+    expect(d.gross).toBe(950);
+    expect(d.refunds).toBe(500);
+    expect(d.cmv).toBe(345); // 345 da integrada cancelada + 0 da linha de cancelamento + 0 da sem custo
+    expect(d.salesCount).toBe(2);
+  });
+  it("as 3 vendas canceladas de 2024: custo + bruto da linha de cancelamento tiram 6.195,50 da gordura", () => {
+    const cancelled = (id: string, gross: number, cost: number) => [
+      o({ external_id: id, gross, refunds: gross, is_cancelled: true, g3_cost: cost }),
+      o({ external_id: id, gross, refunds: 0, is_cancelled: true, g3_cost: 0 }),
+    ];
+    const d = computeDre([
+      ...cancelled("2000009992274496", 450, 345),
+      ...cancelled("2000006673513003", 408.5, 305),
+      ...cancelled("20000069931041909", 186, 6590),
+    ], {});
+    expect(d.gross).toBe(2089);
+    expect(d.refunds).toBe(1044.5);
+    expect(d.cmv).toBe(7240);
+    expect(d.profit).toBe(-6195.5);
+    expect(d.salesCount).toBe(3);
   });
 });
 

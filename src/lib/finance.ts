@@ -17,10 +17,10 @@ export function lineDeductions(o: Pick<Order, "platform_fees" | "shipping_fees" 
   return Number(o.platform_fees) + Number(o.shipping_fees) + Number(o.reverse_shipping) + Number(o.other_fees) + Number(o.discounts ?? 0);
 }
 
-/** Custo G3 (CMV) of a line: cancelled lines have no merchandise cost; TOTAL G3 from the internal sheet wins over the SKU table. */
+/** Custo G3 (CMV) de uma linha: a planilha interna conta o custo da venda mesmo quando ela foi cancelada (o cabo já foi cortado) — o TOTAL G3 da linha integrada vale, e a linha de cancelamento não zera o custo. TOTAL G3 da planilha vence a tabela de SKU. Sem custo registrado na linha, a cancelada não cai na tabela de SKU (custo 0). */
 export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { g3_cost?: number | null }, costs: CostMap) {
-  if (o.is_cancelled) return 0;
   if (o.g3_cost != null) return Number(o.g3_cost);
+  if (o.is_cancelled) return 0;
   return Number(o.quantity) * (costs[o.sku] ?? 0);
 }
 
