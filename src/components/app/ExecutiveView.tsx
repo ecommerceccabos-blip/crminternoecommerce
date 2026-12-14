@@ -339,7 +339,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       )}
 
       {/* Etapa 1: mapa sozinho + vendas/cancelamentos estreitos, mesma altura. */}
-      <div className="grid items-stretch gap-3.5 lg:sticky lg:top-[150px] lg:z-20 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,0.8fr)] lg:bg-background lg:pb-3">
+      <div className="grid items-stretch gap-3.5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,0.8fr)]">
         <Panel title="Mapa">
           <div className="h-[330px]">
             <BrazilMap regionGross={regionGross} selectedRegion={selectedRegion} onSelectRegion={toggleRegion} />
