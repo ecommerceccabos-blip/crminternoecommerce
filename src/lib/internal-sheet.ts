@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import { dedupeOrderWrites, docType, fmtBRL, orderKeyWithVolume, saleIdentitySegment, volumeOfOrderKey, type OrderInput } from "./finance";
-import { buildDateFromParts, isCancelledStatus, num, parseDate, parsePtDate, toUF } from "./parsers";
+import { buildDateFromParts, dateRejectionReason, isCancelledStatus, num, parseDate, parsePtDate, toUF } from "./parsers";
 import { regionStates } from "./sales-geography";
 
 /** One line of the Ccabos internal control sheet (complemento). */
@@ -117,6 +117,20 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
       const cell = splitSaleCell(at(r, c.id), at(r, c.year));
       const dateRaw = at(r, c.date) ?? at(r, c.month);
       saleDate = cell.date ?? (dateRaw !== undefined && str(dateRaw) ? parseDate(dateRaw) : null);
+      // Sem data válida e com ano, a linha é rejeitada — nunca ganha a
+      // data de hoje. Exceção: o complemento compacto (só metragem e
+      // Pedido G3), que só atualiza uma venda que já existe no banco e
+      // já tem a data dela; se ele precisar criar pacote, planInternal
+      // usa a data da venda existente ou ignora a linha.
+      if (!saleDate && !compact) {
+        rejected.push({
+          external_id: id,
+          reason: dateRaw !== undefined && str(dateRaw)
+            ? dateRejectionReason(dateRaw)
+            : "Data da venda ausente ou sem ano na célula VENDA — linha rejeitada; nenhuma data foi inventada.",
+        });
+        continue;
+      }
     }
     const status = str(at(r, c.status));
     const nfd = str(at(r, c.nfd));
@@ -168,7 +182,7 @@ export function parseInternalWithRejections(buf: ArrayBuffer): { rows: InternalR
   return { rows: [], rejected: [] };
 }
 
-export type Existing = { order_key: string; external_id: string; sku: string; channel: string; is_cancelled: boolean; status: string; refunds: number; gross: number; buyer_name?: string; document?: string };
+export type Existing = { order_key: string; external_id: string; sku: string; channel: string; is_cancelled: boolean; status: string; refunds: number; gross: number; buyer_name?: string; document?: string; sale_date?: string | null };
 
 /** Categoria de UMA linha da planilha interna no relatório de importação.
  *  As categorias são disjuntas e somam o total de linhas da planilha:
@@ -321,10 +335,12 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     const { g3_cost: _custoDaLinhaDeCancelamento, g3_unit_cost: _metroDaLinhaDeCancelamento, total_meters: _metragemDaLinhaDeCancelamento, ...cancelExtra } = extra;
     // Pacote adicional desta venda: registra em insertedBySale para a
     // linha de cancelamento cancelar o que foi criado nesta leva.
-    const pushExtraPackage = (channel: string, vol: number): string => {
+    const pushExtraPackage = (channel: string, vol: number, fallbackDate?: string | null): string | null => {
+      const saleDate = r.sale_date ?? fallbackDate ?? null;
+      if (!saleDate) return null;
       const key = orderKeyWithVolume(channel, identity.segment, r.sku, vol);
       const ins: OrderInput = {
-        order_key: key, channel, external_id: r.external_id, sale_date: r.sale_date ?? new Date().toISOString(),
+        order_key: key, channel, external_id: r.external_id, sale_date: saleDate,
         status: r.status || "Concluída", is_cancelled: false, sku: r.sku, title: "", quantity: r.quantity,
         gross: r.gross, platform_fees: r.platform_fees, shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,
         bonuses: r.bonuses, refunds: r.refunds, discounts: r.discounts,
@@ -381,7 +397,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         cancelled++;
       }
       // A linha de cancelamento conta no fechamento (bruto da 2ª linha).
-      pushCancellationLine(e.channel, e.sku, r.sale_date ?? new Date().toISOString());
+      if (r.sale_date ?? e.sale_date) pushCancellationLine(e.channel, e.sku, (r.sale_date ?? e.sale_date)!);
       details.push({ ...base(r, e.order_key), category: "cancelada", reason: `Status "${e.status || "Concluída"}" → "Cancelado" em ${toCancel.length} pacote(s); estorno ${fmtBRL(toCancel.reduce((s, x) => s + (r.refunds || Number(x.gross)), 0))}.`, row: r });
       continue;
     }
@@ -399,7 +415,11 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         // continua complementando.
         if (diffs.length > 0 && (r.gross > 0 || r.buyer_name || r.status)) {
           const vol = extraVol(e.channel, identity.segment, r.sku);
-          const key = pushExtraPackage(e.channel, vol);
+          const key = pushExtraPackage(e.channel, vol, e.sale_date);
+          if (!key) {
+            details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Data da venda ausente ou inválida — pacote não criado e nenhuma data foi inventada.", row: r });
+            continue;
+          }
           details.push({ ...base(r, key), category: "inserida", reason: `Pacote ${vol} adicional da mesma venda — difere em: ${diffs.join(", ")}.` });
           continue;
         }
@@ -447,7 +467,11 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         processedByBase.set(baseKey, idx + 1);
         if (idx >= pkgList.length) {
           const vol = idx + 1;
-          const key = pushExtraPackage(r.channel ?? e.channel, vol);
+          const key = pushExtraPackage(r.channel ?? e.channel, vol, e.sale_date);
+          if (!key) {
+            details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Data da venda ausente ou inválida — pacote não criado e nenhuma data foi inventada.", row: r });
+            continue;
+          }
           details.push({ ...base(r, key), category: "inserida", reason: `Pacote ${vol} adicional da mesma venda — mesma NF-e e Pedido G3, criado em vez de descartado.` });
           continue;
         }
@@ -461,7 +485,11 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         if (diffs.length > 0) {
           const channel = r.channel ?? e.channel;
           const vol = extraVol(channel, identity.segment, r.sku);
-          const key = pushExtraPackage(channel, vol);
+          const key = pushExtraPackage(channel, vol, e.sale_date);
+          if (!key) {
+            details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Data da venda ausente ou inválida — pacote não criado e nenhuma data foi inventada.", row: r });
+            continue;
+          }
           details.push({ ...base(r, key), category: "inserida", reason: `Pacote ${vol} adicional da mesma venda — difere em: ${diffs.join(", ")}.` });
           continue;
         }
@@ -546,6 +574,10 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
           continue;
         }
       }
+      if (!r.sale_date) {
+        details.push({ ...base(r, ""), category: "ignorada", reason: "Data da venda ausente ou inválida — venda não criada e nenhuma data foi inventada.", row: r });
+        continue;
+      }
       const channel = identity.channel;
       const volBase = `${identity.key}|${r.sku}`;
       const vol = (insertVol.get(volBase) ?? 0) + 1;
@@ -555,10 +587,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       touchedRow.set(key, r);
       if (r.is_cancelled) cancelled++;
       const ins: OrderInput = {
-        // Legado: só cai aqui quando a planilha antiga não trouxe data nenhuma.
-        // Linhas das colunas Dia/Mês/Ano/Hora sempre chegam com sale_date
-        // definido — as sem ano/data válida foram rejeitadas em parseInternalRowsDetailed.
-        order_key: key, channel, external_id: r.external_id, sale_date: r.sale_date ?? new Date().toISOString(),
+        order_key: key, channel, external_id: r.external_id, sale_date: r.sale_date,
         status: r.status || "Concluída", is_cancelled: r.is_cancelled, sku: r.sku, title: "", quantity: r.quantity,
         gross: r.gross, platform_fees: r.platform_fees, shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,
         bonuses: r.bonuses, refunds: r.is_cancelled ? r.refunds || r.gross : r.refunds, discounts: r.discounts,
@@ -592,12 +621,17 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     if (d.category !== "cancelada" || !d.row) continue;
     if (writtenKeys.has(d.order_key)) continue;
     const r = d.row;
+    if (!r.sale_date) {
+      d.category = "ignorada";
+      d.reason = "Data da venda ausente ou inválida — cancelamento não registrado e nenhuma data foi inventada.";
+      continue;
+    }
     const channel = r.channel ?? "manual";
     const key = d.order_key || orderKeyWithVolume(channel, r.external_id, r.sku, 1);
     if (writtenKeys.has(key)) continue;
     inserts.push({
       order_key: key, channel, external_id: r.external_id,
-      sale_date: r.sale_date ?? new Date().toISOString(),
+      sale_date: r.sale_date,
       status: r.status || "Cancelado", is_cancelled: true, sku: r.sku, title: "",
       quantity: r.quantity, gross: r.gross, platform_fees: r.platform_fees,
       shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,

@@ -195,44 +195,91 @@ export function buildDateFromParts(day: unknown, month: unknown, year: unknown, 
   return { ok: true, iso: `${y}-${p(mo)}-${p(d)}T${p(parsed.hour)}:${p(parsed.minute)}:00-03:00`, hourAssumedMidnight: false };
 }
 
+const p = (n: number) => String(n).padStart(2, "0");
+
+/** Ano de 2 dígitos (dd/mm/aa): 00–49 = 2000–2049, 50–99 = 1950–1999. */
+function expandYear(y: number): number {
+  return y < 100 ? (y <= 49 ? 2000 + y : 1900 + y) : y;
+}
+
+/** ISO só quando dia/mês/ano existem de verdade e a hora é válida. */
+function validIso(year: number, month: number, day: number, hour = 0, minute = 0): string | null {
+  if (!Number.isInteger(year) || year < 1900 || year > 2100) return null;
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return null;
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  return `${year}-${p(month)}-${p(day)}T${p(hour)}:${p(minute)}:00-03:00`;
+}
+
 /**
  * Datas com mês por nome, com ou sem dia da semana e hora:
- * "sábado, 20 de janeiro de 2024", "30 jan 2024 20h58.", "2 nov 18:13 hs", "12 de novembro de 2026 10:59 hs."
+ * "sábado, 20 de janeiro de 2024", "30 jan 2024 20h58.", "12 de novembro de 2026 10:59 hs."
  * O dia da semana é ignorado (recalculado pela data). Ano ausente retorna
- * null — nunca usa o ano atual nem a data do servidor. Quem precisa de
- * data exata deve usar buildDateFromParts com as colunas Dia/Mês/Ano/Hora.
+ * null — nunca usa o ano atual nem a data do servidor. Ano de 2 dígitos
+ * segue a regra de expandYear (24 = 2024). Dia inexistente (30/02) e
+ * hora inválida também retornam null, sem "corrigir" para outro dia.
  */
 export function parsePtDate(v: unknown, year?: unknown): string | null {
   const s = String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-  const m = s.match(/(\d{1,2})\s*(?:de\s+)?([a-z]{3})[a-z]*\.?(?:[\s,/-]*(?:de\s+)?(\d{4}))?(?:\D+?(\d{1,2})\s*[:h]\s*(\d{2})?)?/);
+  const m = s.match(/(\d{1,2})\s*(?:de\s+)?([a-z]{3})[a-z]*\.?(?:[\s,/-]*(?:de\s+(\d{4}|\d{2})|(\d{4})))?(?:\D+?(\d{1,2})\s*[:h]\s*(\d{2})?)?/);
   const mon = m ? MON3[m[2]!] : undefined;
   if (!m || !mon) return null;
-  const yText = m[3] || String(year ?? "").match(/\d{4}/)?.[0];
+  const yText = m[3] || m[4] || String(year ?? "").match(/\d{4}/)?.[0];
   if (!yText) return null;
-  const y = Number(yText);
-  const hh = Math.min(23, +(m[4] ?? 0)), mm = Math.min(59, +(m[5] ?? 0));
-  return `${y}-${p(mon)}-${p(+m[1]!)}T${p(hh)}:${p(mm)}:00-03:00`;
+  return validIso(expandYear(Number(yText)), mon, Number(m[1]), Number(m[5] ?? 0), Number(m[6] ?? 0));
 }
 
-/** Accepts "12 de novembro de 2026 10:59 hs.", "2026-11-08 10:22", "08/11/2026 10:22" or an Excel serial. */
-export function parseDate(v: unknown): string {
+/**
+ * Lê a data de uma venda. Formatos aceitos, sempre com ano explícito:
+ * - serial do Excel (número; a fração é a hora) e objeto Date válido;
+ * - ISO "2026-11-08", "2026-11-08 10:22", "2026-11-08T10:22:00-03:00";
+ * - brasileiro "08/11/2026 10:22", "08-11-2026", "08.11.2026" e com ano
+ *   de 2 dígitos "08/11/24" (= 2024; ver expandYear);
+ * - mês por nome via parsePtDate ("12 de novembro de 2026 10:59 hs.").
+ * Data ausente, sem ano, inexistente (30/02) ou em formato não
+ * reconhecido retorna null. NUNCA devolve a data de hoje/servidor:
+ * quem chama rejeita a linha com o motivo de `dateRejectionReason`.
+ */
+export function parseDate(v: unknown): string | null {
+  if (v instanceof Date) {
+    if (Number.isNaN(v.getTime())) return null;
+    return validIso(v.getFullYear(), v.getMonth() + 1, v.getDate(), v.getHours(), v.getMinutes());
+  }
   if (typeof v === "number") {
-    const d = XLSX.SSF.parse_date_code(v);
-    return `${d.y}-${p(d.m)}-${p(d.d)}T${p(d.H)}:${p(d.M)}:00-03:00`;
+    // Serial do Excel: precisa ser uma data de verdade (>= 1 dia inteiro).
+    // Fração sozinha é só hora, sem dia/mês/ano — rejeita.
+    if (!Number.isFinite(v) || v < 1) return null;
+    try {
+      const d = XLSX.SSF.parse_date_code(v);
+      if (!d) return null;
+      return validIso(d.y, d.m, d.d, d.H, d.M);
+    } catch {
+      return null;
+    }
   }
   const s = str(v);
+  if (!s) return null;
   const pt = parsePtDate(s);
   if (pt) return pt;
-  let m = s.match(/(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
-  if (m) return `${m[1]}-${m[2]}-${m[3]}T${m[4] ?? "00"}:${m[5] ?? "00"}:00-03:00`;
-  m = s.match(/(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?/);
-  if (m) return `${m[3]}-${m[2]}-${m[1]}T${m[4] ?? "00"}:${m[5] ?? "00"}:00-03:00`;
-  // Legado, só para as planilhas das plataformas (Mercado Livre/Shopee):
-  // a planilha manual/interna não usa este fallback — lá, data sem ano é
-  // rejeitada por buildDateFromParts em vez de ganhar a data do servidor.
-  return new Date().toISOString();
+  let m = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?/);
+  if (m) return validIso(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0));
+  m = s.match(/(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?:\s+(?:às\s+)?(\d{1,2})[:h](\d{2})?)?/i);
+  if (m) return validIso(expandYear(Number(m[3])), Number(m[2]), Number(m[1]), Number(m[4] ?? 0), Number(m[5] ?? 0));
+  m = s.match(/(\d{4})\/(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (m) return validIso(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4] ?? 0), Number(m[5] ?? 0));
+  return null;
 }
-const p = (n: number) => String(n).padStart(2, "0");
+
+/** Motivo claro, em português, para a linha rejeitada por data. */
+export function dateRejectionReason(v: unknown): string {
+  const shown = v instanceof Date ? v.toString() : str(v);
+  if (!shown) return "Data da venda ausente — linha rejeitada; nenhuma data foi inventada.";
+  const hasYear = /(?:19|20)\d{2}/.test(shown) || /\d{1,2}[/.-]\d{1,2}[/.-]\d{2}\b/.test(shown) ||
+    /(?:jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-z]*\.?[\s,/-]*(?:de\s+)?\d{2}\b/i.test(shown) ||
+    (typeof v === "number" && v >= 1);
+  if (!hasYear) return `Data sem ano: "${shown}" — linha rejeitada; o ano é obrigatório e não foi assumido o ano atual.`;
+  return `Data inválida ou em formato não reconhecido: "${shown}" — linha rejeitada; nenhuma data foi inventada.`;
+}
+
 
 function indexer(header: unknown[]) {
   const h = header.map((x) => str(x).toLowerCase());
@@ -252,7 +299,14 @@ function sheetRows(buf: ArrayBuffer, name: string): unknown[][] {
   return XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" });
 }
 
-export function parseMercadoLivreRows(rows: unknown[][]): OrderInput[] {
+/** Linha de plataforma rejeitada por data: não entra na importação e
+ *  aparece no relatório com o motivo, em vez de ganhar a data de hoje. */
+export type RejectedPlatformRow = {
+  external_id: string; channel: string; sku: string; title: string;
+  buyer_name: string; gross: number; status: string; reason: string;
+};
+
+export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: OrderInput[]; rejected: RejectedPlatformRow[] } {
   const headerIdx = rows.findIndex((r) => str(r[0]) === "N.º de venda");
   const hi = headerIdx >= 0 ? headerIdx : 5;
   const ix = indexer(rows[hi] ?? []);
@@ -265,6 +319,7 @@ export function parseMercadoLivreRows(rows: unknown[][]): OrderInput[] {
     doc: ix("Tipo e número do documento"), city: ix("Cidade"), uf: ix("Estado", "last"), cep: ix("CEP"),
   };
   const out: OrderInput[] = [];
+  const rejected: RejectedPlatformRow[] = [];
   // Índice de volume: vendas com vários pacotes do mesmo SKU geram
   // chaves distintas (vol1, vol2, …) na ordem das linhas — sem isso,
   // planSync faria dedup por order_key e descartaria os demais pacotes.
@@ -280,12 +335,21 @@ export function parseMercadoLivreRows(rows: unknown[][]): OrderInput[] {
     if (cancelled && refunds === 0) refunds = gross;
     const document = (str(at(r, c.cpf)) || str(at(r, c.doc))).replace(/\D/g, "");
     const sku = str(at(r, c.sku));
+    const saleDate = parseDate(at(r, c.date));
+    if (!saleDate) {
+      rejected.push({
+        external_id: id, channel: "mercadolivre", sku, title: str(at(r, c.title)),
+        buyer_name: str(at(r, c.buyer)), gross, status: status || desc,
+        reason: dateRejectionReason(at(r, c.date)),
+      });
+      continue;
+    }
     const volBase = `mercadolivre|${id}|${sku}`;
     const vol = (volCounts.get(volBase) ?? 0) + 1;
     volCounts.set(volBase, vol);
     out.push({
       order_key: orderKeyWithVolume("mercadolivre", id, sku, vol), channel: "mercadolivre", external_id: id,
-      sale_date: parseDate(at(r, c.date)), status: status || desc, is_cancelled: cancelled,
+      sale_date: saleDate, status: status || desc, is_cancelled: cancelled,
       sku, title: str(at(r, c.title)), quantity: num(at(r, c.units)) || 1, gross,
       platform_fees: abs(at(r, c.fee)), shipping_fees: abs(at(r, c.ship)), reverse_shipping: 0,
       other_fees: abs(at(r, c.diff)), bonuses: num(at(r, c.bonus)), refunds,
@@ -294,10 +358,14 @@ export function parseMercadoLivreRows(rows: unknown[][]): OrderInput[] {
       cep: str(at(r, c.cep)).replace(/\D/g, ""),
     });
   }
-  return out;
+  return { rows: out, rejected };
 }
 
-export function parseShopeeRows(rows: unknown[][]): OrderInput[] {
+export function parseMercadoLivreRows(rows: unknown[][]): OrderInput[] {
+  return parseMercadoLivreRowsDetailed(rows).rows;
+}
+
+export function parseShopeeRowsDetailed(rows: unknown[][]): { rows: OrderInput[]; rejected: RejectedPlatformRow[] } {
   const ix = indexer(rows[0] ?? []);
   const c = {
     id: ix("ID do pedido"), date: ix("Data de criação do pedido"), status: ix("Status do pedido"),
@@ -309,6 +377,7 @@ export function parseShopeeRows(rows: unknown[][]): OrderInput[] {
   };
   const seen = new Set<string>();
   const out: OrderInput[] = [];
+  const rejected: RejectedPlatformRow[] = [];
   // Índice de volume por (pedido, SKU): pacotes repetidos do mesmo SKU
   // geram vol1, vol2, … em vez de colidir na order_key. Valores de nível
   // de pedido (gross, taxas) continuam só na primeira linha do pedido.
@@ -324,11 +393,20 @@ export function parseShopeeRows(rows: unknown[][]): OrderInput[] {
     const gross = first ? num(at(r, c.total)) : 0; // order-level values only on the first line
     const sku = str(at(r, c.sku)) || str(at(r, c.skuMain));
     const document = str(at(r, c.cpf)).replace(/\D/g, "");
+    const saleDate = parseDate(at(r, c.date));
+    if (!saleDate) {
+      rejected.push({
+        external_id: id, channel: "shopee", sku, title: str(at(r, c.title)),
+        buyer_name: str(at(r, c.name)), gross, status,
+        reason: dateRejectionReason(at(r, c.date)),
+      });
+      continue;
+    }
     const volBase = `shopee|${id}|${sku}`;
     const vol = (volCounts.get(volBase) ?? 0) + 1;
     volCounts.set(volBase, vol);
     out.push({
-      order_key: orderKeyWithVolume("shopee", id, sku, vol), channel: "shopee", external_id: id, sale_date: parseDate(at(r, c.date)),
+      order_key: orderKeyWithVolume("shopee", id, sku, vol), channel: "shopee", external_id: id, sale_date: saleDate,
       status: ret && cancelled ? `${status} / ${ret}` : status, is_cancelled: cancelled, sku,
       title: str(at(r, c.title)), quantity: num(at(r, c.qty)) || 1, gross,
       platform_fees: first ? abs(at(r, c.commission)) + abs(at(r, c.service)) + abs(at(r, c.trans)) : 0,
@@ -338,11 +416,18 @@ export function parseShopeeRows(rows: unknown[][]): OrderInput[] {
       city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))), cep: str(at(r, c.cep)).replace(/\D/g, ""),
     });
   }
-  return out;
+  return { rows: out, rejected };
+}
+
+export function parseShopeeRows(rows: unknown[][]): OrderInput[] {
+  return parseShopeeRowsDetailed(rows).rows;
 }
 
 export const parseMercadoLivre = (buf: ArrayBuffer) => parseMercadoLivreRows(sheetRows(buf, "Vendas BR"));
 export const parseShopee = (buf: ArrayBuffer) => parseShopeeRows(sheetRows(buf, "orders"));
+/** Como os parsers acima, mas devolve também as linhas rejeitadas por data. */
+export const parseMercadoLivreWithRejections = (buf: ArrayBuffer) => parseMercadoLivreRowsDetailed(sheetRows(buf, "Vendas BR"));
+export const parseShopeeWithRejections = (buf: ArrayBuffer) => parseShopeeRowsDetailed(sheetRows(buf, "orders"));
 
 /** Categoria de UMA linha da planilha no relatório de importação.
  *  As categorias nova/cancelamento/atualizada/ignorada são disjuntas e

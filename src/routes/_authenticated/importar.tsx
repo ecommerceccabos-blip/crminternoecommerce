@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { dedupeOrderWrites, docType, fmtBRL, fmtDate, orderKeyWithVolume } from "@/lib/finance";
-import { parseMercadoLivre, parseShopee, planSync, type PlaceholderRow, type SyncDetail } from "@/lib/parsers";
+import { parseMercadoLivreWithRejections, parseShopeeWithRejections, planSync, type PlaceholderRow, type RejectedPlatformRow, type SyncDetail } from "@/lib/parsers";
 import { volumeOfOrderKey } from "@/lib/finance";
 import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type InternalRow, type RejectedInternalRow } from "@/lib/internal-sheet";
 import { loadPendencias, persistPendencias } from "@/lib/pendencias";
@@ -61,10 +61,12 @@ function toReviewDetail(d: SyncDetail | InternalDetail, idx = 0): ReviewDetail {
 /** Linha rejeitada pelo leitor de data: não entrou na importação.
  *  A chave `rejeitada:<id>` só existe no relatório — ela marca a
  *  pendência, não é uma venda no banco. */
-function toRejectedDetail(r: RejectedInternalRow, idx = 0): ReviewDetail {
+function toRejectedDetail(r: RejectedInternalRow | RejectedPlatformRow, idx = 0): ReviewDetail {
+  const platform = r as RejectedPlatformRow;
   return {
-    order_key: `rejeitada:${r.external_id}`, channel: "manual", external_id: r.external_id, sku: "",
-    title: "", buyer_name: "", sale_date: null, gross: 0, status: "Rejeitada",
+    order_key: `rejeitada:${r.external_id}`, channel: platform.channel ?? "manual", external_id: r.external_id,
+    sku: platform.sku ?? "", title: platform.title ?? "", buyer_name: platform.buyer_name ?? "",
+    sale_date: null, gross: platform.gross ?? 0, status: "Rejeitada",
     category: "rejeitada", reason: r.reason, idx,
   };
 }
@@ -124,6 +126,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
     const sku = editForm.sku.trim();
     const gross = Number(editForm.gross.replace(/\./g, "").replace(",", "."));
     const meters = Number(editForm.meters.replace(",", "."));
+    if (!row.sale_date) { toast.error("Esta linha não tem data válida com ano — corrija a data na planilha e importe de novo; nenhuma data foi inventada."); return; }
     if (!sku) { toast.error("Informe o SKU."); return; }
     if (!Number.isFinite(gross) || gross < 0) { toast.error("Valor bruto inválido."); return; }
     if (editForm.meters !== "" && (!Number.isFinite(meters) || meters < 0)) { toast.error("LANCE inválido."); return; }
@@ -136,7 +139,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
       const { error: insertError } = await supabase.from("orders").insert({
         order_key: orderKeyWithVolume(channel, row.external_id, sku, vol),
         channel, external_id: row.external_id,
-        sale_date: row.sale_date ?? new Date().toISOString(),
+        sale_date: row.sale_date,
         status: row.is_cancelled ? "Cancelado" : (row.status || "Concluída"),
         is_cancelled: row.is_cancelled, sku, title: "", quantity: row.quantity,
         total_meters: editForm.meters === "" ? row.total_meters : meters,
@@ -188,7 +191,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
       const now = new Date().toISOString();
       if (!flagged) {
         map[orderKey] = {
-          order_key: orderKey, external_id: detail.external_id, channel: "manual", sku: "",
+          order_key: orderKey, external_id: detail.external_id, channel: detail.channel, sku: detail.sku,
           title: "", buyer_name: "", sale_date: null, gross: 0, status: "Rejeitada",
           packages: 1, note: detail.reason, resolved: false, createdAt: map[orderKey]?.createdAt ?? now, updatedAt: now,
         };
@@ -215,7 +218,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
       if (d.category !== "rejeitada") continue;
       if (flag) {
         map[d.order_key] = {
-          order_key: d.order_key, external_id: d.external_id, channel: "manual", sku: "",
+          order_key: d.order_key, external_id: d.external_id, channel: d.channel, sku: d.sku,
           title: "", buyer_name: "", sale_date: null, gross: 0, status: "Rejeitada",
           packages: 1, note: d.reason, resolved: false, createdAt: map[d.order_key]?.createdAt ?? now, updatedAt: now,
         };
@@ -399,8 +402,9 @@ function Importar() {
     setLastFile((m) => ({ ...m, [kind]: file.name }));
     try {
       const buf = await file.arrayBuffer();
-      const rows = kind === "ml" ? parseMercadoLivre(buf) : parseShopee(buf);
-      if (!rows.length) throw new Error("Nenhuma venda encontrada. Confira se a planilha é do canal correto.");
+      const { rows, rejected } = kind === "ml" ? parseMercadoLivreWithRejections(buf) : parseShopeeWithRejections(buf);
+      if (!rows.length && !rejected.length) throw new Error("Nenhuma venda encontrada. Confira se a planilha é do canal correto.");
+      if (rejected.length) toast.warning(`${rejected.length} linha(s) rejeitada(s) por data ausente, sem ano ou inválida — clique em Rejeitadas no relatório para ver cada uma.`);
       const keys = [...new Set(rows.map((r) => r.order_key))];
       const existing = new Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number }>();
       for (let i = 0; i < keys.length; i += 200) {
@@ -435,13 +439,14 @@ function Importar() {
         if (error) throw error;
       }
       await supabase.rpc("recompute_repeat_customers");
+      const rejectedDetails = rejected.map(toRejectedDetail);
       setResults((r) => [{
-        file: file.name, at: new Date().toISOString(), kind: "platform", total: rows.length,
-        dedupedTotal: plan.dedupedTotal, duplicates: plan.duplicates, rejected: 0,
+        file: file.name, at: new Date().toISOString(), kind: "platform", total: rows.length + rejected.length,
+        dedupedTotal: plan.dedupedTotal, duplicates: plan.duplicates, rejected: rejected.length,
         created: plan.created, cancelled: plan.cancelled, updated: plan.updated, skipped: plan.skipped,
-        details: plan.details.map((d, i) => toReviewDetail(d, i)),
+        details: [...plan.details.map((d, i) => toReviewDetail(d, i)), ...rejectedDetails.map((d, i) => ({ ...d, idx: plan.details.length + i }))],
       }, ...r]);
-      toast.success(`${file.name}: ${plan.created} novas, ${plan.cancelled} cancelamentos`);
+      toast.success(`${file.name}: ${plan.created} novas, ${plan.cancelled} cancelamentos${rejected.length ? `, ${rejected.length} rejeitada(s)` : ""}`);
       qc.invalidateQueries({ queryKey: ["orders"] });
     } catch (e) {
       toast.error(errorMessage(e, "Erro ao importar"));
@@ -462,7 +467,7 @@ function Importar() {
       const ids = [...new Set(rows.map((r) => r.external_id))];
       const existing: Existing[] = [];
       for (let i = 0; i < ids.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,external_id,sku,channel,is_cancelled,status,refunds,gross,buyer_name,document").in("external_id", ids.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,external_id,sku,channel,is_cancelled,status,refunds,gross,buyer_name,document,sale_date").in("external_id", ids.slice(i, i + 200));
         if (error) throw error;
         existing.push(...data);
       }
