@@ -30,6 +30,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-.env
+# .env fica no repositorio: so tem URL e chave publicavel do Supabase,
+# que o build do Lovable precisa. Segredos de verdade nunca entram aqui.
 .env.local
 .env.*.local
