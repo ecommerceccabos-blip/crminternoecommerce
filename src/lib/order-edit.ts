@@ -250,3 +250,26 @@ export function buildNewPackageRow(
     purpose: sale.purpose,
   };
 }
+
+/** Valores financeiros GERAIS da venda (corpo da venda, uma vez só):
+ *  bruto, taxas, frete, cupons, bônus e estorno não são por pacote.
+ *  No banco eles moram no primeiro pacote e zeram nos demais. */
+export type GeneralMoney = {
+  gross: number; platformFees: number; shippingFees: number;
+  reverseShipping: number; otherFees: number; discounts: number;
+  bonuses: number; refunds: number;
+};
+export const ZERO_GENERAL_MONEY: GeneralMoney = {
+  gross: 0, platformFees: 0, shippingFees: 0, reverseShipping: 0,
+  otherFees: 0, discounts: 0, bonuses: 0, refunds: 0,
+};
+/** Soma os valores gerais gravados nos pacotes (podem estar espalhados). */
+export function sumGeneralMoney(rows: Partial<Record<keyof GeneralMoney, number | null | undefined>>[]): GeneralMoney {
+  const out = { ...ZERO_GENERAL_MONEY };
+  for (const r of rows) for (const k of Object.keys(out) as (keyof GeneralMoney)[]) out[k] = Math.round((out[k] + (Number(r[k]) || 0)) * 100) / 100;
+  return out;
+}
+/** Distribui o geral para gravar: primeiro pacote recebe tudo, resto zero. */
+export function distributeGeneralMoney(general: GeneralMoney, packageCount: number): GeneralMoney[] {
+  return Array.from({ length: Math.max(0, packageCount) }, (_, i) => i === 0 ? { ...general } : { ...ZERO_GENERAL_MONEY });
+}

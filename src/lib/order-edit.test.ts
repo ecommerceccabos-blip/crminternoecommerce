@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildNewPackageRow, buildSaleDate, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "./order-edit";
+import { buildNewPackageRow, buildSaleDate, distributeGeneralMoney, sumGeneralMoney, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "./order-edit";
 
 describe("parseMoneyInput", () => {
   it("aceita vírgula, ponto, milhar e R$", () => {
@@ -179,5 +179,19 @@ describe("incluir pacote novo no Drawer (kit solar)", () => {
       shipping_fees: 0, reverse_shipping: 0, other_fees: 0, discounts: 0,
       bonuses: 0, g3_cost: 0, g3_unit_cost: null, total_meters: 100,
     });
+  });
+});
+
+describe("valores gerais da venda (taxas únicas)", () => {
+  it("soma o geral espalhado nos pacotes e grava tudo no primeiro", () => {
+    const general = sumGeneralMoney([
+      { gross: 900, platformFees: 100, shippingFees: 40, discounts: 20 },
+      { gross: 900, shippingFees: 10.5, bonuses: 5 },
+    ]);
+    expect(general).toMatchObject({ gross: 1800, platformFees: 100, shippingFees: 50.5, discounts: 20, bonuses: 5, refunds: 0 });
+    const dist = distributeGeneralMoney(general, 2);
+    expect(dist[0]).toEqual(general);
+    expect(dist[1]).toEqual({ gross: 0, platformFees: 0, shippingFees: 0, reverseShipping: 0, otherFees: 0, discounts: 0, bonuses: 0, refunds: 0 });
+    expect(distributeGeneralMoney(general, 1)).toEqual([general]);
   });
 });

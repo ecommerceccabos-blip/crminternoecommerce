@@ -6,17 +6,18 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { cancelledCleanFields, channelLabel, docType, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
+import { channelLabel, docType, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { lockedYearOf, lockedYearReason } from "@/lib/locked-years";
-import { buildNewPackageRow, buildSaleDate, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "@/lib/order-edit";
+import { buildNewPackageRow, buildSaleDate, distributeGeneralMoney, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts, sumGeneralMoney, type GeneralMoney } from "@/lib/order-edit";
 import { errorMessage } from "@/lib/error-message";
 
 /** Destaque dos campos editáveis do Drawer: borda laranja + fundo leve. */
 const editableClass =
   "border-orange-400 bg-orange-50 focus-visible:ring-orange-400 dark:border-orange-500/60 dark:bg-orange-950/30";
 
-/** Campos monetários de cada pacote: chave do estado, coluna e rótulo. */
+/** Campos monetários GERAIS da venda (taxas únicas, corpo da venda):
+ *  chave do estado, coluna e rótulo. Não ficam por pacote. */
 const MONEY_FIELDS = [
   { key: "gross", column: "gross", label: "Bruto (R$)" },
   { key: "platformFees", column: "platform_fees", label: "Taxas da plataforma (R$)" },
@@ -32,7 +33,15 @@ type MoneyKey = (typeof MONEY_FIELDS)[number]["key"];
 /** Edição de um pacote: tudo como texto do input, convertido ao salvar.
  *  meter = METRO G3 (R$/m); g3 = Custo G3 total. Os dois se recalculam:
  *  total = metro × LANCE e metro = total / LANCE. */
-type PkgEdit = { sku: string; title: string; quantity: string; meters: string; meter: string; g3: string } & Record<MoneyKey, string>;
+type PkgEdit = { sku: string; title: string; quantity: string; meters: string; meter: string; g3: string };
+/** Edição dos valores gerais da venda, como texto dos inputs. */
+type GeneralEdit = Record<MoneyKey, string>;
+const emptyGeneral: GeneralEdit = { gross: "0,00", platformFees: "0,00", shippingFees: "0,00", reverseShipping: "0,00", otherFees: "0,00", discounts: "0,00", bonuses: "0,00", refunds: "0,00" };
+function generalEditFrom(pkgs: Order[]): GeneralEdit {
+  const rows = pkgs.map((p) => Object.fromEntries(MONEY_FIELDS.map((f) => [f.key, Number(p[f.column]) || 0])) as Partial<GeneralMoney>);
+  const total = sumGeneralMoney(rows);
+  return Object.fromEntries(MONEY_FIELDS.map((f) => [f.key, moneyInputValue(total[f.key])])) as GeneralEdit;
+}
 
 /** Edição dos campos da venda (valem para todos os pacotes). */
 type SaleEdit = {
@@ -50,14 +59,10 @@ const emptySale: SaleEdit = { date: "", time: "", buyer: "", document: "", city:
 type NewPkg = { tempId: string; edit: PkgEdit; meterAuto: boolean };
 
 function emptyPkgEdit(): PkgEdit {
-  const money = {} as Record<MoneyKey, string>;
-  for (const f of MONEY_FIELDS) money[f.key] = "0,00";
-  return { sku: "", title: "", quantity: "1", meters: "", meter: "", g3: "", ...money };
+  return { sku: "", title: "", quantity: "1", meters: "", meter: "", g3: "" };
 }
 
 function pkgEditFrom(p: Order, costs: CostMap = {}): PkgEdit {
-  const money = {} as Record<MoneyKey, string>;
-  for (const f of MONEY_FIELDS) money[f.key] = moneyInputValue(Number(p[f.column]) || 0);
   // METRO G3 inicial: o gravado; sem ele, o derivado do total gravado
   // (ex.: total 2,42 em 30 m mostra 0,0807/m para corrigir); sem
   // total, o preço do metro cadastrado do SKU.
@@ -69,7 +74,6 @@ function pkgEditFrom(p: Order, costs: CostMap = {}): PkgEdit {
     meters: Number(p.total_meters) ? String(Number(p.total_meters)).replace(".", ",") : "",
     meter: meterInputValue(meter),
     g3: moneyInputValue(p.g3_cost ?? null),
-    ...money,
   };
 }
 
@@ -80,6 +84,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   const [sale, setSale] = useState<SaleEdit>(emptySale);
   // Campos por pacote, por id do pacote.
   const [pkgEdits, setPkgEdits] = useState<Record<string, PkgEdit>>({});
+  const [general, setGeneral] = useState<GeneralEdit>(emptyGeneral);
   // Pacotes novos incluídos nesta edição (ainda não salvos).
   const [newPkgs, setNewPkgs] = useState<NewPkg[]>([]);
   // Pendência desta venda: caixa + o que precisa resolver. Salva em
@@ -103,6 +108,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     const next: Record<string, PkgEdit> = {};
     for (const p of pkgs) next[p.id] = pkgEditFrom(p, costs);
     setPkgEdits(next);
+    setGeneral(generalEditFrom(pkgs));
     setNewPkgs([]);
   }, [order, packagesProp]); // eslint-disable-line react-hooks/exhaustive-deps -- costs só pré-preenche o METRO ao abrir
   if (!order) return null;
@@ -117,7 +123,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   // Pacotes com as edições aplicadas, para o resultado financeiro recalcular
   // na tela enquanto o usuário digita (o valor salvo só muda ao clicar em
   // "Salvar alterações"). Valor inválido mantém o gravado na prévia.
-  const effectiveExisting = packages.map((p) => {
+  const generalValues = Object.fromEntries(MONEY_FIELDS.map((f) => { const n = parseMoneyInput(general[f.key]); return [f.key, n == null || Number.isNaN(n) ? 0 : n]; })) as GeneralMoney;
+  const effectiveExisting = packages.map((p, idx) => {
     if (locked) return p;
     const e = pkgEdits[p.id];
     if (!e) return p;
@@ -138,7 +145,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       g3_unit_cost: meter == null ? null : Number.isNaN(meter) ? (p.g3_unit_cost ?? null) : meter,
       is_cancelled: sale.cancelled,
     };
-    for (const f of MONEY_FIELDS) eff[f.column] = num(e[f.key], Number(p[f.column]) || 0);
+    // Geral mora no primeiro pacote na prévia; demais zerados.
+    for (const f of MONEY_FIELDS) eff[f.column] = idx === 0 ? generalValues[f.key] : 0;
     return eff;
   });
   // Pacotes novos entram na prévia do resultado unificado enquanto
@@ -161,7 +169,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       g3_unit_cost: meter == null || Number.isNaN(meter) ? null : meter,
       is_cancelled: sale.cancelled,
     };
-    for (const f of MONEY_FIELDS) eff[f.column] = num(e[f.key]);
+    for (const f of MONEY_FIELDS) eff[f.column] = 0;
     return eff;
   });
   const effective = [...effectiveExisting, ...effectiveNew];
@@ -243,11 +251,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     // fica, estorno vira o bruto e o resto zera (resultado R$ 0).
     // Reativar não inventa valores de volta — ficam como estão.
     if (patch.cancelled === true) {
-      const cleanEdit = (e: PkgEdit): PkgEdit => ({
-        ...e, platformFees: "0,00", shippingFees: "0,00", reverseShipping: "0,00",
-        otherFees: "0,00", discounts: "0,00", bonuses: "0,00",
-        refunds: e.gross, meter: "", g3: "0,00",
-      });
+      const cleanEdit = (e: PkgEdit): PkgEdit => ({ ...e, meter: "", g3: "0,00" });
+      setGeneral((prev) => ({ ...emptyGeneral, gross: prev.gross, refunds: prev.gross }));
       setPkgEdits((prev) => Object.fromEntries(Object.entries(prev).map(([id, e]) => [id, cleanEdit(e)])));
       setNewPkgs((prev) => prev.map((np) => ({ ...np, edit: cleanEdit(np.edit), meterAuto: false })));
     }
@@ -298,13 +303,19 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
         ["LANCE", parseDecimalInput(e.meters)],
         ["METRO G3", parseMoneyInput(e.meter)],
         ["Custo G3", parseMoneyInput(e.g3)],
-        ...MONEY_FIELDS.map((f): [string, number | null] => [f.label.replace(" (R$)", ""), parseMoneyInput(e[f.key])]),
       ];
       for (const [label, n] of checks) {
         if (Number.isNaN(n) || (n ?? 0) < 0) {
           toast.error(`${label} inválido no Pacote ${i + 1} — informe um número maior ou igual a 0`);
           return;
         }
+      }
+    }
+    for (const f of MONEY_FIELDS) {
+      const n = parseMoneyInput(general[f.key]);
+      if (Number.isNaN(n) || (n ?? 0) < 0) {
+        toast.error(`${f.label.replace(" (R$)", "")} inválido na venda (geral) — informe um número maior ou igual a 0`);
+        return;
       }
     }
     // Chaves que já existem no banco para esta venda: o Drawer pode
@@ -410,15 +421,17 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       if ((e.meter !== initial.meter || e.g3 !== initial.g3) && meter !== (p.g3_unit_cost ?? null)) {
         diff.g3_unit_cost = meter;
       }
+      // Valores gerais: tudo no primeiro pacote, zero nos demais.
+      const target = distributeGeneralMoney(
+        sale.cancelled
+          ? { gross: generalValues.gross, platformFees: 0, shippingFees: 0, reverseShipping: 0, otherFees: 0, discounts: 0, bonuses: 0, refunds: generalValues.gross }
+          : generalValues,
+        packages.length,
+      )[i]!;
       for (const f of MONEY_FIELDS) {
-        const v = parseMoneyInput(e[f.key]) ?? 0;
-        if (v !== (Number(p[f.column]) || 0)) diff[f.column] = v;
+        if (target[f.key] !== (Number(p[f.column]) || 0)) diff[f.column] = target[f.key];
       }
-      if (sale.cancelled) {
-        // Cancelada limpa ao salvar, mesmo se mexeram nos campos
-        // depois de marcar: estorno = bruto editado, resto zerado.
-        Object.assign(diff, cancelledCleanFields(parseMoneyInput(e.gross) ?? 0));
-      }
+      if (sale.cancelled) diff.g3_cost = 0, diff.g3_unit_cost = null;
       if (Object.keys(diff).length) Object.assign(patchFor(p.id), diff);
     });
     // Pendência: salva (ou remove) junto com as demais alterações.
@@ -475,14 +488,14 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
         totalMeters: parseDecimalInput(e.meters) ?? 0,
         g3Cost: parseMoneyInput(e.g3),
         g3UnitCost: parseMoneyInput(e.meter),
-        gross: parseMoneyInput(e.gross) ?? 0,
-        platformFees: parseMoneyInput(e.platformFees) ?? 0,
-        shippingFees: parseMoneyInput(e.shippingFees) ?? 0,
-        reverseShipping: parseMoneyInput(e.reverseShipping) ?? 0,
-        otherFees: parseMoneyInput(e.otherFees) ?? 0,
-        discounts: parseMoneyInput(e.discounts) ?? 0,
-        bonuses: parseMoneyInput(e.bonuses) ?? 0,
-        refunds: parseMoneyInput(e.refunds) ?? 0,
+        gross: 0,
+        platformFees: 0,
+        shippingFees: 0,
+        reverseShipping: 0,
+        otherFees: 0,
+        discounts: 0,
+        bonuses: 0,
+        refunds: 0,
       }, plannedKeys);
       plannedKeys.push(row.order_key);
       return row;
@@ -529,7 +542,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
           )}
           {locked && (
             <div className="rounded-md border border-amber-500/50 bg-amber-50 p-3 text-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
-              <strong>{lockedYear} blindado</strong> — ano fechado, somente leitura. Preços, custos e dados desta venda não podem ser alterados. A pendência abaixo continua liberada.
+                <><strong>{lockedYear} blindado</strong> — ano fechado, somente leitura. Preços, custos e dados desta venda não podem ser alterados. A pendência abaixo continua liberada.</>
             </div>
           )}
           <dl className="grid grid-cols-[120px_1fr] items-center gap-y-2">
@@ -565,6 +578,18 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
             <dt className="text-muted-foreground">Cliente</dt><dd>{order.is_repeat_customer ? "Recompra" : order.buyer_name?.trim() || order.document?.trim() ? "1º pedido" : "—"}</dd>
             {order.purpose && <><dt className="text-muted-foreground">Finalidade</dt><dd>{order.purpose}</dd></>}
           </dl>
+          <div className="space-y-2 rounded-md border p-3">
+            <h3 className="font-medium">Venda (geral)</h3>
+            <p className="text-xs text-muted-foreground">Bruto e taxas são únicos para a venda inteira, mesmo com vários produtos. Nos pacotes fica só o básico de cada produto e o Custo G3.</p>
+            <div className="grid grid-cols-2 gap-2">
+              {MONEY_FIELDS.map((f) => (
+                <div key={f.key} className="space-y-1">
+                  <label className="text-xs font-medium text-muted-foreground">{f.label}</label>
+                  <Input inputMode="decimal" disabled={locked} value={general[f.key]} onChange={(ev) => setGeneral((prev) => ({ ...prev, [f.key]: ev.target.value }))} placeholder="0,00" className={`h-8 ${fieldClass}`} />
+                </div>
+              ))}
+            </div>
+          </div>
           <div className="space-y-2">
             <h3 className="font-medium">Pacotes ({totalPackages})</h3>
             {packages.map((p, i) => {
@@ -608,14 +633,6 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
                         Conta: {fmtBRL(parseMoneyInput(e.meter) ?? 0)}/m × {e.meters} m = {fmtBRL(g3TotalFromMeter(parseMoneyInput(e.meter), parseDecimalInput(e.meters)) ?? 0)}
                       </p>
                     )}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {MONEY_FIELDS.map((f) => (
-                      <div key={f.key} className="space-y-1">
-                        <label className="text-xs font-medium text-muted-foreground">{f.label}</label>
-                        <Input inputMode="decimal" disabled={locked} value={e[f.key]} onChange={(ev) => setPkgEdit(p.id, { [f.key]: ev.target.value })} placeholder="0,00" className={`h-8 ${fieldClass}`} />
-                      </div>
-                    ))}
                   </div>
                 </div>
               );
@@ -666,14 +683,6 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
                         {np.meterAuto && costs[e.sku.trim()] != null ? " (preço do metro cadastrado do SKU)" : ""}
                       </p>
                     )}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {MONEY_FIELDS.map((f) => (
-                      <div key={f.key} className="space-y-1">
-                        <label className="text-xs font-medium text-muted-foreground">{f.label}</label>
-                        <Input inputMode="decimal" value={e[f.key]} onChange={(ev) => setNewPkgEdit(np.tempId, { [f.key]: ev.target.value })} placeholder="0,00" className={`h-8 ${fieldClass}`} />
-                      </div>
-                    ))}
                   </div>
                 </div>
               );
