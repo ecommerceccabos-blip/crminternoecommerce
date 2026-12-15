@@ -23,3 +23,36 @@ export function parseAdsEntry(month: string, amountRaw: string): AdsEntryResult 
   if (amount <= 0) return { ok: false, message: "O valor do ADS precisa ser maior que zero." };
   return { ok: true, entry: { month: `${m}-01`, amount: Math.round(amount * 100) / 100 } };
 }
+
+/** Seletores claros de mês/ano (o input type=month ficava preso e o
+ * usuário não conseguia alterar a data). */
+export const ADS_MONTH_NAMES = [
+  "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+  "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+] as const;
+
+export function adsMonthLabel(month: string): string {
+  const match = String(month ?? "").match(/^(\d{4})-(\d{2})/);
+  if (!match) return month;
+  const name = ADS_MONTH_NAMES[Number(match[2]) - 1];
+  return name ? `${name} de ${match[1]}` : month;
+}
+
+/** Mês/ano atuais em America/Sao_Paulo para o padrão dos seletores. */
+export function defaultAdsPeriod(now = new Date()): { month: string; year: string } {
+  const ym = now.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }).slice(0, 7);
+  const [year, month] = ym.split("-");
+  return { month, year };
+}
+
+/** Anos do seletor: de 2025 até o ano que vem (derivado da data). */
+export function adsYearOptions(now = new Date()): string[] {
+  const current = Number(defaultAdsPeriod(now).year);
+  const years: string[] = [];
+  for (let y = 2025; y <= current + 1; y++) years.push(String(y));
+  return years;
+}
+
+export function buildAdsMonth(year: string, month: string): string {
+  return `${year}-${month}`;
+}
