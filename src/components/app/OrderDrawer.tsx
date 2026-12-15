@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { channelLabel, docType, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
-import { lockedYearOf, lockedYearReason } from "@/lib/locked-years";
+import { existingLockedBanner, existingLockedYearOf, immutableSaleYearOf, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
 import { buildNewPackageRow, buildSaleDate, distributeGeneralMoney, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts, sumGeneralMoney, type GeneralMoney } from "@/lib/order-edit";
 import { errorMessage } from "@/lib/error-message";
 
@@ -115,10 +115,13 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   // Pacotes da venda, na ordem de importação (vol1, vol2, …). Sem a prop,
   // cai para a venda de pacote único (o próprio pedido representativo).
   const packages = sortPackages(packagesProp?.length ? packagesProp : [order]);
-  // Ano blindado (2024): venda somente leitura — nenhum campo salva.
-  // Pendência (localStorage) continua liberada.
-  const lockedYear = lockedYearOf(order.sale_date) ?? packages.map((x) => lockedYearOf(x.sale_date)).find((y) => y != null) ?? null;
+  // Ano blindado (2024) e vendas existentes blindadas (2025): venda
+  // registrada somente leitura — nenhum campo salva. Pendência
+  // (localStorage) continua liberada.
+  const lockedYear = immutableSaleYearOf(order.sale_date) ?? packages.map((x) => immutableSaleYearOf(x.sale_date)).find((y) => y != null) ?? null;
   const locked = lockedYear != null;
+  const existingLocked = lockedYear != null && lockedYearOf(order.sale_date) == null &&
+    packages.every((x) => lockedYearOf(x.sale_date) == null);
   const fieldClass = locked ? "" : editableClass;
   // Pacotes com as edições aplicadas, para o resultado financeiro recalcular
   // na tela enquanto o usuário digita (o valor salvo só muda ao clicar em
@@ -273,12 +276,13 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
         persistPendencias(map);
         toast.success("Pendência salva — venda de ano blindado não foi alterada");
       } else {
-        toast.error(lockedYearReason(lockedYear!));
+        toast.error(existingLocked ? existingLockedBanner(lockedYear!) : lockedYearReason(lockedYear!));
       }
       return;
     }
     // Data da venda: obrigatória e nunca para ano blindado (mover uma
-    // venda aberta para 2024 furaria a blindagem).
+    // venda aberta para 2024 ou para 2025 furaria a blindagem — em
+    // 2025 só entram vendas novas, não vendas movidas).
     const newSaleDate = buildSaleDate(sale.date, sale.time);
     if (!newSaleDate) {
       toast.error("Data da venda inválida — informe dia, mês e ano");
@@ -287,6 +291,11 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     const targetLocked = lockedYearOf(newSaleDate);
     if (targetLocked != null) {
       toast.error(lockedYearReason(targetLocked));
+      return;
+    }
+    const targetExistingLocked = existingLockedYearOf(newSaleDate);
+    if (targetExistingLocked != null) {
+      toast.error(existingLockedBanner(targetExistingLocked));
       return;
     }
     // Validação numérica por pacote: quantidade, LANCE e valores >= 0.
@@ -542,7 +551,11 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
           )}
           {locked && (
             <div className="rounded-md border border-amber-500/50 bg-amber-50 p-3 text-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
+              {existingLocked ? (
+                <><strong>{existingLockedBanner(lockedYear!)}</strong> Somente leitura: preços, custos e dados desta venda não podem ser alterados. A pendência abaixo continua liberada.</>
+              ) : (
                 <><strong>{lockedYear} blindado</strong> — ano fechado, somente leitura. Preços, custos e dados desta venda não podem ser alterados. A pendência abaixo continua liberada.</>
+              )}
             </div>
           )}
           <dl className="grid grid-cols-[120px_1fr] items-center gap-y-2">

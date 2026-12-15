@@ -14,7 +14,7 @@ import { volumeOfOrderKey } from "@/lib/finance";
 import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type InternalRow, type RejectedInternalRow } from "@/lib/internal-sheet";
 import { loadPendencias, persistPendencias, type ImportFlagDetail } from "@/lib/pendencias";
 import { errorMessage } from "@/lib/error-message";
-import { isLockedSaleDate, lockedDateReason, lockedYearOf, lockedYearReason, saleYear } from "@/lib/locked-years";
+import { existingLockedReason, existingLockedYearOf, lockedDateReason, lockedYearOf, lockedYearReason, saleYear } from "@/lib/locked-years";
 import { cleanYearBlockReason, cleanYearConfirmed, cleanYearOptions, yearRangeUtc } from "@/lib/clean-year";
 import { planRepeatCustomerUpdates, type RepeatOrderRow } from "@/lib/repeat-customers";
 
@@ -154,6 +154,14 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
       if (error) throw error;
       const existingLocked = (data ?? []).map((o) => lockedYearOf(o.sale_date)).find((y) => y != null);
       if (existingLocked != null) { toast.error(lockedYearReason(existingLocked)); return; }
+      // Vendas existentes blindadas (2025): salvar como pacote novo de
+      // venda já registrada é alteração da venda blindada. Sem venda
+      // registrada, a linha de 2025 é venda nova e entra normal.
+      if ((data ?? []).length) {
+        const existingBlind = existingLockedYearOf(row.sale_date) ??
+          (data ?? []).map((o) => existingLockedYearOf(o.sale_date)).find((y) => y != null) ?? null;
+        if (existingBlind != null) { toast.error(existingLockedReason(existingBlind)); return; }
+      }
       const vol = Math.max(0, ...(data ?? []).filter((o) => o.order_key.includes(`|${sku}|`)).map((o) => volumeOfOrderKey(o.order_key))) + 1;
       // Campo opcional não preenchido sobe igual com padrão vazio/zero
       // (coisa velha não tem esses dados) — nunca null em NOT NULL.
@@ -419,8 +427,8 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
 }
 
 /** Recalcula recompra só em anos abertos — a RPC do banco mexeria em
- * 2024 (ano blindado), então o cálculo roda aqui e só atualiza linhas
- * fora dos anos fechados. */
+ * 2024 (ano blindado) e nas vendas registradas de 2025, então o
+ * cálculo roda aqui e só atualiza linhas fora dos anos blindados. */
 async function recomputeRepeatCustomersOpenYears() {
   const all: RepeatOrderRow[] = [];
   for (let page = 0; ; page++) {
@@ -444,8 +452,9 @@ async function recomputeRepeatCustomersOpenYears() {
 
 /** Limpar ano: apaga todos os pedidos de um ano aberto direto pelo app
  *  (Supabase), para subir a planilha de novo do zero. Ano blindado
- *  (2024) é bloqueado; a confirmação exige digitar o ano. Não apaga
- *  Custo G3 (sku_costs) nem ADS (ad_expenses) e não reseta sequência. */
+ *  (2024) e ano de vendas existentes blindadas (2025) são bloqueados;
+ *  a confirmação exige digitar o ano. Não apaga Custo G3 (sku_costs)
+ *  nem ADS (ad_expenses) e não reseta sequência. */
 function CleanYearPanel() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -619,14 +628,17 @@ function Importar() {
         if (error) throw error;
         for (const d of data) existing.set(d.order_key, d);
       }
-      // Pré-cadastros manuais aguardando a plataforma (título e
+      // Todas as linhas já registradas com esses nºs de venda. Os
+      // pré-cadastros manuais aguardando a plataforma (título e
       // cliente vazios — com preço/Custo G3 preenchidos ou não, e em
-      // qualquer canal, inclusive Balcão/WhatsApp): a planilha
-      // completa os atualiza no lugar pelo nº da venda, em vez de
-      // duplicar. Linhas já preenchidas a partir de um pré-cadastro
-      // (order_key de outro canal) também entram, para a
-      // reimportação atualizar a mesma linha. A chave é o nº da
-      // venda; a lista fica na ordem dos volumes.
+      // qualquer canal, inclusive Balcão/WhatsApp) são atualizados no
+      // lugar pelo nº da venda, em vez de duplicar; linhas já
+      // preenchidas a partir de um pré-cadastro (order_key de outro
+      // canal) também, para a reimportação atualizar a mesma linha.
+      // As demais linhas preenchidas vão junto só para a blindagem de
+      // vendas existentes (2025) reconhecer a venda registrada e
+      // barrar atualização/cancelamento/pacote novo. A chave é o nº
+      // da venda; a lista fica na ordem dos volumes.
       const saleIds = [...new Set(rows.map((r) => r.external_id))];
       const placeholders = new Map<string, PlaceholderRow[]>();
       for (let i = 0; i < saleIds.length; i += 200) {
@@ -634,12 +646,9 @@ function Importar() {
         if (error) throw error;
         for (const d of data) {
           const awaiting = !d.title && !d.buyer_name;
-          const filledFromManual = d.order_key.split("|")[0] !== d.channel;
-          if (awaiting || filledFromManual) {
-            const list = placeholders.get(d.external_id) ?? [];
-            list.push({ ...d, awaiting });
-            placeholders.set(d.external_id, list);
-          }
+          const list = placeholders.get(d.external_id) ?? [];
+          list.push({ ...d, awaiting });
+          placeholders.set(d.external_id, list);
         }
       }
       for (const list of placeholders.values()) list.sort((a, b) => volumeOfOrderKey(a.order_key) - volumeOfOrderKey(b.order_key));

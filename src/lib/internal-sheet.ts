@@ -2,7 +2,7 @@ import * as XLSX from "xlsx";
 import { cancelledCleanFields, cleanCancelledRow, dedupeOrderWrites, docType, fmtBRL, orderKeyWithVolume, saleIdentitySegment, volumeOfOrderKey, type OrderInput } from "./finance";
 import { assumedSaleDate, buildDateFromParts, currentYearSaoPaulo, isCancelledStatus, num, parseDate, parseMonth, parsePtDate, predominantYear, toUF } from "./parsers";
 import { regionStates } from "./sales-geography";
-import { lockedYearOf, lockedYearReason } from "./locked-years";
+import { existingLockedReason, existingLockedYearOf, lockedYearOf, lockedYearReason } from "./locked-years";
 
 /** One line of the Ccabos internal control sheet (complemento). */
 export type InternalRow = {
@@ -351,7 +351,11 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
   };
   const resolveIdentity = (r: InternalRow): { identity: SaleIdentity; distinct: boolean } => {
     const sameId = identities.filter((x) => x.external_id === r.external_id);
-    const candidates = sameId.filter((x) => !r.channel || x.channel === r.channel);
+    // Pré-cadastro manual (canal manual) é candidato em qualquer canal
+    // da planilha: sem isso a linha interna com plataforma preenchida
+    // criava uma venda duplicada em vez de complementar o manual — e,
+    // em 2025, furaria a blindagem das vendas registradas.
+    const candidates = sameId.filter((x) => !r.channel || x.channel === r.channel || x.channel === "manual");
     const matching = candidates.find((x) => identityMatches(r, x));
     if (matching) return { identity: matching, distinct: false };
     // Cancelamento com canal em branco/diferente ainda encontra a venda
@@ -412,6 +416,20 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     const lockedYear = lockedYearOf(r.sale_date) ?? cands.map((x) => lockedYearOf(x.sale_date)).find((y) => y != null) ?? null;
     if (lockedYear != null) {
       details.push({ ...base(r, e?.order_key ?? ""), category: "ignorada", reason: lockedYearReason(lockedYear) });
+      continue;
+    }
+    // Vendas existentes blindadas (2025): se a venda já está no banco
+    // (inclusive pré-cadastro manual aguardando a plataforma), a linha
+    // não complementa, não cancela e não vira pacote novo — a outra
+    // planilha de 2025 entra só com vendas novas. Venda criada nesta
+    // mesma importação não está em identity.existing, então os
+    // pacotes e o cancelamento dela seguem normais. Sem `row`: não
+    // oferece "Salvar como venda".
+    const existingBlindYear = identity.existing.length
+      ? existingLockedYearOf(r.sale_date) ?? cands.map((x) => existingLockedYearOf(x.sale_date)).find((y) => y != null) ?? null
+      : null;
+    if (existingBlindYear != null) {
+      details.push({ ...base(r, e?.order_key ?? cands[0]?.order_key ?? ""), category: "ignorada", reason: existingLockedReason(existingBlindYear) });
       continue;
     }
     const extra = {

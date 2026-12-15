@@ -116,6 +116,9 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
     const [y, mo, d] = form.date.split("-").map(Number);
     const built = buildDateFromParts(d, mo, y, form.time || undefined);
     if (!built.ok) { setError(built.error); toast.error(built.error); return; }
+    // Só ano totalmente blindado (2024) barra criar. Em 2025 as vendas
+    // registradas são imutáveis, mas nº novo é venda nova e entra —
+    // a duplicidade abaixo barra nº que já existe.
     const lockedReason = lockedDateReason(built.iso);
     if (lockedReason) { setError(lockedReason); toast.error(lockedReason); return; }
     const pkgCount = Number(form.packages || "1");

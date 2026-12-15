@@ -1,7 +1,7 @@
 import type { Tables } from "@/integrations/supabase/types";
-import { isLockedSaleDate, saleYear } from "./locked-years";
+import { isImmutableSaleDate, isLockedSaleDate, saleYear } from "./locked-years";
 
-export { LOCKED_YEARS, isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
+export { EXISTING_LOCKED_YEARS, LOCKED_YEARS, existingLockedReason, existingLockedYearOf, isExistingLockedSaleDate, isImmutableSaleDate, isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
 
 export type Order = Tables<"orders">;
 type InternalFields = "invoice_number" | "cancel_invoice_number" | "internal_order_id" | "total_meters" | "g3_cost" | "g3_unit_cost" | "stock_source" | "is_repeat_customer" | "discounts" | "purpose";
@@ -140,11 +140,12 @@ export function isMissingG3Cost(
  * R$ 0), mesmo com TOTAL G3 gravado de antes da regra. Ano blindado
  * (2024) intocado: usa só o custo gravado. Sem custo gravado, ano
  * aberto calcula pelo preço do metro do SKU × LANCE; sem preço do
- * metro ou sem LANCE, vale 0 e fica no aviso. */
+ * metro ou sem LANCE, vale 0 e fica no aviso. Ano de vendas
+ * existentes blindadas (2025): só o custo gravado, sem fallback. */
 export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { g3_cost?: number | null; total_meters?: number | null; sale_date?: string | null }, costs: CostMap) {
   if (isCleanCancelled(o)) return 0;
   if (o.g3_cost != null) return Number(o.g3_cost);
-  if (o.is_cancelled || isLockedSaleDate(o.sale_date)) return 0;
+  if (o.is_cancelled || isImmutableSaleDate(o.sale_date)) return 0;
   return meterPriceTotal(o, costs) ?? 0;
 }
 
@@ -417,7 +418,7 @@ export function computeDre(orders: Order[], costs: CostMap, adExpenses: AdExpens
     sales.add(saleIdentityKey(o));
     // Sem custo = sem total gravado e sem conta possível pelo preço
     // do metro (sem preço cadastrado ou sem LANCE na venda).
-    if (!o.is_cancelled && !isLockedSaleDate(o.sale_date) && o.sku && isMissingG3Cost(o, costs)) missing.add(o.sku);
+    if (!o.is_cancelled && !isImmutableSaleDate(o.sale_date) && o.sku && isMissingG3Cost(o, costs)) missing.add(o.sku);
   }
   // Lançamentos da aba ADS só contam de 2026 em diante (antes, a regra
   // é os 10% por venda publicidade; somar os dois duplicaria o custo).

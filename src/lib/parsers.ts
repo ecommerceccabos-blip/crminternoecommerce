@@ -1,6 +1,6 @@
 import * as XLSX from "xlsx";
 import { cancelledCleanFields, cleanCancelledRow, docType, fmtBRL, orderKeyWithVolume, saleIdentitySegment, type OrderInput } from "./finance";
-import { isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
+import { existingLockedReason, existingLockedYearOf, isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
 
 const CANCEL_RE = /cancelad|reembols|devolvid|devolu[cç][aã]o (conclu|finaliz|aprovad)|devolução$/i;
 
@@ -684,7 +684,10 @@ export type SyncPlan = {
  *  `awaiting` = título e cliente ainda vazios (aguardando a
  *  plataforma), tenha preço/Custo G3 preenchidos ou não. Linhas já
  *  preenchidas a partir de um pré-cadastro (order_key de outro
- *  canal) também vêm aqui, para reimportação atualizar no lugar. */
+ *  canal) também vêm aqui, para reimportação atualizar no lugar.
+ *  A tela Importar manda TODAS as linhas do nº de venda: as já
+ *  preenchidas servem para a blindagem de vendas existentes (2025)
+ *  barrar pacote novo/atualização de venda registrada. */
 export type PlaceholderRow = {
   order_key: string; channel?: string; external_id?: string; sku?: string;
   title?: string; buyer_name?: string; awaiting?: boolean;
@@ -700,8 +703,6 @@ export type PlaceholderRow = {
 type ExistingRow = {
   is_cancelled: boolean; status: string; gross: number; refunds: number;
   discounts?: number | null;
-  shipping_fees?: number | null; platform_fees?: number | null;
-  bonuses?: number | null; other_fees?: number | null; reverse_shipping?: number | null;
   shipping_fees?: number | null; platform_fees?: number | null;
   bonuses?: number | null; other_fees?: number | null; reverse_shipping?: number | null;
   sale_date?: string | null; title?: string; buyer_name?: string; sku?: string;
@@ -750,11 +751,37 @@ export function planSync(
     const e = existing.get(o.order_key);
     // Ano blindado (2024): linha de 2024 não cria, não atualiza e não
     // cancela nada — nem mesmo uma venda existente de 2024 tocada por
-    // uma linha com data nova. 2025 em diante segue normal.
+    // uma linha com data nova.
     const lockedYear = lockedYearOf(o.sale_date) ?? lockedYearOf(e?.sale_date);
     if (lockedYear != null) {
       plan.skipped++;
       plan.details.push({ ...base, category: "ignorada", reason: lockedYearReason(lockedYear) });
+      continue;
+    }
+    // Linhas já no banco com o mesmo nº de venda (a tela Importar manda
+    // todas, não só pré-cadastros): decidem a blindagem de existentes
+    // e os candidatos a preencher no lugar.
+    const saleRows: PlaceholderRow[] = [];
+    for (const [key, list] of placeholders ?? []) {
+      if (key !== o.external_id && !key.endsWith(`|${o.external_id}`)) continue;
+      saleRows.push(...list);
+    }
+    // Vendas existentes blindadas (2025): venda já registrada — pacote
+    // exato, pacote novo da mesma venda ou pré-cadastro manual
+    // aguardando a plataforma — não atualiza, não cancela e não
+    // completa; a outra planilha de 2025 entra só com vendas novas.
+    // Linha de outra plataforma com o mesmo nº não conta (ID pode
+    // repetir entre canais); pré-cadastro aguardando conta em
+    // qualquer canal, como no casamento manual.
+    const relevantRows = saleRows.filter((p) =>
+      (p.channel ?? p.order_key.split("|")[0]) === o.channel || isAwaiting(p, true));
+    const existingBlindYear = e || relevantRows.length
+      ? existingLockedYearOf(o.sale_date) ?? existingLockedYearOf(e?.sale_date) ??
+        relevantRows.map((p) => existingLockedYearOf(p.sale_date)).find((y) => y != null) ?? null
+      : null;
+    if (existingBlindYear != null) {
+      plan.skipped++;
+      plan.details.push({ ...base, category: "ignorada", reason: existingLockedReason(existingBlindYear) });
       continue;
     }
     // Cancelamento vale para a venda inteira: os outros pacotes já
@@ -764,11 +791,6 @@ export function planSync(
     // Writes repetidos são juntados pelo dedupeOrderWrites na tela.
     if (o.is_cancelled) {
       const segment = saleIdentitySegment(o);
-      const saleRows: PlaceholderRow[] = [];
-      for (const [key, list] of placeholders ?? []) {
-        if (key !== o.external_id && !key.endsWith(`|${o.external_id}`)) continue;
-        saleRows.push(...list);
-      }
       for (const p of saleRows) {
         if (p.order_key === o.order_key) continue;
         if (saleIdentitySegment({ external_id: p.external_id ?? o.external_id, order_key: p.order_key }) !== segment) continue;
@@ -785,19 +807,21 @@ export function planSync(
       }
     }
     // Candidatos a preencher no lugar: pré-cadastros aguardando a
-    // plataforma (qualquer canal, pelo nº da venda) e a própria linha
-    // existente quando ela ainda está vazia (manual no mesmo canal e
-    // SKU, com preço igual ao da planilha, caía em "sem mudança" e
-    // nunca recebia título/cliente/taxas).
+    // plataforma (qualquer canal, pelo nº da venda), linhas já
+    // preenchidas a partir de um pré-cadastro (order_key de outro
+    // canal) e a própria linha existente quando ela ainda está vazia
+    // (manual no mesmo canal e SKU, com preço igual ao da planilha,
+    // caía em "sem mudança" e nunca recebia título/cliente/taxas).
+    // Venda preenchida normal não é candidata: pacote novo dela
+    // continua pacote novo, não atualização do vol1.
     const candidates: PlaceholderRow[] = [];
     const candKeys = new Set<string>();
-    for (const [key, list] of placeholders ?? []) {
-      if (key !== o.external_id && !key.endsWith(`|${o.external_id}`)) continue;
-      for (const ph of list) {
-        if (candKeys.has(ph.order_key) || usedPlaceholders.has(ph.order_key)) continue;
-        candKeys.add(ph.order_key);
-        candidates.push(ph);
-      }
+    for (const ph of saleRows) {
+      const filledFromManual = ph.order_key.split("|")[0] !== (ph.channel ?? ph.order_key.split("|")[0]);
+      if (!isAwaiting(ph, true) && !filledFromManual) continue;
+      if (candKeys.has(ph.order_key) || usedPlaceholders.has(ph.order_key)) continue;
+      candKeys.add(ph.order_key);
+      candidates.push(ph);
     }
     if (e && isAwaiting(e) && !candKeys.has(o.order_key)) {
       candidates.push({ ...e, order_key: o.order_key, channel: o.channel, external_id: o.external_id, sku: e.sku ?? o.sku, awaiting: true });
@@ -897,6 +921,9 @@ export function planSync(
     // Cupom só compara quando a planilha traz Total/cupom (discounts
     // definido); sem isso, re-subida não apaga cupom já gravado.
     if (o.discounts !== undefined && Number(e.discounts ?? 0) !== Number(o.discounts)) changes.push(`Cupom ${fmtBRL(Number(e.discounts ?? 0))} → ${fmtBRL(Number(o.discounts))}`);
+    // LANCE vindo da metragem no título: re-subida completa venda já
+    // importada sem metragem (só compara quando a planilha traz).
+    if (o.total_meters != null && Number(e.total_meters ?? 0) !== Number(o.total_meters)) changes.push(`LANCE ${Number(e.total_meters ?? 0)} m → ${Number(o.total_meters)} m`);
     // Valores da plataforma (ex.: mapeamento Shopee corrigido):
     // re-subida atualiza venda existente em ano aberto. Só compara
     // quando quem chamou buscou o campo gravado (undefined = não

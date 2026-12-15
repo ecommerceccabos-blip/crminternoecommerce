@@ -1,4 +1,4 @@
-import { isLockedSaleDate } from "./locked-years";
+import { isImmutableSaleDate } from "./locked-years";
 
 export type RepeatOrderRow = {
   id: string;
@@ -13,10 +13,11 @@ export type RepeatOrderRow = {
  * Recalcula a flag de recompra sem tocar em anos blindados.
  *
  * Substitui a RPC `recompute_repeat_customers()` do banco, que atualiza
- * a tabela inteira — inclusive vendas de 2024, ano fechado. Aqui a
- * primeira venda de cada documento é calculada com TODAS as vendas
- * (2024 conta como referência: quem comprou em 2024 e voltou em 2025 é
- * recompra), mas só linhas de anos abertos entram na lista de updates.
+ * a tabela inteira — inclusive vendas de 2024, ano fechado, e de 2025,
+ * cujas vendas registradas são imutáveis. Aqui a primeira venda de
+ * cada documento é calculada com TODAS as vendas (2024/2025 contam
+ * como referência: quem comprou neles e voltou em 2026 é recompra),
+ * mas só linhas de anos abertos entram na lista de updates.
  */
 export function planRepeatCustomerUpdates(orders: RepeatOrderRow[]): { id: string; is_repeat_customer: boolean }[] {
   const digits = (v: unknown) => String(v ?? "").replace(/\D/g, "");
@@ -32,7 +33,7 @@ export function planRepeatCustomerUpdates(orders: RepeatOrderRow[]): { id: strin
   }
   const updates: { id: string; is_repeat_customer: boolean }[] = [];
   for (const o of orders) {
-    if (isLockedSaleDate(o.sale_date)) continue; // ano blindado: nunca escreve
+    if (isImmutableSaleDate(o.sale_date)) continue; // venda blindada: nunca escreve
     const doc = digits(o.document);
     const first = doc ? firstSaleByDoc.get(doc) : undefined;
     const isRepeat = !!first && first.key !== `${o.channel}|${o.external_id}`;

@@ -135,7 +135,7 @@ describe("parsers", () => {
   it("sync blocks duplicates, flags new cancellations, never un-cancels", () => {
     // As duas linhas S1/A são pacotes distintos (vol1 e vol2), não
     // duplicatas: vol1 vira cancelamento, vol2 é criado.
-    const base = parseShopeeRows([["ID do pedido","Data de criação do pedido","Status do pedido","Número de referência SKU","Preço original"],["S1","2025-11-02 18:13","Cancelado","A",10],["S1","2025-11-02 18:13","Cancelado","A",10],["S2","2025-11-02 18:13","Concluído","A",5],["S3","2025-11-02 18:13","Concluído","A",5]]);
+    const base = parseShopeeRows([["ID do pedido","Data de criação do pedido","Status do pedido","Número de referência SKU","Preço original"],["S1","2026-11-02 18:13","Cancelado","A",10],["S1","2026-11-02 18:13","Cancelado","A",10],["S2","2026-11-02 18:13","Concluído","A",5],["S3","2026-11-02 18:13","Concluído","A",5]]);
     const existing = new Map([
       ["shopee|S1|A|vol1", { is_cancelled: false, status: "Concluído", gross: 10, refunds: 0 }],
       ["shopee|S2|A|vol1", { is_cancelled: true, status: "Cancelado", gross: 5, refunds: 5 }],
@@ -336,7 +336,7 @@ describe("ID repetido e writes duplicados", () => {
 
 describe("preço do metro (base do Custo G3)", () => {
   it("sem total gravado: custo = preço do metro do SKU × LANCE, não × quantidade", () => {
-    const venda = o({ sku: "104095", quantity: 1, total_meters: 30, sale_date: "2025-12-02T09:40:00-03:00" });
+    const venda = o({ sku: "104095", quantity: 1, total_meters: 30, sale_date: "2026-01-02T09:40:00-03:00" });
     expect(meterPriceTotal(venda, { "104095": 2.5 })).toBe(75);
     expect(lineCmv(venda, { "104095": 2.5 })).toBe(75);
     // quantidade não entra na conta do cabo

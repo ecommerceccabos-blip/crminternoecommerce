@@ -1,9 +1,10 @@
-import { LOCKED_TZ, LOCKED_YEARS, lockedYearReason } from "./locked-years";
+import { EXISTING_LOCKED_YEARS, LOCKED_TZ, LOCKED_YEARS, lockedYearReason } from "./locked-years";
 
 /**
  * Limpar ano (tela Importar): apagar todos os pedidos de um ano aberto
  * direto pelo app, para subir a planilha de novo do zero. Ano blindado
- * (2024) nunca entra — a limpeza consulta a mesma lista da blindagem.
+ * (2024) e ano de vendas existentes blindadas (2025) nunca entram —
+ * a limpeza consulta as mesmas listas da blindagem.
  *
  * O ano é o ano da venda em America/Sao_Paulo: o intervalo de
  * sale_date vai de 01/01 00:00 -03 até 01/01 do ano seguinte 00:00
@@ -42,6 +43,9 @@ export function yearRangeUtc(year: number): { start: string; end: string } {
 export function cleanYearBlockReason(year: number): string | null {
   if (!Number.isInteger(year) || year < 2000 || year > 2100) return "Ano inválido.";
   if (LOCKED_YEARS.includes(year)) return lockedYearReason(year);
+  if (EXISTING_LOCKED_YEARS.includes(year)) {
+    return `Ano ${year} blindado — vendas registradas não podem ser apagadas; só entram vendas novas.`;
+  }
   return null;
 }
 
@@ -52,7 +56,7 @@ export function isCleanableYear(year: number): boolean {
 /** Anos do seletor: os presentes nos pedidos + 2025/2026 + blindados
  *  (para o aviso aparecer), do mais novo para o mais velho. */
 export function cleanYearOptions(presentYears: Iterable<number>): number[] {
-  const years = new Set<number>([2025, 2026, ...LOCKED_YEARS]);
+  const years = new Set<number>([2025, 2026, ...LOCKED_YEARS, ...EXISTING_LOCKED_YEARS]);
   for (const y of presentYears) if (Number.isInteger(y) && y >= 2000 && y <= 2100) years.add(y);
   return [...years].sort((a, b) => b - a);
 }

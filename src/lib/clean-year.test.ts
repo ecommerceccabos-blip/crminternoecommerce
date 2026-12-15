@@ -22,12 +22,14 @@ describe("limpar ano", () => {
     expect(saleYear(end)).toBe(2026);
   });
 
-  it("2024 blindado nunca pode ser limpo; 2025/2026 podem", () => {
+  it("2024 e 2025 blindados nunca podem ser limpos; 2026 pode", () => {
     expect(isCleanableYear(2024)).toBe(false);
     expect(cleanYearBlockReason(2024)).toContain("Ano 2024 fechado/blindado");
-    expect(isCleanableYear(2025)).toBe(true);
+    // 2025: vendas registradas imutáveis — limpar apagaria a blindagem.
+    expect(isCleanableYear(2025)).toBe(false);
+    expect(cleanYearBlockReason(2025)).toContain("Ano 2025 blindado");
     expect(isCleanableYear(2026)).toBe(true);
-    expect(cleanYearBlockReason(2025)).toBeNull();
+    expect(cleanYearBlockReason(2026)).toBeNull();
     expect(isCleanableYear(2025.5)).toBe(false);
     expect(isCleanableYear(1999)).toBe(false);
   });
