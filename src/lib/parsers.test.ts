@@ -370,3 +370,110 @@ describe("cupom escondido no Total do Mercado Livre", () => {
     expect(rows[0]!.discounts).toBeUndefined();
   });
 });
+
+describe("mapeamento Shopee confirmado pelo usuário (2026-12-15)", () => {
+  // Exatamente como a planilha interna dele chama as contas:
+  // Preço original = venda bruta cheia; Desconto do vendedor = cupons;
+  // CUSTO DE ENVIOS (shipping_fees) = comissão líquida + serviço
+  // líquida; TARIFA PLATAFORMA (platform_fees) = frete líquido da
+  // loja (Total de frete pago pela loja − Desconto de Frete − Taxa
+  // de envio pagas pelo comprador, nunca negativo). Concluído vira
+  // Integrado; Cancelado mantém.
+  const header = ["ID do pedido", "Status do pedido", "Status da Devolução / Reembolso",
+    "Data de criação do pedido", "Nº de referência do SKU principal", "Nome do Produto",
+    "Número de referência SKU", "Nome da variação", "Preço original", "Preço acordado",
+    "Quantidade", "Subtotal do produto", "Desconto do vendedor", "Desconto do vendedor",
+    "Incentivo Shopee para ação comercial", "Cupom do vendedor", "Cupom",
+    "Incentivo de cupom", "Incentivo Pix Shopee", "Compensar Moedas Shopee",
+    "Valor Total", "Desconto de Frete", "Taxa de envio pagas pelo comprador",
+    "Taxa de Envio Reversa", "Total de frete pago pela loja",
+    "Taxa de transação", "Taxa de comissão líquida", "Taxa de serviço líquida",
+    "Nome do destinatário", "CPF do Comprador", "Cidade", "Cidade", "UF", "CEP"];
+  const row = (id: string, status: string, variation: string, qty: number, original: number,
+    discount: number, commission: number, service: number, freightStore: number, extra: Record<string, number> = {}) => {
+    const r: unknown[] = [id, status, "", "2026-02-02 23:51", "101131", "Cabo", "\n101131/10mts\n",
+      variation, original, original - discount, qty, (original - discount) * qty, discount, discount,
+      extra.incentiveAction ?? 0, extra.couponSeller ?? 0, extra.coupon ?? 0,
+      extra.incentiveCoupon ?? 0, extra.incentivePix ?? 0, extra.coins ?? 0,
+      (original - discount) * qty, extra.freightDiscount ?? 0, extra.freightBuyer ?? 0,
+      extra.reverse ?? 0, freightStore,
+      extra.transaction ?? 0, commission, service,
+      "Cliente", "12345678901", "", "São Paulo", "São Paulo", "01001000"];
+    return r;
+  };
+  it("bruto cheio, cupom separado, custo de envios e tarifa plataforma como ele definiu", () => {
+    const rows = parseShopeeRowsDetailed([header,
+      row("S1", "Concluído", "10 Metros", 2, 45, 13.5, 5.99, 4.32, 14.48, { transaction: 9.99 }),
+    ]).rows;
+    expect(rows[0]).toMatchObject({
+      external_id: "S1", status: "Integrado", is_cancelled: false, sku: "101131",
+      quantity: 2, gross: 90, discounts: 13.5, other_fees: 0,
+      shipping_fees: 10.31, platform_fees: 14.48, total_meters: 20,
+      city: "São Paulo", state: "SP",
+    });
+    expect(rows[0]!.order_key).toBe("shopee|S1|101131|vol1");
+  });
+  it("tarifa plataforma pelo frete líquido fecha a renda da venda do print (21,19)", () => {
+    // Venda real 250203793Y44P0: frete da loja 14,48 subsidiado por
+    // inteiro pela Shopee (Desconto de Frete 14,48, comprador 0).
+    const rows = parseShopeeRowsDetailed([header,
+      row("250203793Y44P0", "Concluído", "10 Metros", 1, 45, 13.5, 5.99, 4.32, 14.48,
+        { freightDiscount: 14.48, freightBuyer: 0 }),
+    ]).rows;
+    expect(rows[0]).toMatchObject({
+      gross: 45, discounts: 13.5, shipping_fees: 10.31, platform_fees: 0, bonuses: 0,
+    });
+    const renda = rows[0]!.gross - rows[0]!.discounts! - rows[0]!.shipping_fees! - rows[0]!.platform_fees!;
+    expect(renda).toBeCloseTo(21.19, 2);
+  });
+  it("frete líquido parcial entra; excedente de desconto/comprador não vira tarifa negativa nem bônus", () => {
+    const rows = parseShopeeRowsDetailed([header,
+      row("S5", "Concluído", "10 Metros", 1, 45, 13.5, 5.99, 4.32, 20,
+        { freightDiscount: 10, freightBuyer: 3.5 }),
+      row("S6", "Concluído", "10 Metros", 1, 45, 13.5, 5.99, 4.32, 14.48,
+        { freightDiscount: 14.48, freightBuyer: 5 }),
+    ]).rows;
+    expect(rows[0]!.platform_fees).toBe(6.5);
+    expect(rows[1]).toMatchObject({ platform_fees: 0, bonuses: 0 });
+  });
+  it("cancelada: bruto pelo preço original, estorno igual, status Cancelado", () => {
+    const rows = parseShopeeRowsDetailed([header,
+      row("S2", "Cancelado", "30 Metros", 1, 120, 30, 0, 0, 0),
+    ]).rows;
+    expect(rows[0]).toMatchObject({ status: "Cancelado", is_cancelled: true, gross: 120, refunds: 120, discounts: 30, total_meters: 30 });
+  });
+  it("variação sem metros não inventa LANCE; cupom/incentivo/moedas com valor entram sem duplicar", () => {
+    const rows = parseShopeeRowsDetailed([header,
+      row("S3", "Concluído", "Preto", 1, 80, 12, 12.92, 4.68, 31.16,
+        { couponSeller: 5, coupon: 2, incentiveAction: 3, incentiveCoupon: 1.5, incentivePix: 0.5, coins: 73, reverse: 6 }),
+    ]).rows;
+    expect(rows[0]!.total_meters).toBeUndefined();
+    expect(rows[0]).toMatchObject({ discounts: 19, bonuses: 5, other_fees: 0.73, reverse_shipping: 6 });
+  });
+  it("cabeçalho na linha 3 (rótulos no topo) e variação numérica pura é metragem", () => {
+    const rows = parseShopeeRowsDetailed([
+      ["", "NF-e", "PEDIDO", "NF-e Devolução", "Status Venda", "Valor Estornado"],
+      [],
+      header,
+      row("S7", "Concluído", "30", 2, 80, 12, 12.92, 4.68, 0),
+      row("S8", "Concluído", 50 as unknown as string, 1, 120, 30, 17.1, 6.3, 0),
+    ]).rows;
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ external_id: "S7", total_meters: 60 });
+    expect(rows[1]).toMatchObject({ external_id: "S8", total_meters: 50 });
+  });
+  it("re-subida corrige valores de venda existente (ano aberto)", () => {
+    const incoming = parseShopeeRowsDetailed([header,
+      row("S4", "Concluído", "20 Metros", 1, 70, 21, 9.31, 4.49, 14.48),
+    ]).rows;
+    const plan = planSync(incoming, new Map([[incoming[0]!.order_key, {
+      is_cancelled: false, status: "Concluído", gross: 49, refunds: 0, discounts: 0,
+      shipping_fees: 0, platform_fees: 13.8, bonuses: 0, other_fees: 21, reverse_shipping: 0,
+      title: "Cabo", buyer_name: "Cliente", sku: "101131", total_meters: null,
+    }]]));
+    expect(plan.updated).toBe(1);
+    expect(plan.toWrite[0]).toMatchObject({ gross: 70, discounts: 21, shipping_fees: 13.8, platform_fees: 14.48, other_fees: 0, total_meters: 20 });
+    expect(plan.details[0]!.reason).toContain("Custo de envios");
+    expect(plan.details[0]!.reason).toContain("Tarifa plataforma");
+  });
+});

@@ -517,14 +517,69 @@ export function parseMercadoLivreRows(rows: unknown[][]): OrderInput[] {
   return parseMercadoLivreRowsDetailed(rows).rows;
 }
 
+/** Metragem da variação Shopee ("10 Metros", "30 Metros" ou número
+ *  puro "10"/30, como o usuário edita): metros POR UNIDADE;
+ *  LANCE = metros × Quantidade. Variação sem número de metros
+ *  ("Preto", "Bege", vazia) não inventa LANCE. */
+export function shopeeVariationMeters(variation: unknown, quantity: unknown): number | undefined {
+  const text = str(variation);
+  const m = text.match(/(\d+(?:[.,]\d+)?)\s*(?:metros?|mts?|m)\b/i) ??
+    text.match(/^(\d+(?:[.,]\d+)?)$/);
+  if (!m) return undefined;
+  const meters = num(m[1]);
+  if (meters <= 0) return undefined;
+  return round2(meters * (num(quantity) || 1));
+}
+
+const SHOPEE_ID_HEADERS = ["ID do pedido", "ID da venda", "Número do pedido", "Nº do pedido"];
+
 export function parseShopeeRowsDetailed(rows: unknown[][]): { rows: PlatformOrderInput[]; rejected: RejectedPlatformRow[] } {
-  const ix = indexer(rows[0] ?? []);
+  // Cabeçalho em qualquer linha, como no ML: o arquivo editado pelo
+  // usuário traz 2 linhas de rótulos no topo e o cabeçalho real na
+  // linha 3. Sem isso, a subida retornava 0 linhas.
+  const idKeys = SHOPEE_ID_HEADERS.map(normalizeHeader);
+  const headerIdx = rows.findIndex((r) => r.some((cell) => idKeys.includes(normalizeHeader(cell))));
+  const hi = headerIdx >= 0 ? headerIdx : 0;
+  const ix = indexer(rows[hi] ?? []);
   const c = {
-    id: ix("ID do pedido"), date: ix("Data de criação do pedido"), status: ix("Status do pedido"),
-    ret: ix("Status da Devolução / Reembolso"), sku: ix("Número de referência SKU"), skuMain: ix("Nº de referência do SKU principal"),
-    title: ix("Nome do Produto"), qty: ix("Quantidade"), total: ix("Valor Total"), commission: ix("Taxa de comissão líquida"),
-    service: ix("Taxa de serviço líquida"), trans: ix("Taxa de transação"), reverse: ix("Taxa de Envio Reversa"),
-    discount: ix("Desconto do vendedor"), cpf: ix("CPF do Comprador"), name: ix("Nome do destinatário"),
+    id: ix(SHOPEE_ID_HEADERS), date: ix("Data de criação do pedido"), status: ix("Status do pedido"),
+    ret: ix("Status da Devolução / Reembolso"),
+    // SKU é o principal, limpo — não o da variação com sufixo
+    // ("101131/10mts"), para casar com complemento/manual.
+    skuMain: ix("Nº de referência do SKU principal"), sku: ix("Número de referência SKU"),
+    title: ix("Nome do Produto"), variation: ix("Nome da variação"), qty: ix("Quantidade"),
+    // Mapeamento confirmado pelo usuário (2026-12-15), exatamente como
+    // a planilha interna dele chama as contas — mesmo com os nomes
+    // "trocados" em relação ao senso comum:
+    //   Preço original -> venda bruta cheia (antes do desconto)
+    //   Desconto do vendedor -> cupons (discounts)
+    //   CUSTO DE ENVIOS (shipping_fees) = Taxa de comissão líquida
+    //     + Taxa de serviço líquida (só essas duas; a Taxa de
+    //     transação fica fora, como ele definiu)
+    //   TARIFA PLATAFORMA (platform_fees) = frete LÍQUIDO da loja:
+    //     Total de frete pago pela loja − Desconto de Frete
+    //     − Taxa de envio pagas pelo comprador, nunca negativo.
+    //     O desconto é o subsídio da Shopee (frete grátis): na venda
+    //     250203793Y44P0, frete da loja 14,48 e desconto 14,48 ->
+    //     tarifa 0, fechando 45,00 − 13,50 − 10,31 = 21,19.
+    originalPrice: ix("Preço original"), discount: ix("Desconto do vendedor"),
+    commission: ix("Taxa de comissão líquida"), service: ix("Taxa de serviço líquida"),
+    freightStore: ix("Total de frete pago pela loja"),
+    freightDiscount: ix("Desconto de Frete"),
+    freightBuyer: ix("Taxa de envio pagas pelo comprador"),
+    reverse: ix("Taxa de Envio Reversa"),
+    // Com valor, entram sem duplicar o Desconto do vendedor:
+    // Cupom do vendedor/Cupom somam em cupons (discounts); incentivos
+    // da plataforma (ação comercial, cupom, Pix Shopee e o ajuste de
+    // participação, com sinal) somam em bônus; Compensar Moedas
+    // Shopee vem em moedas (100 moedas = R$ 1) e entra em outras
+    // taxas convertido para reais.
+    couponSeller: ix("Cupom do vendedor"), coupon: ix("Cupom"),
+    incentiveAction: ix("Incentivo Shopee para ação comercial"),
+    incentiveAdjust: ix("Ajuste por participação em ação comercial"),
+    incentiveCoupon: ix("Incentivo de cupom"), incentivePix: ix("Incentivo Pix Shopee"),
+    coins: ix("Compensar Moedas Shopee"),
+    cpf: ix("CPF do Comprador"), name: ix("Nome do destinatário"),
     city: ix("Cidade", "last"), uf: ix("UF"), cep: ix("CEP"),
   };
   const seen = new Set<string>();
@@ -535,28 +590,48 @@ export function parseShopeeRowsDetailed(rows: unknown[][]): { rows: PlatformOrde
   // geram vol1, vol2, … em vez de colidir na order_key. Valores de nível
   // de pedido (gross, taxas) continuam só na primeira linha do pedido.
   const volCounts = new Map<string, number>();
-  for (const r of rows.slice(1)) {
+  for (const r of rows.slice(hi + 1)) {
     const id = str(at(r, c.id));
     if (!id) continue;
     const first = !seen.has(id);
     seen.add(id);
-    const status = str(at(r, c.status));
+    const rawStatus = str(at(r, c.status));
     const ret = str(at(r, c.ret));
-    const cancelled = isCancelledStatus(status, ret) || /não pago/i.test(status);
-    const gross = first ? num(at(r, c.total)) : 0; // order-level values only on the first line
-    const sku = str(at(r, c.sku)) || str(at(r, c.skuMain));
+    const cancelled = isCancelledStatus(rawStatus, ret) || /não pago/i.test(rawStatus);
+    // Status na língua da planilha interna: Concluído vira Integrado,
+    // Cancelado mantém Cancelado.
+    const status = /^conclu[ií]do$/i.test(rawStatus) ? "Integrado" : rawStatus;
+    const quantity = num(at(r, c.qty)) || 1;
+    // Bruto cheio pelo Preço original (por unidade × quantidade),
+    // inclusive na cancelada — estorno igual ao bruto, conta como a
+    // planilha. Sem Preço original na planilha, bruto 0 (só o nº da
+    // venda é obrigatório; campo vazio sobe igual).
+    const gross = first ? round2(num(at(r, c.originalPrice)) * quantity) : 0;
+    const sku = str(at(r, c.skuMain)) || str(at(r, c.sku));
     const document = str(at(r, c.cpf)).replace(/\D/g, "");
     const saleDate = parseDate(at(r, c.date));
     const volBase = `shopee|${id}|${sku}`;
     const vol = (volCounts.get(volBase) ?? 0) + 1;
     volCounts.set(volBase, vol);
+    const totalMeters = shopeeVariationMeters(at(r, c.variation), quantity);
     const row: PlatformOrderInput = {
       order_key: orderKeyWithVolume("shopee", id, sku, vol), channel: "shopee", external_id: id, sale_date: saleDate ?? "",
       status: ret && cancelled ? `${status} / ${ret}` : status, is_cancelled: cancelled, sku,
-      title: str(at(r, c.title)), quantity: num(at(r, c.qty)) || 1, gross,
-      platform_fees: first ? abs(at(r, c.commission)) + abs(at(r, c.service)) + abs(at(r, c.trans)) : 0,
-      shipping_fees: 0, reverse_shipping: first ? abs(at(r, c.reverse)) : 0,
-      other_fees: first ? abs(at(r, c.discount)) : 0, bonuses: 0, refunds: cancelled ? gross : 0,
+      title: str(at(r, c.title)), quantity, gross,
+      ...(totalMeters !== undefined ? { total_meters: totalMeters } : {}),
+      // TARIFA PLATAFORMA = frete líquido da loja (cheio menos o
+      // subsídio da Shopee e o que o comprador pagou). Excedente de
+      // desconto/comprador não vira tarifa negativa nem bônus.
+      platform_fees: first ? round2(Math.max(0,
+        abs(at(r, c.freightStore)) - abs(at(r, c.freightDiscount)) - abs(at(r, c.freightBuyer)))) : 0,
+      // CUSTO DE ENVIOS = comissão líquida + serviço líquida.
+      shipping_fees: first ? round2(abs(at(r, c.commission)) + abs(at(r, c.service))) : 0,
+      reverse_shipping: first ? abs(at(r, c.reverse)) : 0,
+      other_fees: first ? round2(abs(at(r, c.coins)) / 100) : 0,
+      bonuses: first ? round2(num(at(r, c.incentiveAction)) + num(at(r, c.incentiveAdjust)) +
+        num(at(r, c.incentiveCoupon)) + num(at(r, c.incentivePix))) : 0,
+      refunds: cancelled ? gross : 0,
+      discounts: first ? round2(abs(at(r, c.discount)) + abs(at(r, c.couponSeller)) + abs(at(r, c.coupon))) : 0,
       is_ad_sale: false, buyer_name: str(at(r, c.name)), document, doc_type: docType(document),
       city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))), cep: str(at(r, c.cep)).replace(/\D/g, ""),
     };
@@ -614,6 +689,8 @@ export type PlaceholderRow = {
   title?: string; buyer_name?: string; awaiting?: boolean;
   is_cancelled: boolean; status: string; gross: number; refunds: number;
   discounts?: number | null;
+  shipping_fees?: number | null; platform_fees?: number | null;
+  bonuses?: number | null; other_fees?: number | null; reverse_shipping?: number | null;
   sale_date?: string | null;
   total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null;
   invoice_number?: string | null; internal_order_id?: string | null; notes?: string | null;
@@ -622,6 +699,10 @@ export type PlaceholderRow = {
 type ExistingRow = {
   is_cancelled: boolean; status: string; gross: number; refunds: number;
   discounts?: number | null;
+  shipping_fees?: number | null; platform_fees?: number | null;
+  bonuses?: number | null; other_fees?: number | null; reverse_shipping?: number | null;
+  shipping_fees?: number | null; platform_fees?: number | null;
+  bonuses?: number | null; other_fees?: number | null; reverse_shipping?: number | null;
   sale_date?: string | null; title?: string; buyer_name?: string; sku?: string;
   total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null;
   invoice_number?: string | null; internal_order_id?: string | null; notes?: string | null;
@@ -743,7 +824,11 @@ export function planSync(
           plan.toWrite.push(written);
           plan.details.push({ ...base, category: "cancelamento", reason: `Pré-cadastro manual atualizado — status "${ph.status || "Concluída"}" → "Cancelado"; estorno ${fmtBRL(Number(o.refunds) || 0)}.` });
         } else if (!isAwaiting(ph, true) && ph.status === o.status && Number(ph.gross) === Number(o.gross) && Number(ph.refunds) === Number(o.refunds) &&
-          (o.discounts === undefined || Number(ph.discounts ?? 0) === Number(o.discounts))) {
+          (o.discounts === undefined || Number(ph.discounts ?? 0) === Number(o.discounts)) &&
+          (ph.shipping_fees === undefined || Number(ph.shipping_fees ?? 0) === Number(o.shipping_fees ?? 0)) &&
+          (ph.platform_fees === undefined || Number(ph.platform_fees ?? 0) === Number(o.platform_fees ?? 0)) &&
+          (ph.bonuses === undefined || Number(ph.bonuses ?? 0) === Number(o.bonuses ?? 0)) &&
+          (ph.other_fees === undefined || Number(ph.other_fees ?? 0) === Number(o.other_fees ?? 0))) {
           plan.skipped++;
           plan.details.push({ ...base, category: "ignorada", reason: "Já importada, sem mudança." });
         } else {
@@ -778,6 +863,21 @@ export function planSync(
     // Cupom só compara quando a planilha traz Total/cupom (discounts
     // definido); sem isso, re-subida não apaga cupom já gravado.
     if (o.discounts !== undefined && Number(e.discounts ?? 0) !== Number(o.discounts)) changes.push(`Cupom ${fmtBRL(Number(e.discounts ?? 0))} → ${fmtBRL(Number(o.discounts))}`);
+    // Valores da plataforma (ex.: mapeamento Shopee corrigido):
+    // re-subida atualiza venda existente em ano aberto. Só compara
+    // quando quem chamou buscou o campo gravado (undefined = não
+    // buscado, não presume zero).
+    const valueChanges: [string, number | null | undefined, number | null | undefined][] = [
+      ["Custo de envios", e.shipping_fees, o.shipping_fees],
+      ["Tarifa plataforma", e.platform_fees, o.platform_fees],
+      ["Bônus", e.bonuses, o.bonuses],
+      ["Outras taxas", e.other_fees, o.other_fees],
+      ["Envio reverso", e.reverse_shipping, o.reverse_shipping],
+    ];
+    for (const [label, before, after] of valueChanges) {
+      if (before === undefined || after == null) continue;
+      if (Number(before ?? 0) !== Number(after)) changes.push(`${label} ${fmtBRL(Number(before ?? 0))} → ${fmtBRL(Number(after))}`);
+    }
     if (changes.length) {
       plan.updated++;
       plan.toWrite.push(clean);

@@ -613,9 +613,9 @@ function Importar() {
       if (!rows.length && !rejected.length) throw new Error("Nenhuma venda encontrada. Confira se a planilha é do canal correto.");
       if (rejected.length) toast.warning(`${rejected.length} linha(s) rejeitada(s) por data ausente, sem ano ou inválida — clique em Rejeitadas no relatório para ver cada uma.`);
       const keys = [...new Set(rows.map((r) => r.order_key))];
-      const existing = new Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number; sale_date?: string | null; title?: string; buyer_name?: string; sku?: string; total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null; invoice_number?: string | null; internal_order_id?: string | null; notes?: string | null }>();
+      const existing = new Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number; discounts?: number | null; shipping_fees?: number | null; platform_fees?: number | null; bonuses?: number | null; other_fees?: number | null; reverse_shipping?: number | null; sale_date?: string | null; title?: string; buyer_name?: string; sku?: string; total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null; invoice_number?: string | null; internal_order_id?: string | null; notes?: string | null }>();
       for (let i = 0; i < keys.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,is_cancelled,status,gross,refunds,sale_date,title,buyer_name,sku,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes").in("order_key", keys.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,is_cancelled,status,gross,refunds,discounts,shipping_fees,platform_fees,bonuses,other_fees,reverse_shipping,sale_date,title,buyer_name,sku,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes").in("order_key", keys.slice(i, i + 200));
         if (error) throw error;
         for (const d of data) existing.set(d.order_key, d);
       }
@@ -630,7 +630,7 @@ function Importar() {
       const saleIds = [...new Set(rows.map((r) => r.external_id))];
       const placeholders = new Map<string, PlaceholderRow[]>();
       for (let i = 0; i < saleIds.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,channel,external_id,sku,title,buyer_name,gross,is_cancelled,status,refunds,sale_date,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes").in("external_id", saleIds.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,channel,external_id,sku,title,buyer_name,gross,is_cancelled,status,refunds,discounts,shipping_fees,platform_fees,bonuses,other_fees,reverse_shipping,sale_date,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes").in("external_id", saleIds.slice(i, i + 200));
         if (error) throw error;
         for (const d of data) {
           const awaiting = !d.title && !d.buyer_name;
