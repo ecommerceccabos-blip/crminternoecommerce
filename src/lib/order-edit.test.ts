@@ -126,6 +126,26 @@ describe("incluir pacote novo no Drawer (kit solar)", () => {
       "shopee", "2508293A4T10PF", "700004",
     )).toBe("shopee|2508293A4T10PF|700004|vol2");
   });
+  it("nunca colide com chave antiga sem vol, vol01 ou fora do padrão", () => {
+    // Chave antiga sem sufixo de volume ocupa o vol1 do mesmo SKU.
+    expect(nextPackageOrderKey(
+      ["shopee|2508293A4T10PF|700004"], "shopee", "2508293A4T10PF", "700004",
+    )).toBe("shopee|2508293A4T10PF|700004|vol2");
+    expect(nextPackageOrderKey(
+      ["shopee|2508064JDX4G90|700004|vol01", "shopee|2508064JDX4G90|700004|VOL2"],
+      "shopee", "2508064JDX4G90", "700004",
+    )).toBe("shopee|2508064JDX4G90|700004|vol3");
+    // Mesmo SKU em identidade #2 não bloqueia a identidade principal.
+    expect(nextPackageOrderKey(
+      ["shopee|2508293A4T10PF#2|700004|vol1"], "shopee", "2508293A4T10PF", "700004",
+    )).toBe("shopee|2508293A4T10PF|700004|vol1");
+    // Pacote já gravado no banco (fora do Drawer) entra na conta.
+    const row = buildNewPackageRow(sale, pkg, [
+      "shopee|2508293A4T10PF|700003|vol1",
+      "shopee|2508293A4T10PF|700004|vol1",
+    ]);
+    expect(row.order_key).toBe("shopee|2508293A4T10PF|700004|vol2");
+  });
   it("linha nova herda a venda e traz valores próprios zerados", () => {
     const row = buildNewPackageRow(sale, pkg, ["shopee|2508293A4T10PF|kitsolar6|vol1"]);
     expect(row.order_key).toBe("shopee|2508293A4T10PF|700004|vol1");

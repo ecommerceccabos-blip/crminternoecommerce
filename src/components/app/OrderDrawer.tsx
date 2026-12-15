@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { cancelledCleanFields, channelLabel, docType, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { lockedYearOf, lockedYearReason } from "@/lib/locked-years";
-import { buildNewPackageRow, buildSaleDate, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "@/lib/order-edit";
+import { buildNewPackageRow, buildSaleDate, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "@/lib/order-edit";
 import { errorMessage } from "@/lib/error-message";
 
 /** Destaque dos campos editáveis do Drawer: borda laranja + fundo leve. */
@@ -307,6 +307,22 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
         }
       }
     }
+    // Chaves que já existem no banco para esta venda: o Drawer pode
+    // estar com a lista de pacotes desatualizada (pacote incluído num
+    // salvamento anterior, linha de outra identidade #2, chave antiga
+    // sem volN). Sem conferir o banco, o próximo volume gerado a
+    // partir só dos pacotes da tela colide (23505 orders_order_key).
+    const identitySegment = saleIdentitySegment(order);
+    const fetchDbKeys = async (): Promise<{ id: string; order_key: string }[]> => {
+      const byId = new Map<string, { id: string; order_key: string }>();
+      const { data } = await supabase.from("orders").select("id,order_key").eq("external_id", order.external_id);
+      for (const r of data ?? []) byId.set(r.id, r);
+      const { data: byKey } = await supabase.from("orders").select("id,order_key")
+        .like("order_key", `${order.channel}|${identitySegment}|%`);
+      for (const r of byKey ?? []) byId.set(r.id, r);
+      return [...byId.values()];
+    };
+    let dbRows = await fetchDbKeys();
     // SKU alterado troca também o segmento da order_key. Se a chave nova
     // colidir com outro pacote da mesma venda, esse pacote não salva
     // (os demais salvam) e o usuário é avisado.
@@ -319,6 +335,17 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     packages.forEach((p, i) => {
       const skuChanged = (pkgEdits[p.id]?.sku.trim() ?? p.sku) !== (p.sku ?? "");
       if (skuChanged && finalKeys.some((k, j) => j !== i && k === finalKeys[i])) blocked.add(p.id);
+    });
+    // Chave nova de SKU alterado que já existe no banco em OUTRA linha
+    // (fora da tela): sobe para o próximo volume livre em vez de 23505.
+    packages.forEach((p, i) => {
+      if (blocked.has(p.id) || finalKeys[i] === p.order_key) return;
+      if (dbRows.some((r) => r.id !== p.id && r.order_key === finalKeys[i])) {
+        finalKeys[i] = nextPackageOrderKey(
+          [...dbRows.map((r) => r.order_key), ...finalKeys],
+          order.channel, identitySegment, pkgEdits[p.id]?.sku.trim() ?? p.sku ?? "",
+        );
+      }
     });
     const now = new Date().toISOString();
     const patches = new Map<string, Record<string, unknown>>();
@@ -412,14 +439,16 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       toast.error(`${names} não foi salvo: o SKU novo gera a mesma chave de outro pacote desta venda. Troque o SKU ou confira os pacotes.`);
     }
     // Pacotes novos: uma linha por pacote, mesma venda, próximo
-    // volume livre (considerando também os outros pacotes novos).
-    const plannedKeys = [...finalKeys];
-    const newRows = newPkgs.map((np) => {
+    // volume livre considerando os pacotes da tela, os outros
+    // pacotes novos E todas as chaves já gravadas no banco.
+    const buildNewRows = (dbKeys: string[]) => {
+    const plannedKeys = [...finalKeys, ...dbKeys];
+    return newPkgs.map((np) => {
       const e = np.edit;
       const row = buildNewPackageRow({
         channel: order.channel,
         externalId: order.external_id,
-        identitySegment: saleIdentitySegment(order),
+        identitySegment,
         saleDate: newSaleDate,
         status: sale.cancelled !== Boolean(order.is_cancelled)
           ? (sale.cancelled ? "Cancelada" : "Concluída")
@@ -458,6 +487,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       plannedKeys.push(row.order_key);
       return row;
     });
+    };
+    let newRows = buildNewRows(dbRows.map((r) => r.order_key));
     if (patches.size === 0 && newRows.length === 0 && !pendChanged) {
       if (!blocked.size) toast("Nenhuma alteração para salvar");
       return;
@@ -470,12 +501,18 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       }
     }
     if (newRows.length) {
-      const { error } = await supabase.from("orders").insert(newRows);
-      if (error) {
-        toast.error(errorMessage(error, "Erro ao incluir o pacote novo"));
-        return;
+      // Se mesmo assim colidir (outro salvamento entrou no meio),
+      // relê as chaves do banco, regenera os volumes e tenta de novo.
+      for (let attempt = 0; ; attempt++) {
+        const { error } = await supabase.from("orders").insert(newRows);
+        if (!error) { setNewPkgs([]); break; }
+        if (error.code !== "23505" || attempt >= 4) {
+          toast.error(errorMessage(error, "Erro ao incluir o pacote novo"));
+          return;
+        }
+        dbRows = await fetchDbKeys();
+        newRows = buildNewRows(dbRows.map((r) => r.order_key));
       }
-      setNewPkgs([]);
     }
     toast.success(isPendencia ? "Alterações salvas — venda marcada como pendência" : "Alterações salvas");
     qc.invalidateQueries({ queryKey: ["orders"] });

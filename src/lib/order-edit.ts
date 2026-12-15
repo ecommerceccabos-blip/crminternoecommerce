@@ -130,10 +130,27 @@ export function nextPackageOrderKey(
   identitySegment: string,
   sku: string,
 ): string {
-  const used = new Set(existingKeys);
+  const prefix = `${channel}|${identitySegment}|${sku.trim()}`;
+  const used = new Set<string>();
+  const usedVols = new Set<number>();
+  for (const raw of existingKeys) {
+    const key = String(raw ?? "").trim();
+    if (!key) continue;
+    used.add(key);
+    // Formatos antigos/fora do padrão do MESMO canal|identidade|SKU
+    // também ocupam volume: sem sufixo ("canal|id|sku") equivale a
+    // vol1, "vol01"/"VOL1" idem, e qualquer sufixo após o SKU conta
+    // como pacote já existente daquela combinação.
+    if (key === prefix) usedVols.add(1);
+    else if (key.startsWith(`${prefix}|`)) {
+      const suffix = key.slice(prefix.length + 1).trim();
+      const m = suffix.match(/^vol0*(\d+)$/i);
+      usedVols.add(m ? Math.max(1, Number(m[1])) : 1);
+    }
+  }
   for (let vol = 1; ; vol++) {
-    const key = `${channel}|${identitySegment}|${sku.trim()}|vol${vol}`;
-    if (!used.has(key)) return key;
+    const key = `${prefix}|vol${vol}`;
+    if (!used.has(key) && !usedVols.has(vol)) return key;
   }
 }
 
