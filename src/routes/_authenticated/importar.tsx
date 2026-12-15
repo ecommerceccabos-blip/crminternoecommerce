@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,8 @@ import { volumeOfOrderKey } from "@/lib/finance";
 import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type InternalRow, type RejectedInternalRow } from "@/lib/internal-sheet";
 import { loadPendencias, persistPendencias, type ImportFlagDetail } from "@/lib/pendencias";
 import { errorMessage } from "@/lib/error-message";
-import { isLockedSaleDate, lockedDateReason, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
+import { isLockedSaleDate, lockedDateReason, lockedYearOf, lockedYearReason, saleYear } from "@/lib/locked-years";
+import { cleanYearBlockReason, cleanYearConfirmed, cleanYearOptions, yearRangeUtc } from "@/lib/clean-year";
 import { planRepeatCustomerUpdates, type RepeatOrderRow } from "@/lib/repeat-customers";
 
 export const Route = createFileRoute("/_authenticated/importar")({
@@ -441,6 +442,160 @@ async function recomputeRepeatCustomersOpenYears() {
   }
 }
 
+/** Limpar ano: apaga todos os pedidos de um ano aberto direto pelo app
+ *  (Supabase), para subir a planilha de novo do zero. Ano blindado
+ *  (2024) é bloqueado; a confirmação exige digitar o ano. Não apaga
+ *  Custo G3 (sku_costs) nem ADS (ad_expenses) e não reseta sequência. */
+function CleanYearPanel() {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [years, setYears] = useState<number[]>(() => cleanYearOptions([]));
+  const [year, setYear] = useState(2025);
+  const [count, setCount] = useState<number | null>(null);
+  const [confirm, setConfirm] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const blockReason = cleanYearBlockReason(year);
+
+  // Anos presentes nos pedidos, para o seletor (além de 2025/2026 e do blindado).
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const present = new Set<number>();
+        for (let page = 0; ; page++) {
+          const { data, error } = await supabase.from("orders")
+            .select("sale_date").order("sale_date", { ascending: true })
+            .range(page * 1000, page * 1000 + 999);
+          if (error) throw error;
+          for (const d of data) { const y = saleYear(d.sale_date); if (y != null) present.add(y); }
+          if (data.length < 1000) break;
+        }
+        if (!cancelled) setYears(cleanYearOptions(present));
+      } catch (e) {
+        if (!cancelled) toast.error(errorMessage(e, "Erro ao listar os anos."));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [open]);
+
+  const refreshCount = async (y: number) => {
+    const { start, end } = yearRangeUtc(y);
+    const { count: n, error } = await supabase.from("orders")
+      .select("id", { count: "exact", head: true })
+      .gte("sale_date", start).lt("sale_date", end);
+    if (error) throw error;
+    return n ?? 0;
+  };
+
+  // Quantas linhas serão apagadas, antes de qualquer confirmação.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setCount(null);
+    setConfirm("");
+    setProgress(null);
+    refreshCount(year)
+      .then((n) => { if (!cancelled) setCount(n); })
+      .catch((e) => { if (!cancelled) toast.error(errorMessage(e, "Erro ao contar os pedidos do ano.")); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, year]);
+
+  const cleanYear = async () => {
+    if (blockReason || !cleanYearConfirmed(confirm, year) || deleting) return;
+    setDeleting(true);
+    const { start, end } = yearRangeUtc(year);
+    let done = 0;
+    try {
+      const total = await refreshCount(year);
+      setCount(total);
+      setProgress({ done: 0, total });
+      // Apaga em lotes de ids dentro do intervalo do ano, com progresso.
+      for (;;) {
+        const { data, error } = await supabase.from("orders").select("id")
+          .gte("sale_date", start).lt("sale_date", end).limit(500);
+        if (error) throw error;
+        if (!data.length) break;
+        const { error: deleteError } = await supabase.from("orders")
+          .delete().in("id", data.map((d) => d.id));
+        if (deleteError) throw deleteError;
+        done += data.length;
+        setProgress({ done, total });
+      }
+      const remaining = await refreshCount(year);
+      setCount(remaining);
+      setConfirm("");
+      qc.invalidateQueries({ queryKey: ["orders"] });
+      if (remaining === 0) toast.success(`Ano ${year} limpo: ${done} pedido(s) apagado(s). Pode subir a planilha.`);
+      else toast.warning(`Apagados ${done}, mas ainda restam ${remaining} pedido(s) de ${year} — confira e tente de novo.`);
+    } catch (e) {
+      toast.error(errorMessage(e, `Erro ao limpar ${year}.`));
+      if (done > 0) {
+        qc.invalidateQueries({ queryKey: ["orders"] });
+        toast.warning(`${done} pedido(s) já foram apagados antes do erro.`);
+      }
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  return (
+    <div className="rounded-md border border-destructive/30 bg-card p-4">
+      <button type="button" onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between text-left text-sm font-medium">
+        <span>Limpar ano</span>
+        <span className="text-muted-foreground">{open ? "▴" : "▾"}</span>
+      </button>
+      {open && (
+        <div className="mt-3 space-y-3 text-sm">
+          <p className="text-muted-foreground">
+            Apaga <strong>todos os pedidos</strong> do ano escolhido, para subir a planilha de novo do zero.
+            Ano blindado não pode ser limpo. Custo G3 e ADS não são apagados.
+          </p>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="space-y-1">
+              <label className="font-medium">Ano</label>
+              <Select value={String(year)} onValueChange={(v) => setYear(Number(v))} disabled={deleting}>
+                <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {years.map((y) => <SelectItem key={y} value={String(y)}>{y}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <p className="pb-2">
+              {count === null
+                ? "Contando pedidos…"
+                : <><strong>{count}</strong> pedido(s) de {year} serão apagados.</>}
+            </p>
+          </div>
+          {blockReason ? (
+            <p className="font-medium text-destructive">{blockReason} Limpeza bloqueada.</p>
+          ) : (
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="space-y-1">
+                <label className="font-medium">Digite {year} para confirmar</label>
+                <Input value={confirm} onChange={(e) => setConfirm(e.target.value)}
+                  placeholder={String(year)} inputMode="numeric" className="w-32" disabled={deleting} />
+              </div>
+              <Button variant="destructive" onClick={cleanYear}
+                disabled={deleting || count === null || count === 0 || !cleanYearConfirmed(confirm, year)}>
+                {deleting ? "Apagando…" : `Apagar pedidos de ${year}`}
+              </Button>
+              {progress && (
+                <p className="pb-2 text-muted-foreground">
+                  Apagados {progress.done} de {progress.total}…
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Importar() {
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -627,6 +782,7 @@ function Importar() {
           <p className="text-xs text-muted-foreground">Limpa só a exibição desta sessão — as revisões salvas neste navegador não são apagadas.</p>
         </div>
       )}
+      <CleanYearPanel />
     </div>
   );
 }
