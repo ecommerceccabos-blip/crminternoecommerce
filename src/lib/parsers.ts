@@ -350,19 +350,39 @@ export function assumedSaleDate(raw: unknown, year: number): { iso: string; note
   return { iso, note: `Data assumida do ano da planilha (${year}) — revisar` };
 }
 
+/** Normaliza cabeçalho p/ reconhecer variantes da plataforma sem o
+ *  usuário mexer na planilha: sem acento, sem pontuação, espaços únicos.
+ *  "N.º de venda", "Nº de venda" e "Numero de venda" viram a mesma chave. */
+export function normalizeHeader(v: unknown): string {
+  return str(v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+}
+
 function indexer(header: unknown[]) {
-  const h = header.map((x) => str(x).toLowerCase());
-  return (name: string, which: "first" | "last" = "first", prefix = false) => {
-    const n = name.toLowerCase();
-    const match = (x: string) => (prefix ? x.startsWith(n) : x === n);
-    return which === "first" ? h.findIndex(match) : h.length - 1 - [...h].reverse().findIndex(match);
+  const h = header.map(normalizeHeader);
+  return (name: string | string[], which: "first" | "last" = "first", prefix = false) => {
+    const names = (Array.isArray(name) ? name : [name]).map(normalizeHeader);
+    const match = (x: string) => names.some((n) => (prefix ? x.startsWith(n) : x === n));
+    if (which === "first") return h.findIndex(match);
+    const rev = [...h].reverse().findIndex(match);
+    return rev < 0 ? -1 : h.length - 1 - rev;
   };
 }
 const at = (row: unknown[], i: number) => (i >= 0 && i < row.length ? row[i] : undefined);
 
 function sheetRows(buf: ArrayBuffer, name: string): unknown[][] {
   const wb = XLSX.read(buf, { type: "array" });
-  const sheetName = wb.SheetNames.find((n) => n.toLowerCase() === name.toLowerCase()) ?? wb.SheetNames[0] ?? "";
+  // Aba oculta nunca é lida: prefere a aba nomeada visível, senão a
+  // primeira visível; só cai para oculta se não houver nenhuma visível.
+  const hidden = (n: string) => {
+    const i = wb.SheetNames.indexOf(n);
+    return Boolean(wb.Workbook?.Sheets?.[i]?.Hidden);
+  };
+  const sheetName =
+    wb.SheetNames.find((n) => n.toLowerCase() === name.toLowerCase() && !hidden(n)) ??
+    wb.SheetNames.find((n) => !hidden(n)) ??
+    wb.SheetNames.find((n) => n.toLowerCase() === name.toLowerCase()) ??
+    wb.SheetNames[0] ?? "";
   const ws = wb.Sheets[sheetName];
   if (!ws) return [];
   return XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" });
@@ -388,17 +408,31 @@ function fillAssumedDates(out: PlatformOrderInput[], pending: { row: PlatformOrd
 
 export type PlatformOrderInput = OrderInput & { date_assumed_note?: string };
 
+const ML_ID_HEADERS = ["N.º de venda", "Nº de venda", "Número de venda", "N.º da venda", "ID da venda", "Pedido"];
+
 export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: PlatformOrderInput[]; rejected: RejectedPlatformRow[] } {
-  const headerIdx = rows.findIndex((r) => str(r[0]) === "N.º de venda");
+  // Cabeçalho pode vir na 1ª linha (export novo, dez/2025) ou depois do
+  // preâmbulo (export antigo); o nº da venda pode não ser a 1ª coluna.
+  const idKeys = ML_ID_HEADERS.map(normalizeHeader);
+  const headerIdx = rows.findIndex((r) => r.some((cell) => idKeys.includes(normalizeHeader(cell))));
   const hi = headerIdx >= 0 ? headerIdx : 5;
   const ix = indexer(rows[hi] ?? []);
   const c = {
-    id: ix("N.º de venda"), date: ix("Data de venda"), state: ix("Estado"), desc: ix("Descrição do status"),
-    units: ix("Unidades"), gross: ix("Receita por produtos (BRL)"), fee: ix("Tarifa de venda e impostos (BRL)"),
-    ship: ix("Tarifas de envio (BRL)"), shipRevenue: ix("Receita por envio (BRL)"),
+    id: ix(ML_ID_HEADERS), date: ix(["Data de venda", "Data da venda"]),
+    state: ix(["Estado", "Status"]), desc: ix("Descrição do status"),
+    units: ix(["Unidades", "Quantidade"]),
+    gross: ix(["Receita por produtos (BRL)", "Receita por produto (BRL)"]),
+    fee: ix(["Tarifa de venda e impostos (BRL)", "Tarifas de venda e impostos (BRL)", "Tarifa de venda (BRL)"]),
+    ship: ix(["Tarifas de envio (BRL)", "Tarifa de envio (BRL)"]), shipRevenue: ix("Receita por envio (BRL)"),
+    // Acréscimo pago pelo comprador e a taxa de parcelamento equivalente
+    // se anulam no Total do ML; entram como bônus/outras taxas p/ fechar.
+    surcharge: ix("Receita por acréscimo no preço", "first", true),
+    installmentFee: ix("Taxa de parcelamento", "first", true),
     diff: ix("Custo por diferenças nas medidas", "first", true),
-    bonus: ix("Descontos e bônus"), cancel: ix("Cancelamentos e reembolsos (BRL)"), ads: ix("Venda por publicidade"),
-    sku: ix("SKU"), title: ix("Título do anúncio"), buyer: ix("Comprador"), cpf: ix("CPF"),
+    bonus: ix(["Descontos e bônus", "Bônus"]), cancel: ix(["Cancelamentos e reembolsos (BRL)", "Cancelamentos e reembolsos"]),
+    ads: ix(["Venda por publicidade", "Publicidade"]),
+    sku: ix("SKU"), title: ix(["Título do anúncio", "Título", "Produto"]),
+    buyer: ix(["Comprador", "Dados pessoais ou da empresa"]), cpf: ix(["CPF", "CNPJ"]),
     doc: ix("Tipo e número do documento"), city: ix("Cidade"), uf: ix("Estado", "last"), cep: ix("CEP"),
   };
   const out: PlatformOrderInput[] = [];
@@ -415,7 +449,12 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
     const desc = str(at(r, c.desc));
     const cancelled = isCancelledStatus(status, desc);
     const gross = num(at(r, c.gross));
-    let refunds = abs(at(r, c.cancel));
+    // "Cancelamentos e reembolsos" tem sinal: negativo é estorno ao
+    // comprador; positivo é tarifa devolvida ao vendedor (receita, soma
+    // no Total do ML) e entra como bônus — nunca como estorno.
+    const cancelVal = num(at(r, c.cancel));
+    let refunds = cancelVal < 0 ? -cancelVal : 0;
+    const cancelIncome = cancelVal > 0 ? cancelVal : 0;
     if (cancelled && refunds === 0) refunds = gross;
     const document = (str(at(r, c.cpf)) || str(at(r, c.doc))).replace(/\D/g, "");
     const sku = str(at(r, c.sku));
@@ -431,7 +470,8 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
       sale_date: saleDate ?? "", status: status || desc, is_cancelled: cancelled,
       sku, title: str(at(r, c.title)), quantity: num(at(r, c.units)) || 1, gross,
       platform_fees: abs(at(r, c.fee)), shipping_fees: ship.shipping_fees, reverse_shipping: 0,
-      other_fees: abs(at(r, c.diff)), bonuses: round2(num(at(r, c.bonus)) + ship.shipping_excess), refunds,
+      other_fees: round2(abs(at(r, c.diff)) + abs(at(r, c.installmentFee))),
+      bonuses: round2(num(at(r, c.bonus)) + ship.shipping_excess + cancelIncome + Math.max(0, num(at(r, c.surcharge)))), refunds,
       is_ad_sale: /^sim/i.test(str(at(r, c.ads))), buyer_name: str(at(r, c.buyer)),
       document, doc_type: docType(document), city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))),
       cep: str(at(r, c.cep)).replace(/\D/g, ""),

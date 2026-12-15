@@ -285,3 +285,45 @@ describe("frete Mercado Livre — Receita por envio abate Tarifas de envio", () 
     expect(rows[2]).toMatchObject({ shipping_fees: 0, bonuses: 7.25 });
   });
 });
+
+describe("cabeçalho novo do Mercado Livre (dez/2025, VENDEAS_DEZ.xlsx)", () => {
+  // Export novo: cabeçalho na 1ª linha, colunas extras (Depósito,
+  // acréscimo/parcelamento, Loja oficial…) e "Estado" duplicado
+  // (status no início, UF por extenso no fim). Mesmos campos de sempre.
+  const header = ["N.º de venda", "Data de venda", "Depósito", "Estado", "Descrição do status",
+    "Unidades", "Receita por produtos (BRL)", "Receita por acréscimo no preço (pago pelo comprador)",
+    "Taxa de parcelamento equivalente ao acréscimo", "Tarifa de venda e impostos (BRL)",
+    "Receita por envio (BRL)", "Tarifas de envio (BRL)", "Descontos e bônus",
+    "Cancelamentos e reembolsos (BRL)", "Total (BRL)", "Venda por publicidade", "SKU",
+    "Loja oficial", "Título do anúncio", "Comprador", "CPF", "Cidade", "Estado", "CEP"];
+  const base = ["29 de dezembro de 2025 15:52 hs.", "Loja Ccabos", "Entregue", "Chegou em 9 de janeiro", 1];
+  it("lê os exemplos reais de frete e os demais campos", () => {
+    const rows = parseMercadoLivreRows([header,
+      ["2000010797153337", ...base, 139, "", "", -25.02, 15.99, -34.75, "", "", 95.22, "não", "104095",
+        "Ccabos", 30, "RAFAEL COSTA CARDOSO", "72996625234", "São Miguel do Guamá", "Pará", "68660000"],
+      ["2000010796576393", "29 de dezembro de 2025 14:58 hs.", "Loja Ccabos", "Entregue", "", 1, 289, "", "",
+        -49.42, "", -28.45, "", "", 196.68, "Sim", "104004", "Ccabos", 100, "Sandro", "59930675434",
+        "Arcoverde", "Pernambuco", "56504130"]]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ external_id: "2000010797153337", sale_date: "2025-12-29T15:52:00-03:00",
+      gross: 139, platform_fees: 25.02, shipping_fees: 18.76, bonuses: 0, refunds: 0,
+      is_ad_sale: false, sku: "104095", city: "São Miguel do Guamá", state: "PA", cep: "68660000" });
+    expect(rows[1]).toMatchObject({ external_id: "2000010796576393", shipping_fees: 28.45, is_ad_sale: true, state: "PE" });
+  });
+  it("cancelamentos com sinal: positivo é tarifa devolvida (bônus), negativo é estorno", () => {
+    const rows = parseMercadoLivreRows([header,
+      ["2000010636469199", ...base, 1513.2, "", "", -249.7, "", -124.75, 48.65, 249.5, 1436.9, "não", "104095",
+        "Ccabos", 50, "Cliente", "12345678901", "Cidade", "São Paulo", "01001000"],
+      ["2000014119903610", "3 de dezembro de 2025 11:09 hs.", "Loja Ccabos", "Cancelada pelo comprador", "", 1,
+        519.92, "", "", -85.79, "", -44.45, 28, -417.68, 0, "não", "104095", "Ccabos", 50,
+        "Cliente", "12345678901", "Cidade", "São Paulo", "01001000"]]);
+    expect(rows[0]).toMatchObject({ refunds: 0, bonuses: 298.15, is_cancelled: false });
+    expect(rows[1]).toMatchObject({ refunds: 417.68, bonuses: 28, is_cancelled: true });
+  });
+  it("acréscimo e taxa de parcelamento se anulam (bônus x outras taxas)", () => {
+    const rows = parseMercadoLivreRows([header,
+      ["2000010628676575", ...base, 90.63, 4.56, -4.56, -14.95, "", -14.07, 0.93, 28.14, 90.68, "não",
+        "104095", "Ccabos", 10, "Cliente", "12345678901", "Cidade", "São Paulo", "01001000"]]);
+    expect(rows[0]).toMatchObject({ bonuses: 33.63, other_fees: 4.56, refunds: 0 });
+  });
+});
