@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fetchAds } from "@/lib/data";
-import { CHANNEL_LABEL, currentMonth, fmtBRL } from "@/lib/finance";
+import { CHANNEL_LABEL, channelLabel, currentMonth, fmtBRL } from "@/lib/finance";
 import { isLockedSaleDate, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
 
 export const Route = createFileRoute("/_authenticated/ads")({
@@ -42,7 +42,7 @@ function Ads() {
         <Input type="month" value={ad.month} onChange={(e) => setAd({ ...ad, month: e.target.value })} />
         <Select value={ad.channel} onValueChange={(v) => setAd({ ...ad, channel: v })}>
           <SelectTrigger><SelectValue /></SelectTrigger>
-          <SelectContent>{Object.entries(CHANNEL_LABEL).filter(([k]) => k !== "manual").map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+          <SelectContent>{Object.entries(CHANNEL_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
         </Select>
         <Input placeholder="Valor (R$)" value={ad.amount} onChange={(e) => setAd({ ...ad, amount: e.target.value })} />
         <Input placeholder="Descrição" value={ad.description} onChange={(e) => setAd({ ...ad, description: e.target.value })} />
@@ -52,7 +52,7 @@ function Ads() {
         <table className="tabular w-full text-sm">
           <thead className="bg-muted text-left text-xs text-muted-foreground"><tr><th className="p-2">Mês</th><th>Canal</th><th>Descrição</th><th className="text-right">Valor</th><th /></tr></thead>
           <tbody>{(ads.data ?? []).map((a) => (
-            <tr key={a.id} className="border-t"><td className="p-2">{a.month.slice(0, 7)}</td><td>{CHANNEL_LABEL[a.channel]}</td><td className="truncate">{a.description}</td>
+            <tr key={a.id} className="border-t"><td className="p-2">{a.month.slice(0, 7)}</td><td>{channelLabel(a.channel) ?? ""}</td><td className="truncate">{a.description}</td>
               <td className="text-right">{fmtBRL(Number(a.amount))}</td><td className="w-10 text-right"><Button variant="ghost" size="sm" onClick={() => delAd(a.id, a.month)}>×</Button></td></tr>
           ))}</tbody>
           <tfoot><tr className="border-t font-semibold"><td className="p-2" colSpan={3}>Total</td><td className="text-right">{fmtBRL(total)}</td><td /></tr></tfoot>

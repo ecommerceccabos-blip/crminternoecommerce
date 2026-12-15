@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import { buildManualOrderRows } from "./manual-order";
 
 const base = {
-  channel: "mercadolivre",
   externalId: "2000012345678901",
   saleDateIso: "2025-12-15T08:36:00-03:00",
   invoiceNumber: "123",
@@ -21,12 +20,12 @@ describe("Novo Pedido manual — SKU por pacote", () => {
     });
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({
-      order_key: "mercadolivre|2000012345678901|104026|vol1",
-      sku: "104026", quantity: 1, total_meters: 10, g3_cost: 55.5,
+      order_key: "manual|2000012345678901|104026|vol1",
+      channel: "manual", sku: "104026", quantity: 1, total_meters: 10, g3_cost: 55.5,
       invoice_number: "123", internal_order_id: "G3-9", notes: "obs",
     });
     expect(rows[1]).toMatchObject({
-      order_key: "mercadolivre|2000012345678901|101126|vol2",
+      order_key: "manual|2000012345678901|101126|vol2",
       sku: "101126", quantity: 2, total_meters: 25, g3_cost: 130,
       invoice_number: "123", internal_order_id: "G3-9", notes: "obs",
     });
@@ -39,8 +38,8 @@ describe("Novo Pedido manual — SKU por pacote", () => {
     });
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      order_key: "mercadolivre|2000012345678901|104026|vol1",
-      channel: "mercadolivre", external_id: "2000012345678901",
+      order_key: "manual|2000012345678901|104026|vol1",
+      channel: "manual", external_id: "2000012345678901",
       status: "Concluída", is_cancelled: false, gross: 0, g3_cost: null,
     });
   });
@@ -59,8 +58,8 @@ describe("Novo Pedido manual — SKU por pacote", () => {
       expect(r).toMatchObject({ buyer_name: "", document: "", doc_type: "", title: "", city: "", state: "", gross: 0 });
     }
     expect(rows.map((r) => r.order_key)).toEqual([
-      "mercadolivre|2000012345678901||vol1",
-      "mercadolivre|2000012345678901|101126|vol2",
+      "manual|2000012345678901||vol1",
+      "manual|2000012345678901|101126|vol2",
     ]);
   });
 });

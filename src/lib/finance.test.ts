@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeDre, consolidateSales, dedupeOrderWrites, groupOrderWritesByShape, lineMeterCost, sanitizeOrderWrite, type Order } from "./finance";
+import { channelLabel, computeDre, consolidateSales, dedupeOrderWrites, groupOrderWritesByShape, lineMeterCost, presentChannelOptions, sanitizeOrderWrite, type Order } from "./finance";
 import { parseDate, parseMercadoLivreRows, parseShopeeRows, planSync } from "./parsers";
 
 const o = (p: Partial<Order>): Order => ({
@@ -8,6 +8,28 @@ const o = (p: Partial<Order>): Order => ({
   bonuses: 0, refunds: 0, is_ad_sale: false, buyer_name: "", document: "", doc_type: "", city: "", state: "", cep: "",
   notes: "", created_at: "", updated_at: "", invoice_number: "", cancel_invoice_number: "", internal_order_id: "",
   import_position: 1, total_meters: 0, g3_unit_cost: null, g3_cost: null, stock_source: "ccabos", is_repeat_customer: false, discounts: 0, purpose: "", ...p,
+});
+
+describe("canais exibíveis", () => {
+  it("manual/balcão/WhatsApp nunca viram rótulo; canal novo com dado entra sozinho", () => {
+    expect(channelLabel("manual")).toBeNull();
+    expect(channelLabel("balcao")).toBeNull();
+    expect(channelLabel("whatsapp")).toBeNull();
+    expect(channelLabel("")).toBeNull();
+    expect(channelLabel("mercadolivre")).toBe("Mercado Livre");
+    expect(channelLabel("magalu-marketplace")).toBe("Magalu Marketplace");
+  });
+  it("opções de canal derivam dos pedidos presentes, sem plataforma sem dado", () => {
+    const orders = [
+      o({ channel: "shopee" }), o({ channel: "manual" }), o({ channel: "whatsapp" }),
+      o({ channel: "mercadolivre" }), o({ channel: "shopee" }),
+    ];
+    expect(presentChannelOptions(orders)).toEqual([
+      { value: "mercadolivre", label: "Mercado Livre" },
+      { value: "shopee", label: "Shopee" },
+    ]);
+    expect(presentChannelOptions([])).toEqual([]);
+  });
 });
 
 describe("DRE", () => {

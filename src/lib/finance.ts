@@ -12,8 +12,45 @@ export const CHANNEL_LABEL: Record<string, string> = {
   mercadolivre: "Mercado Livre",
   shopee: "Shopee",
   amazon: "Amazon",
-  manual: "Manual",
 };
+
+/** Canais internos que nunca aparecem como plataforma/canal: venda
+ *  manual é só pré-cadastro/correção (não existe balcão/WhatsApp) e a
+ *  planilha da plataforma troca o channel quando completa a venda. */
+const HIDDEN_CHANNELS = new Set(["manual", "balcao", "balcão", "whatsapp"]);
+
+export function isHiddenChannel(channel: string | null | undefined): boolean {
+  return HIDDEN_CHANNELS.has(String(channel ?? "").trim().toLowerCase());
+}
+
+/** Rótulo exibível do canal, ou null para canal interno/sem dado.
+ *  Canal novo com dado entra sozinho com nome formatado. */
+export function channelLabel(channel: string | null | undefined): string | null {
+  const key = String(channel ?? "").trim().toLowerCase();
+  if (!key || isHiddenChannel(key)) return null;
+  return CHANNEL_LABEL[key] ?? key.replace(/[-_]+/g, " ").replace(/\s+/g, " ").split(" ").filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+}
+
+/** Opções de plataforma/canal derivadas dos pedidos presentes:
+ *  só aparece canal com dado cadastrado; manual/balcão/WhatsApp fora.
+ *  Conhecidas na ordem Mercado Livre, Shopee, Amazon; novas depois. */
+export function presentChannelOptions(orders: Pick<Order, "channel">[]): { value: string; label: string }[] {
+  const knownOrder = ["mercadolivre", "shopee", "amazon"];
+  const present = new Map<string, string>();
+  for (const o of orders) {
+    const value = String(o.channel ?? "").trim().toLowerCase();
+    const label = channelLabel(value);
+    if (label && !present.has(value)) present.set(value, label);
+  }
+  return [...present.entries()]
+    .map(([value, label]) => ({ value, label }))
+    .sort((a, b) => {
+      const ia = knownOrder.indexOf(a.value), ib = knownOrder.indexOf(b.value);
+      if (ia >= 0 || ib >= 0) return (ia < 0 ? knownOrder.length : ia) - (ib < 0 ? knownOrder.length : ib);
+      return a.label.localeCompare(b.label);
+    });
+}
 
 export const TZ = "America/Sao_Paulo";
 

@@ -47,7 +47,6 @@ const initialForm = () => ({
   // registrar a venda (e os pacotes, se houver) e completar depois com
   // a planilha da plataforma. Todo o resto é opcional.
   orderNumber: "",
-  platform: "mercadolivre",
   packages: "1",
   invoice: "",
   g3Order: "",
@@ -91,7 +90,6 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
     // Único campo obrigatório: o número do pedido.
     const externalId = form.orderNumber.trim();
     if (!externalId) { const msg = "Informe o número do pedido."; setError(msg); toast.error(msg); return; }
-    const channel = form.platform;
     // Data montada matematicamente a partir de Dia/Mês/Ano/Hora — sem
     // fallback para a data do servidor: data inválida rejeita o pedido.
     const [y, mo, d] = form.date.split("-").map(Number);
@@ -130,16 +128,16 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
       packages.push({ sku: f.sku.trim(), quantity: qty, totalMeters: meters ?? 0, g3Cost: g3 });
     }
     setSaving(true);
-    // Não duplicar: se esse número já foi pré-cadastrado nessa plataforma,
-    // avisa em vez de criar outra venda com o mesmo número.
-    const { data: clash } = await supabase.from("orders").select("order_key").eq("channel", channel).eq("external_id", externalId).limit(1);
+    // Não duplicar: sem seletor de plataforma, o número da venda é a
+    // identidade do pré-cadastro — se já existe venda com esse número
+    // (manual aguardando ou já completada pela planilha), avisa.
+    const { data: clash } = await supabase.from("orders").select("order_key").eq("external_id", externalId).limit(1);
     if (clash && clash.length > 0) {
       setSaving(false);
-      const msg = "Esse número de pedido já está cadastrado nessa plataforma.";
+      const msg = "Esse número de pedido já está cadastrado.";
       setError(msg); toast.error(msg); return;
     }
     const rows = buildManualOrderRows({
-      channel,
       externalId,
       saleDateIso: built.iso,
       packages,
@@ -171,15 +169,6 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
           <div className="col-span-2 space-y-1">
             <label className="font-medium">Nº do Pedido *</label>
             <Input value={form.orderNumber} onChange={(e) => set({ orderNumber: e.target.value })} placeholder="Número da venda na plataforma" inputMode="numeric" />
-          </div>
-          <div className="space-y-1">
-            <label className="font-medium">Plataforma</label>
-            <select className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm" value={form.platform} onChange={(e) => set({ platform: e.target.value })}>
-              <option value="mercadolivre">Mercado Livre</option>
-              <option value="shopee">Shopee</option>
-              <option value="amazon">Amazon</option>
-              <option value="manual">Balcão / WhatsApp</option>
-            </select>
           </div>
           <div className="space-y-1">
             <label className="font-medium">Pacotes</label>

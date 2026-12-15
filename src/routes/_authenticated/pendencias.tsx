@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { CHANNEL_LABEL, fmtBRL, fmtDate, type Order } from "@/lib/finance";
+import { channelLabel, fmtBRL, fmtDate, type Order } from "@/lib/finance";
 import {
   loadImportFlags, loadPendencias, persistPendencias, rejectedExternalId,
   resolveSaleIdentity, type ExistingSaleRef, type ImportFlag, type Pendencia,
@@ -147,7 +147,7 @@ function Pendencias() {
   const flagTitle = (f: ImportFlag) => {
     const d = f.detail;
     const externalId = d?.external_id || rejectedExternalId(f.order_key) || f.order_key.split("|")[1] || f.order_key;
-    const channel = d?.channel && CHANNEL_LABEL[d.channel] ? `${CHANNEL_LABEL[d.channel]} · ` : "";
+    const channel = channelLabel(d?.channel) ? `${channelLabel(d?.channel)} · ` : "";
     const category = d?.category ? CATEGORY_LABELS[d.category] ?? d.category : rejectedExternalId(f.order_key) ? "Rejeitada" : "";
     return { externalId, channel, category };
   };
@@ -182,7 +182,7 @@ function Pendencias() {
               <div key={p.order_key} className={`space-y-1 rounded-md border p-3 ${p.resolved ? "opacity-60" : ""}`}>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                   <span className="font-mono font-medium">
-                    {rejected ? `Linha rejeitada · ${p.external_id}` : `${CHANNEL_LABEL[p.channel as Order["channel"]] ?? p.channel} · ${p.external_id}`}
+                    {rejected ? `Linha rejeitada · ${p.external_id}` : `${channelLabel(p.channel) ? `${channelLabel(p.channel)} · ` : ""}${p.external_id}`}
                   </span>
                   {p.packages > 1 && <span className="rounded bg-muted px-2 py-0.5 text-xs">{p.packages} pacotes</span>}
                   <span className="text-muted-foreground">{p.sale_date ? fmtDate(p.sale_date) : "—"}</span>

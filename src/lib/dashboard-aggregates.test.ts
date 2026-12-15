@@ -121,6 +121,11 @@ describe("dashboard aggregates", () => {
     ]);
     expect(platformSplit([])).toEqual([]);
     expect(platformSplit([o({ channel: "manual", order_key: "manual|9|A|vol1", gross: 10 })])).toEqual([]);
+    // Balcão/WhatsApp não existem como canal: nunca aparecem no dashboard.
+    expect(platformSplit([
+      o({ channel: "balcao", order_key: "balcao|9|A|vol1", gross: 10 }),
+      o({ channel: "whatsapp", order_key: "whatsapp|9|A|vol1", gross: 10 }),
+    ])).toEqual([]);
   });
 
   it("fatia zerada some dos splits binários e origem nova de estoque aparece", () => {

@@ -1,5 +1,5 @@
 import { BR_STATES } from "./br-geo";
-import { CHANNEL_LABEL, dayKey, getDayType, groupSales, saleIdentityKey, weekdayIndexFromISO, type DayType, type Order } from "./finance";
+import { channelLabel, dayKey, getDayType, groupSales, saleIdentityKey, weekdayIndexFromISO, type DayType, type Order } from "./finance";
 import { regionStates } from "./sales-geography";
 
 /**
@@ -160,9 +160,10 @@ export function platformSplit(orders: Order[]): SplitSide[] {
   const byChannel = new Map<string, { side: SplitSide; sales: Set<string> }>();
   for (const o of orders) {
     const channel = String(o.channel ?? "").trim().toLowerCase();
-    if (!channel || channel === "manual") continue;
+    const label = channelLabel(channel);
+    if (!label) continue; // manual/balcão/WhatsApp nunca é plataforma
     const entry = byChannel.get(channel) ?? {
-      side: { label: CHANNEL_LABEL[channel] ?? formatCategoryLabel(channel), value: 0, sales: 0 },
+      side: { label, value: 0, sales: 0 },
       sales: new Set<string>(),
     };
     entry.side.value += Number(o.gross) || 0;

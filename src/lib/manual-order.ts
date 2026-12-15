@@ -11,8 +11,12 @@ export type ManualPackage = {
   g3Cost: number | null;
 };
 
+/** Channel interno do pré-cadastro manual. Não é exibido ao usuário
+ *  (sem seletor de plataforma no Novo Pedido); quando a planilha da
+ *  plataforma completa a venda, o channel passa a ser o dela. */
+export const MANUAL_CHANNEL = "manual";
+
 export type ManualOrderInput = {
-  channel: string;
   externalId: string;
   saleDateIso: string;
   packages: ManualPackage[];
@@ -22,16 +26,16 @@ export type ManualOrderInput = {
 };
 
 /** Monta as linhas do pré-cadastro manual: 1 linha por pacote, com
- *  order_key `canal|id|skuDoPacote|volN`. NF-e, Nº Pedido G3,
+ *  order_key `manual|id|skuDoPacote|volN`. NF-e, Nº Pedido G3,
  *  observação e os demais dados da venda se repetem nos pacotes;
  *  SKU/quantidade/LANCE/Custo G3 são de cada pacote. As demais
  *  informações (bruto, taxas, cliente…) a planilha da plataforma
  *  completa depois, casando cada pacote pelo SKU. */
 export function buildManualOrderRows(input: ManualOrderInput) {
   return input.packages.map((pkg, i) => ({
-    channel: input.channel,
+    channel: MANUAL_CHANNEL,
     external_id: input.externalId,
-    order_key: orderKeyWithVolume(input.channel, input.externalId, pkg.sku, i + 1),
+    order_key: orderKeyWithVolume(MANUAL_CHANNEL, input.externalId, pkg.sku, i + 1),
     sale_date: input.saleDateIso,
     status: "Concluída",
     is_cancelled: false,
