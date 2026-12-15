@@ -11,7 +11,12 @@ export type InternalRow = {
   status: string; is_cancelled: boolean; refunds: number; sale_date: string | null;
   purpose: string; state: string; quantity: number; gross: number; discounts: number;
   platform_fees: number; shipping_fees: number; bonuses: number; total_meters: number;
-  g3_cost: number | null; g3_unit_cost: number | null; stock_source: "full" | "ccabos"; is_repeat_customer: boolean;
+  g3_cost: number | null; g3_unit_cost: number | null;
+  /** Origem do estoque como veio na planilha: "full"/"ccabos"/outra,
+   *  "" quando a coluna existe mas a célula está vazia (sem dado, não
+   *  assume Ccabos) e null quando a planilha nem tem a coluna (não
+   *  toca no valor já gravado). */
+  stock_source: string | null; is_repeat_customer: boolean;
   buyer_name: string; document: string; city: string; is_ad_sale: boolean | null;
   /** Planilha de complemento (N.º de venda + METRAGEM + N° Pedido G3): só localiza e acrescenta. */
   compact?: boolean;
@@ -49,7 +54,15 @@ export function channelOf(v: unknown): InternalRow["channel"] {
   if (/shopee/.test(s)) return "shopee";
   return "manual";
 }
-export const stockOf = (v: unknown): "full" | "ccabos" => (/full/.test(norm(v)) ? "full" : "ccabos");
+/** Origem do estoque sem assumir: célula vazia = "" (sem dado); só
+ *  "Full"/"Ccabos" explícitos (ou outro texto) viram valor gravado. */
+export const stockOf = (v: unknown): string => {
+  const s = norm(v);
+  if (!s || /^(-|—|–|n\/i|nao informado)$/.test(s)) return "";
+  if (/full/.test(s)) return "full";
+  if (/ccabos|proprio/.test(s)) return "ccabos";
+  return s;
+};
 export const yes = (v: unknown) => v === true || /^(sim|s|x|yes|1|true|recompra)$/.test(norm(v));
 
 /** Só o ID da célula da venda, sem tentar interpretar a data embutida nela. */
@@ -179,7 +192,7 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
       purpose: str(at(r, c.purpose)), state: toUF(destination), quantity: c.meters >= 0 ? lance || 1 : 1,
       gross: num(at(r, c.gross)), discounts: abs(at(r, c.disc)), platform_fees: abs(at(r, c.fee)),
       shipping_fees: abs(at(r, c.ship)), bonuses: num(at(r, c.bonus)), total_meters: meters,
-      g3_cost: g3, g3_unit_cost: c.unitG3 >= 0 && str(at(r, c.unitG3)) ? unit : null, is_ad_sale: c.origin >= 0 ? /public|ads|anunc|patroc/.test(origin) : null, stock_source: stockOf(at(r, c.stock)), is_repeat_customer: yes(at(r, c.rep)), compact,
+      g3_cost: g3, g3_unit_cost: c.unitG3 >= 0 && str(at(r, c.unitG3)) ? unit : null, is_ad_sale: c.origin >= 0 ? /public|ads|anunc|patroc/.test(origin) : null, stock_source: c.stock >= 0 ? stockOf(at(r, c.stock)) : null, is_repeat_customer: yes(at(r, c.rep)), compact,
       buyer_name: str(at(r, c.client)), document: str(at(r, c.doc)), city: regionStates(city) ? "" : city,
       hour_assumed_midnight: hourAssumedMidnight,
       ...(separator ? { separator: true } : {}),
@@ -391,15 +404,20 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     }
     const extra = {
       invoice_number: r.invoice_number, cancel_invoice_number: r.cancel_invoice_number, internal_order_id: r.internal_order_id,
-      total_meters: r.total_meters, g3_cost: r.g3_cost, ...(r.g3_unit_cost != null ? { g3_unit_cost: r.g3_unit_cost } : {}), stock_source: r.stock_source, is_repeat_customer: r.is_repeat_customer, purpose: r.purpose,
+      total_meters: r.total_meters, g3_cost: r.g3_cost, ...(r.g3_unit_cost != null ? { g3_unit_cost: r.g3_unit_cost } : {}), is_repeat_customer: r.is_repeat_customer, purpose: r.purpose,
       ...(r.is_ad_sale !== null ? { is_ad_sale: r.is_ad_sale } : {}),
     };
+    // Origem do estoque sem assumir Ccabos: venda nova grava "" quando
+    // a planilha não preenche; atualização só toca no campo quando a
+    // planilha tem a coluna (null = sem coluna, preserva o gravado).
+    const insertExtra = { ...extra, stock_source: r.stock_source ?? "" };
+    const updateExtra = { ...extra, ...(r.stock_source !== null ? { stock_source: r.stock_source } : {}) };
     // Cancelamento: a linha de cancelamento não toca no custo nem na
     // metragem da linha integrada — só status, estorno, NF-e e Pedido G3.
     // O upsert aplica TODOS os campos do update, então espalhar `extra`
     // aqui zeraria o TOTAL G3 da venda (a linha de cancelamento traz 0)
     // e desfaria o fechamento "jeito da planilha" na próxima importação.
-    const { g3_cost: _custoDaLinhaDeCancelamento, g3_unit_cost: _metroDaLinhaDeCancelamento, total_meters: _metragemDaLinhaDeCancelamento, ...cancelExtra } = extra;
+    const { g3_cost: _custoDaLinhaDeCancelamento, g3_unit_cost: _metroDaLinhaDeCancelamento, total_meters: _metragemDaLinhaDeCancelamento, ...cancelExtra } = updateExtra;
     // Pacote adicional desta venda: registra em insertedBySale para a
     // linha de cancelamento cancelar o que foi criado nesta leva.
     const pushExtraPackage = (channel: string, vol: number, fallbackDate?: string | null): string | null => {
@@ -411,7 +429,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         status: r.status || "Concluída", is_cancelled: false, sku: r.sku, title: "", quantity: r.quantity,
         gross: r.gross, platform_fees: r.platform_fees, shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,
         bonuses: r.bonuses, refunds: r.refunds, discounts: r.discounts,
-        buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...extra, is_ad_sale: !!r.is_ad_sale,
+        buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...insertExtra, is_ad_sale: !!r.is_ad_sale,
       };
       inserts.push(ins);
       insertedBySale.set(identity.key, [...(insertedBySale.get(identity.key) ?? []), ins]);
@@ -432,7 +450,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         bonuses: 0, refunds: 0, discounts: 0,
         buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "",
         invoice_number: r.invoice_number, cancel_invoice_number: r.cancel_invoice_number, internal_order_id: r.internal_order_id,
-        total_meters: 0, g3_cost: 0, stock_source: r.stock_source, is_repeat_customer: r.is_repeat_customer, purpose: r.purpose,
+        total_meters: 0, g3_cost: 0, stock_source: r.stock_source ?? "", is_repeat_customer: r.is_repeat_customer, purpose: r.purpose,
         is_ad_sale: !!r.is_ad_sale,
       };
       inserts.push(ins);
@@ -597,7 +615,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       }
       const isC = e.is_cancelled || r.is_cancelled;
       updates.push({
-        order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...extra, is_cancelled: isC,
+        order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...updateExtra, is_cancelled: isC,
         ...(r.sale_date ? { sale_date: r.sale_date } : {}),
         ...(r.state ? { state: r.state } : {}),
         ...(r.city ? { city: r.city } : {}),
@@ -658,7 +676,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         status: r.status || "Concluída", is_cancelled: r.is_cancelled, sku: r.sku, title: "", quantity: r.quantity,
         gross: r.gross, platform_fees: r.platform_fees, shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,
         bonuses: r.bonuses, refunds: r.is_cancelled ? r.refunds || r.gross : r.refunds, discounts: r.discounts,
-        buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...extra, is_ad_sale: !!r.is_ad_sale,
+        buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...insertExtra, is_ad_sale: !!r.is_ad_sale,
       };
       inserts.push(ins);
       insertedBySale.set(identity.key, [...(insertedBySale.get(identity.key) ?? []), ins]);
@@ -710,7 +728,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       cancel_invoice_number: r.cancel_invoice_number, internal_order_id: r.internal_order_id,
       total_meters: r.total_meters, g3_cost: r.g3_cost,
       ...(r.g3_unit_cost != null ? { g3_unit_cost: r.g3_unit_cost } : {}),
-      stock_source: r.stock_source, is_repeat_customer: r.is_repeat_customer,
+      stock_source: r.stock_source ?? "", is_repeat_customer: r.is_repeat_customer,
       purpose: r.purpose, is_ad_sale: !!r.is_ad_sale,
     });
     writtenKeys.add(key);

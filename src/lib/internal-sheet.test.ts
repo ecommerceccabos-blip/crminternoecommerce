@@ -7,15 +7,18 @@ import { getBrazilHoliday, getDayType, getWeekdayLabel } from "./finance";
 const H = ["NF-e Saída", "NF-e Devolução", "PEDIDO G3", "Status Venda", "Valor Estornado", "VENDA", "Data", "DIA DA SEMANA", "PLATAFORMA", "FINALIDADE", "DESTINO", "SKU", "LANCE", "VENDA BRUTA", "DESCONTOS", "TARIFA", "ENVIO", "BONIFICAÇÃO", "LIQUÍDO", "METRO REAL", "TOTAL G3", "GORDURA", "Full", "Recompra"];
 
 describe("planilha interna", () => {
-  it("coluna Full grava full; vazia ou sem coluna grava ccabos", () => {
+  it("coluna Full grava full; vazia fica sem dado e sem coluna não toca", () => {
     const rows = parseInternalRows([H,
       ["1", "", "G1", "", "", "100", "02/11/2025", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 8, "Full", "Sim"],
-      ["2", "", "G2", "", "", "200", "02/11/2025", "", "Manual", "", "RJ", "B", 1, 50, 0, 0, 0, 0, 50, 5, 10, 0, "", ""]]);
+      ["2", "", "G2", "", "", "200", "02/11/2025", "", "Manual", "", "RJ", "B", 1, 50, 0, 0, 0, 0, 50, 5, 10, 0, "", ""],
+      ["3", "", "G3", "", "", "300", "02/11/2025", "", "Manual", "", "RJ", "C", 1, 50, 0, 0, 0, 0, 50, 5, 10, 0, "Ccabos", ""]]);
     expect(rows[0]!.stock_source).toBe("full");
     expect(rows[0]!.is_repeat_customer).toBe(true);
-    expect(rows[1]!.stock_source).toBe("ccabos");
-    const noCol = parseInternalRows([["VENDA", "SKU", "Data"], ["3", "C", "02/11/2025"]]);
-    expect(noCol[0]!.stock_source).toBe("ccabos");
+    // Célula vazia não assume Ccabos: origem sem preenchimento.
+    expect(rows[1]!.stock_source).toBe("");
+    expect(rows[2]!.stock_source).toBe("ccabos");
+    const noCol = parseInternalRows([["VENDA", "SKU", "Data"], ["4", "D", "02/11/2025"]]);
+    expect(noCol[0]!.stock_source).toBeNull();
   });
   it("cancelamento de venda existente: mantém o custo G3 da linha integrada e registra a linha de cancelamento (jeito da planilha)", () => {
     const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "02/11/2025", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);

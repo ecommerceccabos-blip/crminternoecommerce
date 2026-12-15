@@ -6,7 +6,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { channelLabel, docType, fmtBRL, lineCmv, lineMeterCost, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
+import { channelLabel, docType, stockSourceLabel, fmtBRL, lineCmv, lineMeterCost, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { lockedYearOf, lockedYearReason } from "@/lib/locked-years";
 import { buildSaleDate, moneyInputValue, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "@/lib/order-edit";
@@ -337,8 +337,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
             <dt className="text-muted-foreground">Publicidade</dt><dd>{order.is_ad_sale ? "Sim" : "Não"}</dd>
             <dt className="text-muted-foreground">NF-e devolução</dt><dd className="font-mono">{order.cancel_invoice_number || "—"}</dd>
             <dt className="text-muted-foreground">METRO G3</dt><dd>{lineMeterCost(effective[0]!) != null ? fmtBRL(lineMeterCost(effective[0]!) ?? 0) : "—"}</dd>
-            <dt className="text-muted-foreground">Estoque</dt><dd>{order.stock_source === "full" ? "Full" : "Ccabos"}</dd>
-            <dt className="text-muted-foreground">Cliente</dt><dd>{order.is_repeat_customer ? "Recompra" : "1º pedido"}</dd>
+            <dt className="text-muted-foreground">Estoque</dt><dd>{stockSourceLabel(order.stock_source) || "—"}</dd>
+            <dt className="text-muted-foreground">Cliente</dt><dd>{order.is_repeat_customer ? "Recompra" : order.buyer_name?.trim() || order.document?.trim() ? "1º pedido" : "—"}</dd>
             {order.purpose && <><dt className="text-muted-foreground">Finalidade</dt><dd>{order.purpose}</dd></>}
           </dl>
           <div className="space-y-2">

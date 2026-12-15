@@ -8,7 +8,7 @@ import { OrderDrawer } from "@/components/app/OrderDrawer";
 import { NewManualOrder } from "@/components/app/NewManualOrder";
 import { Button } from "@/components/ui/button";
 import { usePeriod } from "@/lib/hooks";
-import { channelLabel, computeDre, presentChannelOptions, consolidateSales, fmtBRL, fmtDate, getWeekdayLabel, type ConsolidatedSale } from "@/lib/finance";
+import { channelLabel, computeDre, stockSourceLabel, presentChannelOptions, consolidateSales, fmtBRL, fmtDate, getWeekdayLabel, type ConsolidatedSale } from "@/lib/finance";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
   head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:title", content: "Pedidos — Ccabos Gestão" }, { property: "og:description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
@@ -157,7 +157,7 @@ function Pedidos() {
                   <td className={`max-w-36 truncate px-2 ${g.isCancelled ? "text-destructive" : ""}`} title={g.status}>{g.status}</td>
                   <td className="px-2 font-mono text-xs">{g.cancelInvoiceNumber}</td>
                   <td className="whitespace-nowrap px-2 text-right">{money(g.refunds)}</td>
-                  <td className="px-2">{o.stock_source === "full" ? "Full" : "Ccabos"}</td>
+                  <td className="px-2">{stockSourceLabel(o.stock_source)}</td>
                   <td className="px-2">{o.is_repeat_customer ? "Sim" : ""}</td>
                   <td className="px-2 text-right">{g.quantity}</td>
                 </tr>

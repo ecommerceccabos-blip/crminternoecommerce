@@ -129,7 +129,7 @@ describe("dashboard aggregates", () => {
   });
 
   it("fatia zerada some dos splits binários e origem nova de estoque aparece", () => {
-    const orders = [o({ external_id: "1", gross: 100 })];
+    const orders = [o({ external_id: "1", gross: 100, buyer_name: "Ana" })];
     expect(stockSplit(orders).map((x) => x.label)).toEqual(["Ccabos"]);
     expect(organicSplit(orders).map((x) => x.label)).toEqual(["Orgânicas"]);
     expect(repeatSplit(orders).map((x) => x.label)).toEqual(["Cliente novo"]);
@@ -146,6 +146,28 @@ describe("dashboard aggregates", () => {
     expect(showCustomerCard(noDoc, "2024")).toBe(false);
     expect(showCustomerCard(withDoc, "2024")).toBe(true);
     expect(showCustomerCard([], "2024")).toBe(false);
+  });
+
+  it("sem preenchimento o card some: estoque, recompra e Top Clientes", () => {
+    // Cenário 2025: sem origem de estoque e sem cliente identificado.
+    const semDado = [
+      o({ external_id: "1", gross: 100, stock_source: "", buyer_name: "", document: "" }),
+      o({ external_id: "2", order_key: "mercadolivre|2|A|vol1", gross: 50, stock_source: "", buyer_name: "—", document: "" }),
+    ];
+    expect(stockSplit(semDado)).toEqual([]);
+    expect(repeatSplit(semDado)).toEqual([]);
+    expect(topClients(semDado)).toEqual([]);
+    // Só as vendas preenchidas entram; a sem dado não assume Ccabos nem cliente novo.
+    const misto = [
+      ...semDado,
+      o({ external_id: "3", order_key: "mercadolivre|3|A|vol1", gross: 30, stock_source: "full", buyer_name: "Ana" }),
+      o({ external_id: "4", order_key: "mercadolivre|4|A|vol1", gross: 20, stock_source: "ccabos", document: "12345678901", is_repeat_customer: true }),
+    ];
+    expect(stockSplit(misto).map((x) => [x.label, x.value, x.sales])).toEqual([["Ccabos", 20, 1], ["Full", 30, 1]]);
+    expect(repeatSplit(misto).map((x) => [x.label, x.value, x.sales])).toEqual([["Cliente novo", 30, 1], ["Recompra", 20, 1]]);
+    expect(topClients(misto).map((x) => x.name)).toEqual(["Ana", "12345678901"]);
+    // Top SKU sem SKU/título também não inventa linha em branco.
+    expect(topSkus([o({ sku: "", title: "", gross: 10 })])).toEqual([]);
   });
 
   it("região com caixa variante cai na região certa, sem N/I", () => {

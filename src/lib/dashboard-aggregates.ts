@@ -183,12 +183,28 @@ export function platformSplit(orders: Order[]): SplitSide[] {
   return visibleSides(sides.map((s) => s.side));
 }
 
-/** Origem do estoque derivada dos valores presentes (Ccabos, Full e qualquer novo). */
+/** Texto realmente preenchido: vazio, traço e "não informado" não são dado. */
+const filledText = (value: unknown): string => {
+  const text = String(value ?? "").trim();
+  return /^(-|—|–|n\/i|nao informado|não informado)$/i.test(text) ? "" : text;
+};
+
+/** Cliente identificado na venda: nome ou documento preenchido. */
+export function hasIdentifiedClient(order: Pick<Order, "buyer_name" | "document">): boolean {
+  return filledText(order.buyer_name) !== "" || filledText(order.document).replace(/\D/g, "") !== "";
+}
+
+/**
+ * Origem do estoque derivada dos valores preenchidos (Ccabos, Full e
+ * qualquer novo). Venda sem stock_source não assume Ccabos: fica fora
+ * do card e, sem nenhuma preenchida no período, o card some.
+ */
 export function stockSplit(orders: Order[]): SplitSide[] {
   const labels: Record<string, string> = { ccabos: "Ccabos", full: "Full" };
   const bySource = new Map<string, { side: SplitSide; sales: Set<string> }>();
   for (const o of orders) {
-    const source = String(o.stock_source ?? "").trim().toLowerCase() || "ccabos";
+    const source = filledText(o.stock_source).toLowerCase();
+    if (!source) continue;
     const entry = bySource.get(source) ?? {
       side: { label: labels[source] ?? formatCategoryLabel(source), value: 0, sales: 0 },
       sales: new Set<string>(),
@@ -216,8 +232,14 @@ export function organicSplit(orders: Order[]): SplitSide[] {
   return splitBy(orders, "Orgânicas", "Publicidade", (o) => !!o.is_ad_sale);
 }
 
+/**
+ * Cliente novo x recompra só com cliente identificado (nome/documento):
+ * sem identificação não dá para saber se é novo, então a venda fica fora
+ * e, sem nenhum cliente identificado no período, o card some em vez de
+ * mostrar 100% cliente novo por falta de dado.
+ */
 export function repeatSplit(orders: Order[]): SplitSide[] {
-  return splitBy(orders, "Cliente novo", "Recompra", (o) => !!o.is_repeat_customer);
+  return splitBy(orders.filter(hasIdentifiedClient), "Cliente novo", "Recompra", (o) => !!o.is_repeat_customer);
 }
 
 /** Pedidos por dia da semana (Seg..Dom), 1 por venda distinta. */
@@ -258,6 +280,8 @@ export function topSkus(orders: Order[], limit = 10): { sku: string; title: stri
   const map = new Map<string, { sku: string; title: string; qty: number; gross: number }>();
   for (const o of orders) {
     if (o.is_cancelled) continue;
+    // Sem SKU nem título não há produto para rankear: fora do Top 10.
+    if (!filledText(o.sku) && !filledText(o.title)) continue;
     const key = o.sku || o.title;
     const entry = map.get(key) ?? { sku: o.sku, title: o.title, qty: 0, gross: 0 };
     entry.qty += Number(o.quantity) || 0;
@@ -267,11 +291,16 @@ export function topSkus(orders: Order[], limit = 10): { sku: string; title: stri
   return [...map.values()].sort((a, b) => b.qty - a.qty || b.gross - a.gross).slice(0, limit);
 }
 
+/**
+ * Top 10 Clientes só com cliente identificado: venda sem nome/documento
+ * não vira um cliente "—" com todas as vendas e, sem nenhum cliente
+ * identificado no período, o card some.
+ */
 export function topClients(orders: Order[], limit = 10): { name: string; sales: number; gross: number }[] {
   const map = new Map<string, { name: string; gross: number; keys: Set<string> }>();
   for (const o of orders) {
-    if (o.is_cancelled) continue;
-    const name = (o.buyer_name || "—").trim() || "—";
+    if (o.is_cancelled || !hasIdentifiedClient(o)) continue;
+    const name = filledText(o.buyer_name) || filledText(o.document);
     const entry = map.get(name) ?? { name, gross: 0, keys: new Set<string>() };
     entry.gross += Number(o.gross) || 0;
     entry.keys.add(saleIdentityKey(o));

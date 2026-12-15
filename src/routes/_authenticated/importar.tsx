@@ -171,7 +171,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
         city: row.city ?? "", state: row.state ?? "", cep: "",
         invoice_number: editForm.invoice.trim(), internal_order_id: editForm.g3Order.trim(),
         g3_cost: row.g3_cost ?? null, ...(row.g3_unit_cost != null ? { g3_unit_cost: row.g3_unit_cost } : {}),
-        stock_source: row.stock_source ?? "ccabos", is_repeat_customer: !!row.is_repeat_customer, purpose: row.purpose ?? "",
+        stock_source: row.stock_source ?? "", is_repeat_customer: !!row.is_repeat_customer, purpose: row.purpose ?? "",
         is_ad_sale: !!row.is_ad_sale,
       }) as never);
       if (insertError) throw insertError;

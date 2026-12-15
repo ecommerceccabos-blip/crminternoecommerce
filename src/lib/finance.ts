@@ -52,6 +52,17 @@ export function presentChannelOptions(orders: Pick<Order, "channel">[]): { value
     });
 }
 
+/** Rótulo da origem do estoque: sem preenchimento fica em branco,
+ *  nunca assume Ccabos. Valor novo entra com nome formatado. */
+export function stockSourceLabel(source: string | null | undefined): string {
+  const key = String(source ?? "").trim().toLowerCase();
+  if (!key || /^(-|—|–|n\/i|nao informado|não informado)$/.test(key)) return "";
+  if (key === "full") return "Full";
+  if (key === "ccabos") return "Ccabos";
+  return key.replace(/[-_]+/g, " ").replace(/\s+/g, " ").split(" ").filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+}
+
 export const TZ = "America/Sao_Paulo";
 
 export function lineDeductions(o: Pick<Order, "platform_fees" | "shipping_fees" | "reverse_shipping" | "other_fees"> & { discounts?: number | null }) {
