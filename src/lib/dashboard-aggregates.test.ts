@@ -11,6 +11,7 @@ import {
   regionOfOrder,
   regionTotals,
   repeatSplit,
+  showCustomerCard,
   stockSplit,
   topClients,
   topSkus,
@@ -105,5 +106,62 @@ describe("dashboard aggregates", () => {
     expect(dayTypeRows(orders).find((r) => r.label === "Fim de semana")).toMatchObject({ sales: 1, gross: 70 });
     expect(topSkus(orders)[0]).toMatchObject({ sku: "A", qty: 4, gross: 220 });
     expect(topClients(orders)[0]).toMatchObject({ name: "Ana", sales: 1, gross: 150 });
+  });
+
+  it("plataforma sem venda some e canal novo entra sozinho, Manual fora", () => {
+    const orders = [
+      o({ external_id: "1", gross: 100 }),
+      o({ external_id: "2", channel: "magalu-marketplace", order_key: "magalu-marketplace|2|A|vol1", gross: 40 }),
+      o({ external_id: "3", channel: "manual", order_key: "manual|3|A|vol1", gross: 999 }),
+    ];
+    // Sem Shopee/Amazon no período: nada de fatia 0,0% · R$ 0,00.
+    expect(platformSplit(orders).map((x) => [x.label, x.value])).toEqual([
+      ["Mercado Livre", 100],
+      ["Magalu Marketplace", 40],
+    ]);
+    expect(platformSplit([])).toEqual([]);
+    expect(platformSplit([o({ channel: "manual", order_key: "manual|9|A|vol1", gross: 10 })])).toEqual([]);
+  });
+
+  it("fatia zerada some dos splits binários e origem nova de estoque aparece", () => {
+    const orders = [o({ external_id: "1", gross: 100 })];
+    expect(stockSplit(orders).map((x) => x.label)).toEqual(["Ccabos"]);
+    expect(organicSplit(orders).map((x) => x.label)).toEqual(["Orgânicas"]);
+    expect(repeatSplit(orders).map((x) => x.label)).toEqual(["Cliente novo"]);
+    expect(customerSplit(orders).map((x) => x.label)).toEqual(["Consumidor final"]);
+    const withNew = [...orders, o({ external_id: "2", order_key: "mercadolivre|2|A|vol1", gross: 50, stock_source: "parceiro-x" })];
+    expect(stockSplit(withNew).map((x) => [x.label, x.value])).toEqual([["Ccabos", 100], ["Parceiro X", 50]]);
+  });
+
+  it("card CPF/CNPJ: 2025 sempre oculto, sem documento oculto, com documento aparece", () => {
+    const withDoc = [o({ document: "12345678901", doc_type: "CPF" })];
+    const noDoc = [o({ document: "", buyer_name: "Ana" })];
+    expect(showCustomerCard(withDoc, "2025")).toBe(false);
+    expect(showCustomerCard(noDoc, "2025")).toBe(false);
+    expect(showCustomerCard(noDoc, "2024")).toBe(false);
+    expect(showCustomerCard(withDoc, "2024")).toBe(true);
+    expect(showCustomerCard([], "2024")).toBe(false);
+  });
+
+  it("região com caixa variante cai na região certa, sem N/I", () => {
+    for (const state of ["centro-Oeste", "CENTRO-OESTE", "Centro Oeste", "centrooeste"]) {
+      expect(regionOfOrder(o({ state }))).toBe("Centro-Oeste");
+    }
+    for (const state of ["SuL", "sUL", "SUL", "sul"]) {
+      expect(regionOfOrder(o({ state }))).toBe("Sul");
+    }
+    const totals = regionTotals([
+      o({ external_id: "1", state: "centro-Oeste", gross: 100 }),
+      o({ external_id: "2", order_key: "mercadolivre|2|A|vol1", state: "SuL", gross: 50 }),
+    ]);
+    expect(totals.find((r) => r.region === "N/I")).toBeUndefined();
+    expect(totals.find((r) => r.region === "Centro-Oeste")?.gross).toBe(100);
+    expect(totals.find((r) => r.region === "Sul")?.gross).toBe(50);
+  });
+
+  it("tipo de dia sem venda não vira linha zerada", () => {
+    const rows = dayTypeRows([o({ gross: 100 })]); // 2024-11-04, segunda útil
+    expect(rows.map((r) => r.label)).toEqual(["Útil"]);
+    expect(dayTypeRows([])).toEqual([]);
   });
 });

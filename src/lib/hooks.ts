@@ -1,14 +1,33 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { fetchCosts, fetchOrders } from "./data";
+import { fetchAds, fetchCosts, fetchOrders } from "./data";
 import { computeDre } from "./finance";
 
 export function usePeriod(from?: string, to?: string) {
   const orders = useQuery({ queryKey: ["orders", from, to], queryFn: () => fetchOrders(from, to) });
   const costs = useQuery({ queryKey: ["costs"], queryFn: fetchCosts });
-  const dre = useMemo(
-    () => computeDre(orders.data ?? [], costs.data?.map ?? {}),
-    [orders.data, costs.data],
+  // Aba ADS só entra no DRE de 2026 em diante; período encerrado antes
+  // disso nem consulta ad_expenses (2024/2025 seguem nos 10% por venda).
+  const needsAds = !to || to > "2026-01-01";
+  const ads = useQuery({
+    queryKey: ["ads", from, to],
+    queryFn: () => fetchAds(from, to),
+    enabled: needsAds,
+  });
+  const adExpenses = useMemo(
+    () => (needsAds ? (ads.data ?? []).map((e) => ({ month: e.month, amount: Number(e.amount) })) : []),
+    [needsAds, ads.data],
   );
-  return { orders: orders.data ?? [], costs: costs.data?.map ?? {}, dre, loading: orders.isLoading || costs.isLoading, error: orders.error };
+  const dre = useMemo(
+    () => computeDre(orders.data ?? [], costs.data?.map ?? {}, adExpenses),
+    [orders.data, costs.data, adExpenses],
+  );
+  return {
+    orders: orders.data ?? [],
+    costs: costs.data?.map ?? {},
+    adExpenses,
+    dre,
+    loading: orders.isLoading || costs.isLoading || (needsAds && ads.isLoading),
+    error: orders.error,
+  };
 }

@@ -13,6 +13,12 @@ describe("destinos regionais", () => {
   ])("resolve %s sem inventar um estado", (region, states) => {
     expect(regionStates(String(region))).toEqual(states);
   });
+  it.each(["centro-Oeste", "CENTRO-OESTE", "SuL", "sUL", "SUL", "Região Sul"])(
+    "normaliza caixa variante %s",
+    (region) => {
+      expect(regionStates(String(region))).toBeDefined();
+    },
+  );
   it("pinta Sul e Sudeste com três vendas, sem duplicar os pacotes", () => {
     const orders = [
       { ...sale, state: "Sul" },

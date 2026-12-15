@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
+import * as XLSX from "xlsx";
 import { buildDateFromParts, parseDate, parseHour, parseMonth } from "./parsers";
-import { parseInternalRows, parseInternalRowsDetailed, planInternal, splitSaleCell } from "./internal-sheet";
+import { internalSheetNames, parseInternal, parseInternalRows, parseInternalRowsDetailed, parseInternalWithRejections, planInternal, splitSaleCell } from "./internal-sheet";
 import { getBrazilHoliday, getDayType, getWeekdayLabel } from "./finance";
 
 const H = ["NF-e Saída", "NF-e Devolução", "PEDIDO G3", "Status Venda", "Valor Estornado", "VENDA", "Data", "DIA DA SEMANA", "PLATAFORMA", "FINALIDADE", "DESTINO", "SKU", "LANCE", "VENDA BRUTA", "DESCONTOS", "TARIFA", "ENVIO", "BONIFICAÇÃO", "LIQUÍDO", "METRO REAL", "TOTAL G3", "GORDURA", "Full", "Recompra"];
@@ -560,5 +561,33 @@ describe("planilha interna sobre pré-cadastro manual com mais de 1 SKU", () => 
     expect(plan.inserts).toHaveLength(1);
     expect(plan.inserts[0]).toMatchObject({ order_key: "mercadolivre|900|C|vol1", sku: "C", gross: 70 });
     expect(plan.details[0]!.reason).toContain("Pacote adicional");
+  });
+
+  it("ignora abas ocultas e lê a aba visível com cabeçalho", () => {
+    const row = (id: string, gross: number) => ["1", "", "G1", "", "", id, "02/11/2025", "", "Mercado Livre", "", "SP", "A", 1, gross, 0, 5, 3, 0, 42, 10, 20, 0, "", ""];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["sem", "cabecalho"]]), "Planilha1");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([H, row("111", 10)]), "Cancelamentos");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([H, row("222", 100), row("333", 200)]), "2025");
+    wb.Workbook = { Sheets: [
+      { name: "Planilha1", Hidden: 1 },
+      { name: "Cancelamentos", Hidden: 1 },
+      { name: "2025", Hidden: 0 },
+    ] };
+    expect(internalSheetNames(wb)).toEqual(["2025"]);
+    const buf = XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+    const { rows } = parseInternalWithRejections(buf);
+    expect(rows.map((r) => r.external_id)).toEqual(["222", "333"]);
+    expect(parseInternal(buf).map((r) => r.external_id)).toEqual(["222", "333"]);
+  });
+
+  it("todas as abas ocultas mantém o comportamento antigo", () => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([H,
+      ["1", "", "G1", "", "", "444", "02/11/2025", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]), "Oculta");
+    wb.Workbook = { Sheets: [{ name: "Oculta", Hidden: 1 }] };
+    expect(internalSheetNames(wb)).toEqual(["Oculta"]);
+    const buf = XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+    expect(parseInternal(buf).map((r) => r.external_id)).toEqual(["444"]);
   });
 });

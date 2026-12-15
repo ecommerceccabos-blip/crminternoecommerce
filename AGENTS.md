@@ -34,4 +34,4 @@ use the editor.
 
 - Order listing uses database-generated import_position, immutable on updates; inserts stay in parser order so reimports never reshuffle historical rows.
 - Store sheet METRO G3 separately as g3_unit_cost; total_meters represents LANCE and must never hold unit prices.
-- DRE takes only orders and SKU costs; platform ADS records are isolated to the ADS screen, preventing double counting with automatic per-sale advertising costs.
+- DRE takes orders and SKU costs; through 2025 ADS is the automatic 10% on ad-marked sales and platform ADS records stay isolated to the ADS screen, while from 2026 on the DRE uses the monthly ad_expenses entered on the ADS screen and per-sale 10% no longer applies, preventing double counting.

@@ -16,6 +16,7 @@ import {
   platformSplit,
   regionTotals,
   repeatSplit,
+  showCustomerCard,
   stockSplit,
   topClients,
   topSkus,
@@ -59,6 +60,10 @@ function Panel({ title, children, className = "" }: { title: string; children: R
 
 const pctOf = (value: number, total: number) => (total > 0 ? value / total : 0);
 
+/** Grade de cards que encolhe quando um indicador sem dado some da linha. */
+const gridColsClass = (count: number) =>
+  count >= 3 ? "lg:grid-cols-3" : count === 2 ? "lg:grid-cols-2" : "lg:grid-cols-1";
+
 /** Linha região/%/valor: barra laranja com % preto dentro, clicável. */
 function RegionRows({
   rows,
@@ -100,22 +105,29 @@ function RegionRows({
   );
 }
 
-/** Pizza (rosca) com legenda de resultados sempre visíveis. */
-function DonutCard({ sides, countLabel }: { sides: [SplitSide, SplitSide]; countLabel: (side: SplitSide) => string }) {
-  const [a, b] = sides;
-  const total = a.value + b.value;
-  const pct = pctOf(a.value, total);
+/** Pizza (rosca) com legenda de resultados sempre visíveis; fatia sem dado já vem fora de `sides`. */
+const DONUT_COLORS = [ORANGE, BLACK, "#fdba74", "#a1a1aa"];
+function DonutCard({ sides, countLabel }: { sides: SplitSide[]; countLabel: (side: SplitSide) => string }) {
+  const total = sides.reduce((sum, side) => sum + side.value, 0);
   const circ = 2 * Math.PI * 54;
+  let offset = 0;
+  const segments = sides.map((side, i) => {
+    const pct = pctOf(side.value, total);
+    const seg = { side, i, pct, dashOffset: -offset * circ };
+    offset += pct;
+    return seg;
+  });
   return (
     <div className="flex items-center gap-4">
-      <svg viewBox="0 0 140 140" className="h-[150px] w-[150px] shrink-0 -rotate-90" aria-label={`${a.label} ${fmtPct(pct)}`}>
-        <circle cx="70" cy="70" r="54" fill="none" stroke={BLACK} strokeWidth="26" />
-        <circle cx="70" cy="70" r="54" fill="none" stroke={ORANGE} strokeWidth="26" strokeDasharray={`${circ * pct} ${circ}`} />
+      <svg viewBox="0 0 140 140" className="h-[150px] w-[150px] shrink-0 -rotate-90" aria-label={sides.map((s) => `${s.label} ${fmtPct(pctOf(s.value, total))}`).join(", ")}>
+        {segments.map(({ side, i, pct, dashOffset }) => (
+          <circle key={side.label} cx="70" cy="70" r="54" fill="none" stroke={DONUT_COLORS[i] ?? ORANGE} strokeWidth="26" strokeDasharray={`${circ * pct} ${circ}`} strokeDashoffset={dashOffset} />
+        ))}
       </svg>
       <div className="min-w-0 text-xs leading-relaxed">
-        {[a, b].map((side, i) => (
+        {sides.map((side, i) => (
           <div key={side.label} className={i ? "mt-3" : ""}>
-            <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm" style={{ background: i ? BLACK : ORANGE }} />
+            <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm" style={{ background: DONUT_COLORS[i] ?? ORANGE }} />
             {side.label}
             <b className="tabular block text-[13px]">{fmtPct(pctOf(side.value, total))} · {fmtBRL(side.value)}</b>
             {countLabel(side)}
@@ -127,7 +139,7 @@ function DonutCard({ sides, countLabel }: { sides: [SplitSide, SplitSide]; count
 }
 
 /** Barra única dividida nas porcentagens (2 ou 3 fatias), com linhas de resultado sempre visíveis. */
-const STACK_COLORS = [ORANGE, BLACK, "#fdba74"];
+const STACK_COLORS = [ORANGE, BLACK, "#fdba74", "#a1a1aa", "#fb923c", "#52525b"];
 function StackedCard({ sides, countLabel }: { sides: SplitSide[]; countLabel?: (side: SplitSide) => string }) {
   const total = sides.reduce((s, side) => s + side.value, 0);
   return (
@@ -158,8 +170,8 @@ function StackedCard({ sides, countLabel }: { sides: SplitSide[]; countLabel?: (
 }
 
 /** Barras horizontais com % preto dentro e valor sempre visível. */
-function HorizontalBars({ sides, countLabel }: { sides: [SplitSide, SplitSide]; countLabel: (side: SplitSide) => string }) {
-  const total = sides[0].value + sides[1].value;
+function HorizontalBars({ sides, countLabel }: { sides: SplitSide[]; countLabel: (side: SplitSide) => string }) {
+  const total = sides.reduce((sum, side) => sum + side.value, 0);
   return (
     <div>
       {sides.map((side, i) => {
@@ -296,6 +308,23 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
   );
   const week = useMemo(() => weekdayFlow(filtered), [filtered]);
   const weekMax = Math.max(1, ...week);
+  // Indicador sem dado não aparece: fatias/linhas zeradas já vêm fora das
+  // agregações; card inteiro sem dado é omitido e a grade encolhe.
+  const periodYear = yearly ? year : month.slice(0, 4);
+  const customerVisible = showCustomerCard(orders, periodYear);
+  const customerSides = customerSplit(filtered);
+  const platformSides = platformSplit(filtered);
+  const stockSides = stockSplit(filtered);
+  const organicSides = organicSplit(filtered);
+  const repeatSides = repeatSplit(filtered);
+  const regionSalesRows = regions.filter((r) => r.gross !== 0).map((r) => ({ region: r.region, value: r.gross }));
+  const regionCancelRows = regions.filter((r) => r.refunds !== 0).map((r) => ({ region: r.region, value: r.refunds }));
+  const dayRows = dayTypeRows(filtered);
+  const skuRows = topSkus(filtered);
+  const clientRows = topClients(filtered);
+  const stage3Count = (customerVisible && customerSides.length ? 1 : 0) + (platformSides.length ? 1 : 0) + (filtered.length ? 1 : 0);
+  const diffCount = (stockSides.length ? 1 : 0) + (organicSides.length ? 1 : 0) + (repeatSides.length ? 1 : 0);
+  const tableCount = (dayRows.length ? 1 : 0) + (skuRows.length ? 1 : 0) + (clientRows.length ? 1 : 0);
 
   return (
     <div className="space-y-3.5">
@@ -339,27 +368,22 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       )}
 
       {/* Etapa 1: mapa sozinho + vendas/cancelamentos estreitos, mesma altura. */}
-      <div className="grid items-stretch gap-3.5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,0.8fr)]">
+      <div className={`grid items-stretch gap-3.5 ${regionSalesRows.length && regionCancelRows.length ? "lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,0.8fr)]" : regionSalesRows.length || regionCancelRows.length ? "lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]" : ""}`}>
         <Panel title="Mapa">
           <div className="h-[330px]">
             <BrazilMap regionGross={regionGross} selectedRegion={selectedRegion} onSelectRegion={toggleRegion} />
           </div>
         </Panel>
-        <Panel title="Vendas por região">
-          <RegionRows
-            rows={regions.map((r) => ({ region: r.region, value: r.gross }))}
-            selectedRegion={selectedRegion}
-            onSelectRegion={toggleRegion}
-          />
-        </Panel>
-        <Panel title="Cancelamentos por região">
-          <RegionRows
-            compact
-            rows={regions.map((r) => ({ region: r.region, value: r.refunds }))}
-            selectedRegion={selectedRegion}
-            onSelectRegion={toggleRegion}
-          />
-        </Panel>
+        {regionSalesRows.length > 0 && (
+          <Panel title="Vendas por região">
+            <RegionRows rows={regionSalesRows} selectedRegion={selectedRegion} onSelectRegion={toggleRegion} />
+          </Panel>
+        )}
+        {regionCancelRows.length > 0 && (
+          <Panel title="Cancelamentos por região">
+            <RegionRows compact rows={regionCancelRows} selectedRegion={selectedRegion} onSelectRegion={toggleRegion} />
+          </Panel>
+        )}
       </div>
 
       {/* Etapa 2: só o fluxo de faturamento, valores sempre visíveis. */}
@@ -370,14 +394,20 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
         totalLabel={selectedRegion ? `${selectedRegion} · Total ${yearly ? "do ano" : "do mês"}` : `Total ${yearly ? "do ano" : "do mês"}`}
       />
 
-      {/* Etapa 3: três cards diferenciados. */}
-      <div className="grid gap-3.5 lg:grid-cols-3">
-        <Panel title="Vendas: consumidor final x CNPJ" className="min-h-[230px]">
-          <DonutCard sides={customerSplit(filtered)} countLabel={(s) => `${fmtNum(s.clients ?? 0)} clientes`} />
-        </Panel>
-        <Panel title="Plataformas" className="min-h-[230px]">
-          <StackedCard sides={platformSplit(filtered)} />
-        </Panel>
+      {/* Etapa 3: três cards diferenciados (sem dado = card fora). */}
+      {stage3Count > 0 && (
+      <div className={`grid gap-3.5 ${gridColsClass(stage3Count)}`}>
+        {customerVisible && customerSides.length > 0 && (
+          <Panel title="Vendas: consumidor final x CNPJ" className="min-h-[230px]">
+            <DonutCard sides={customerSides} countLabel={(s) => `${fmtNum(s.clients ?? 0)} clientes`} />
+          </Panel>
+        )}
+        {platformSides.length > 0 && (
+          <Panel title="Plataformas" className="min-h-[230px]">
+            <StackedCard sides={platformSides} />
+          </Panel>
+        )}
+        {filtered.length > 0 && (
         <Panel title="Fluxo de pedidos por dia da semana" className="min-h-[230px]">
           <div className="flex h-[150px] items-end gap-2 border-b border-zinc-300 pt-6">
             {week.map((value, i) => {
@@ -401,45 +431,63 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
             ))}
           </div>
         </Panel>
+        )}
       </div>
+      )}
 
-      {/* Linha diferenciada acima da última etapa. */}
-      <div className="grid gap-3.5 lg:grid-cols-3">
-        <Panel title="Full x Ccabos" className="min-h-[230px]">
-          <StackedCard sides={stockSplit(filtered)} countLabel={(s) => `${fmtNum(s.sales)} vendas`} />
-        </Panel>
-        <Panel title="Vendas orgânicas x publicidade" className="min-h-[230px]">
-          <DonutCard sides={organicSplit(filtered)} countLabel={(s) => `${fmtNum(s.sales)} vendas`} />
-        </Panel>
-        <Panel title="Cliente novo x recompra" className="min-h-[230px]">
-          <HorizontalBars sides={repeatSplit(filtered)} countLabel={(s) => `${fmtNum(s.sales)} vendas`} />
-        </Panel>
-      </div>
+      {/* Linha diferenciada acima da última etapa (sem dado = card fora). */}
+      {diffCount > 0 && (
+        <div className={`grid gap-3.5 ${gridColsClass(diffCount)}`}>
+          {stockSides.length > 0 && (
+            <Panel title="Full x Ccabos" className="min-h-[230px]">
+              <StackedCard sides={stockSides} countLabel={(s) => `${fmtNum(s.sales)} vendas`} />
+            </Panel>
+          )}
+          {organicSides.length > 0 && (
+            <Panel title="Vendas orgânicas x publicidade" className="min-h-[230px]">
+              <DonutCard sides={organicSides} countLabel={(s) => `${fmtNum(s.sales)} vendas`} />
+            </Panel>
+          )}
+          {repeatSides.length > 0 && (
+            <Panel title="Cliente novo x recompra" className="min-h-[230px]">
+              <HorizontalBars sides={repeatSides} countLabel={(s) => `${fmtNum(s.sales)} vendas`} />
+            </Panel>
+          )}
+        </div>
+      )}
 
-      {/* Etapa 4: tabelas. */}
-      <div className="grid gap-3.5 lg:grid-cols-3">
+      {/* Etapa 4: tabelas (sem dado = painel fora). */}
+      {tableCount > 0 && (
+      <div className={`grid gap-3.5 ${gridColsClass(tableCount)}`}>
+        {dayRows.length > 0 && (
         <Panel title="Vendas por tipo de dia" className="min-h-[230px]">
           <DataTable
             headers={["Tipo de dia", "Vendas", "Bruto"]}
-            rows={dayTypeRows(filtered).map((r) => [r.label, fmtNum(r.sales), fmtBRL(r.gross)])}
+            rows={dayRows.map((r) => [r.label, fmtNum(r.sales), fmtBRL(r.gross)])}
           />
           <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
             Só vendas não canceladas. Feriado e ponto facultativo seguem o calendário nacional; um feriado que cai no fim de semana conta como feriado.
           </p>
         </Panel>
-        <Panel title="Top 10 Mais Vendidos" className="min-h-[230px]">
-          <DataTable
-            headers={["SKU", "Un.", "Bruto"]}
-            rows={topSkus(filtered).map((r) => [r.sku || r.title, fmtNum(r.qty), fmtBRL(r.gross)])}
-          />
-        </Panel>
-        <Panel title="Top 10 Clientes" className="min-h-[230px]">
-          <DataTable
-            headers={["Cliente", "Vendas", "Bruto"]}
-            rows={topClients(filtered).map((r) => [r.name, fmtNum(r.sales), fmtBRL(r.gross)])}
-          />
-        </Panel>
+        )}
+        {skuRows.length > 0 && (
+          <Panel title="Top 10 Mais Vendidos" className="min-h-[230px]">
+            <DataTable
+              headers={["SKU", "Un.", "Bruto"]}
+              rows={skuRows.map((r) => [r.sku || r.title, fmtNum(r.qty), fmtBRL(r.gross)])}
+            />
+          </Panel>
+        )}
+        {clientRows.length > 0 && (
+          <Panel title="Top 10 Clientes" className="min-h-[230px]">
+            <DataTable
+              headers={["Cliente", "Vendas", "Bruto"]}
+              rows={clientRows.map((r) => [r.name, fmtNum(r.sales), fmtBRL(r.gross)])}
+            />
+          </Panel>
+        )}
       </div>
+      )}
     </div>
   );
 }

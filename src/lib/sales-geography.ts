@@ -9,7 +9,13 @@ export const REGION_STATES: Record<string, readonly string[]> = {
 };
 
 export function regionStates(value: string): readonly string[] | undefined {
-  return REGION_STATES[normCity(value).replace(/\s*-\s*|\s+/g, "-")];
+  // Caixa variante da planilha ("centro-Oeste", "SuL", "SUL") e formas
+  // com espaço/prefixo caem na mesma região — nunca viram N/I.
+  const key = normCity(value)
+    .replace(/^regiao\s+/, "")
+    .replace(/\s*-\s*|\s+/g, "-")
+    .replace(/^centrooeste$/, "centro-oeste");
+  return REGION_STATES[key];
 }
 
 type LocationOrder = { channel: string; external_id: string; order_key?: string; state: string; city: string; is_cancelled: boolean };

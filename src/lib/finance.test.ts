@@ -57,6 +57,33 @@ describe("DRE", () => {
   });
 });
 
+describe("ADS por ano", () => {
+  const adSale = (date: string) => o({ sale_date: date, gross: 1000, is_ad_sale: true, g3_cost: 200 });
+  it("2025: desconta 10% da venda publicidade e ignora ad_expenses", () => {
+    const d = computeDre([adSale("2025-06-10T10:00:00-03:00")], {}, [{ month: "2025-06-01", amount: 900 }]);
+    expect(d.ads).toBe(100);
+    expect(d.profit).toBe(1000 - 200 - 100);
+  });
+  it("2026: desconta o lançado na aba ADS e ignora os 10% por venda", () => {
+    const d = computeDre(
+      [adSale("2026-06-10T10:00:00-03:00")],
+      {},
+      [{ month: "2026-06-01", amount: 250 }, { month: "2026-07-01", amount: 50 }],
+    );
+    expect(d.ads).toBe(300);
+    expect(d.profit).toBe(1000 - 200 - 300);
+  });
+  it("2026 sem lançamento na aba ADS: ADS zero, sem cair nos 10%", () => {
+    const d = computeDre([adSale("2026-06-10T10:00:00-03:00")], {}, []);
+    expect(d.ads).toBe(0);
+    expect(d.profit).toBe(800);
+  });
+  it("2024 mantém os 10% e ignora ad_expenses", () => {
+    const d = computeDre([adSale("2024-06-10T10:00:00-03:00")], {}, [{ month: "2024-06-01", amount: 900 }]);
+    expect(d.ads).toBe(100);
+  });
+});
+
 describe("parsers", () => {
   it("parses Mercado Livre Portuguese dates", () => {
     expect(parseDate("12 de novembro de 2026 10:59 hs.")).toBe("2026-11-12T10:59:00-03:00");

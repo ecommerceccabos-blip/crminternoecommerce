@@ -33,7 +33,7 @@ function Pedidos() {
   const [newOrderOpen, setNewOrderOpen] = useState(false);
   const from = fromD ? `${fromD}T00:00:00-03:00` : undefined;
   const to = toD ? new Date(new Date(`${toD}T00:00:00-03:00`).getTime() + 86400000).toISOString() : undefined;
-  const { orders, costs, dre, loading } = usePeriod(from, to);
+  const { orders, costs, adExpenses, dre, loading } = usePeriod(from, to);
 
   // Uma linha por venda: agrupa os pacotes pela identidade da venda e
   // filtra por venda — se qualquer pacote casa com a busca, a venda
@@ -53,7 +53,7 @@ function Pedidos() {
     );
   }, [orders, costs, q, channel, status]);
   const filtered = useMemo(() => grouped.flatMap((g) => g.packages), [grouped]);
-  const fdre = useMemo(() => (filtered.length === orders.length ? dre : computeDre(filtered, costs)), [filtered, orders, costs, dre]);
+  const fdre = useMemo(() => (filtered.length === orders.length ? dre : computeDre(filtered, costs, adExpenses)), [filtered, orders, costs, adExpenses, dre]);
 
   const openSale = (g: ConsolidatedSale) => {
     setOpen(g);

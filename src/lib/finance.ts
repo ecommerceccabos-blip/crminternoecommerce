@@ -1,5 +1,5 @@
 import type { Tables } from "@/integrations/supabase/types";
-import { isLockedSaleDate } from "./locked-years";
+import { isLockedSaleDate, saleYear } from "./locked-years";
 
 export { LOCKED_YEARS, isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
 
@@ -31,9 +31,18 @@ export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { 
   return Number(o.quantity) * (costs[o.sku] ?? 0);
 }
 
-/** Venda de publicidade: 10% fixos da venda bruta contam como custo de ADS (exceto canceladas). */
+/**
+ * ADS: até 2025, venda marcada publicidade desconta 10% fixos da venda
+ * bruta (exceto canceladas). De 2026 em diante o custo vem do relatório
+ * mensal lançado na aba ADS (ad_expenses) — a venda não desconta mais
+ * os 10%, para não contar duas vezes.
+ */
 export const AD_SALE_RATE = 0.1;
-export function lineAdCost(o: Pick<Order, "gross" | "is_cancelled"> & { is_ad_sale?: boolean | null }) {
+export const ADS_EXPENSES_FROM_YEAR = 2026;
+export type AdExpenseInput = { month: string; amount: number };
+export function lineAdCost(o: Pick<Order, "gross" | "is_cancelled"> & { is_ad_sale?: boolean | null; sale_date?: string | null }) {
+  const year = saleYear(o.sale_date);
+  if (year != null && year >= ADS_EXPENSES_FROM_YEAR) return 0;
   return o.is_ad_sale && !o.is_cancelled ? Math.round(Number(o.gross) * AD_SALE_RATE * 100) / 100 : 0;
 }
 
@@ -259,7 +268,7 @@ export type Dre = {
   missingCostSkus: string[];
 };
 
-export function computeDre(orders: Order[], costs: CostMap): Dre {
+export function computeDre(orders: Order[], costs: CostMap, adExpenses: AdExpenseInput[] = []): Dre {
   let ads = 0;
   let gross = 0, refunds = 0, deductions = 0, bonuses = 0, cmv = 0;
   const sales = new Set<string>();
@@ -273,6 +282,12 @@ export function computeDre(orders: Order[], costs: CostMap): Dre {
     ads += lineAdCost(o);
     sales.add(saleIdentityKey(o));
     if (!o.is_cancelled && !isLockedSaleDate(o.sale_date) && o.sku && o.g3_cost == null && costs[o.sku] === undefined) missing.add(o.sku);
+  }
+  // Lançamentos da aba ADS só contam de 2026 em diante (antes, a regra
+  // é os 10% por venda publicidade; somar os dois duplicaria o custo).
+  for (const e of adExpenses) {
+    const year = saleYear(e.month);
+    if (year != null && year >= ADS_EXPENSES_FROM_YEAR) ads += Number(e.amount) || 0;
   }
   const net = gross - refunds;
   const profit = net - deductions + bonuses - cmv - ads;

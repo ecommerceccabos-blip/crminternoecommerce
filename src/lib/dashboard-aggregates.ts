@@ -1,5 +1,5 @@
 import { BR_STATES } from "./br-geo";
-import { dayKey, getDayType, groupSales, saleIdentityKey, weekdayIndexFromISO, type DayType, type Order } from "./finance";
+import { CHANNEL_LABEL, dayKey, getDayType, groupSales, saleIdentityKey, weekdayIndexFromISO, type DayType, type Order } from "./finance";
 import { regionStates } from "./sales-geography";
 
 /**
@@ -93,7 +93,15 @@ export function dailyGross(orders: Order[], yearMonth: string): number[] {
 
 export type SplitSide = { label: string; value: number; sales: number; clients?: number };
 
-function splitBy(orders: Order[], labelA: string, labelB: string, isB: (o: Order) => boolean): [SplitSide, SplitSide] {
+/**
+ * Indicador sem dado não aparece: fatia só entra se tiver venda ou valor
+ * no período. Se todas forem zeradas, o card inteiro some na tela.
+ */
+export function visibleSides(sides: SplitSide[]): SplitSide[] {
+  return sides.filter((s) => s.sales > 0 || s.value !== 0);
+}
+
+function splitBy(orders: Order[], labelA: string, labelB: string, isB: (o: Order) => boolean): SplitSide[] {
   const a: SplitSide = { label: labelA, value: 0, sales: 0 };
   const b: SplitSide = { label: labelB, value: 0, sales: 0 };
   const salesA = new Set<string>();
@@ -105,47 +113,109 @@ function splitBy(orders: Order[], labelA: string, labelB: string, isB: (o: Order
   }
   a.sales = salesA.size;
   b.sales = salesB.size;
-  return [a, b];
+  return visibleSides([a, b]);
 }
 
 /** Consumidor final (CPF/sem documento) x CNPJ, com clientes distintos. */
-export function customerSplit(orders: Order[]): [SplitSide, SplitSide] {
-  const [final, cnpj] = splitBy(orders, "Consumidor final", "CNPJ", (o) => o.doc_type === "CNPJ");
-  const clientsFinal = new Set<string>();
-  const clientsCnpj = new Set<string>();
+export function customerSplit(orders: Order[]): SplitSide[] {
+  const sides = splitBy(orders, "Consumidor final", "CNPJ", (o) => o.doc_type === "CNPJ");
+  const clients = new Map<string, Set<string>>(sides.map((s) => [s.label, new Set<string>()]));
   for (const o of orders) {
-    (o.doc_type === "CNPJ" ? clientsCnpj : clientsFinal).add(o.document || o.buyer_name);
+    const key = String(o.document || o.buyer_name || "").trim();
+    if (key) clients.get(o.doc_type === "CNPJ" ? "CNPJ" : "Consumidor final")?.add(key);
   }
-  final.clients = clientsFinal.size;
-  cnpj.clients = clientsCnpj.size;
-  return [final, cnpj];
+  for (const side of sides) side.clients = clients.get(side.label)?.size ?? 0;
+  return sides;
 }
 
-/** Plataformas exibidas: Mercado Livre, Shopee e Amazon. Manual é correção e não aparece nem entra no denominador. */
-export function platformSplit(orders: Order[]): [SplitSide, SplitSide, SplitSide] {
-  const channels: [string, string][] = [["mercadolivre", "Mercado Livre"], ["shopee", "Shopee"], ["amazon", "Amazon"]];
-  return channels.map(([channel, label]) => {
-    const side: SplitSide = { label, value: 0, sales: 0 };
-    const sales = new Set<string>();
-    for (const o of orders) {
-      if (o.channel !== channel) continue;
-      side.value += Number(o.gross) || 0;
-      sales.add(saleIdentityKey(o));
-    }
-    side.sales = sales.size;
-    return side;
-  }) as [SplitSide, SplitSide, SplitSide];
+/**
+ * Card consumidor final x CNPJ: some quando o período não tem nenhum
+ * documento coletado e, especificamente em 2025 (coleta incompleta),
+ * fica sempre oculto mesmo se algum documento existir.
+ */
+export function showCustomerCard(orders: Order[], periodYear: string): boolean {
+  if (periodYear === "2025") return false;
+  return orders.some((o) => String(o.document ?? "").trim() !== "");
 }
 
-export function stockSplit(orders: Order[]): [SplitSide, SplitSide] {
-  return splitBy(orders, "Ccabos", "Full", (o) => o.stock_source === "full");
+const formatCategoryLabel = (raw: string) =>
+  raw
+    .trim()
+    .replace(/[-_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .split(" ")
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+
+/**
+ * Plataformas derivadas dos canais presentes nos pedidos do período:
+ * canal novo entra sozinho (rótulo conhecido ou nome formatado) e
+ * plataforma sem venda no período não aparece. Manual é correção e
+ * não aparece nem entra no denominador. Conhecidas mantêm a ordem
+ * Mercado Livre, Shopee, Amazon; novas vêm depois, por bruto.
+ */
+export function platformSplit(orders: Order[]): SplitSide[] {
+  const knownOrder = ["mercadolivre", "shopee", "amazon"];
+  const byChannel = new Map<string, { side: SplitSide; sales: Set<string> }>();
+  for (const o of orders) {
+    const channel = String(o.channel ?? "").trim().toLowerCase();
+    if (!channel || channel === "manual") continue;
+    const entry = byChannel.get(channel) ?? {
+      side: { label: CHANNEL_LABEL[channel] ?? formatCategoryLabel(channel), value: 0, sales: 0 },
+      sales: new Set<string>(),
+    };
+    entry.side.value += Number(o.gross) || 0;
+    entry.sales.add(saleIdentityKey(o));
+    byChannel.set(channel, entry);
+  }
+  const sides = [...byChannel.entries()].map(([channel, entry]) => {
+    entry.side.sales = entry.sales.size;
+    return { channel, side: entry.side };
+  });
+  sides.sort((a, b) => {
+    const ia = knownOrder.indexOf(a.channel);
+    const ib = knownOrder.indexOf(b.channel);
+    if (ia >= 0 || ib >= 0) return (ia < 0 ? knownOrder.length : ia) - (ib < 0 ? knownOrder.length : ib);
+    return b.side.value - a.side.value || a.side.label.localeCompare(b.side.label);
+  });
+  return visibleSides(sides.map((s) => s.side));
 }
 
-export function organicSplit(orders: Order[]): [SplitSide, SplitSide] {
+/** Origem do estoque derivada dos valores presentes (Ccabos, Full e qualquer novo). */
+export function stockSplit(orders: Order[]): SplitSide[] {
+  const labels: Record<string, string> = { ccabos: "Ccabos", full: "Full" };
+  const bySource = new Map<string, { side: SplitSide; sales: Set<string> }>();
+  for (const o of orders) {
+    const source = String(o.stock_source ?? "").trim().toLowerCase() || "ccabos";
+    const entry = bySource.get(source) ?? {
+      side: { label: labels[source] ?? formatCategoryLabel(source), value: 0, sales: 0 },
+      sales: new Set<string>(),
+    };
+    entry.side.value += Number(o.gross) || 0;
+    entry.sales.add(saleIdentityKey(o));
+    bySource.set(source, entry);
+  }
+  const order = ["ccabos", "full"];
+  return visibleSides(
+    [...bySource.entries()]
+      .sort(([a], [b]) => {
+        const ia = order.indexOf(a);
+        const ib = order.indexOf(b);
+        return (ia < 0 ? order.length : ia) - (ib < 0 ? order.length : ib);
+      })
+      .map(([, entry]) => {
+        entry.side.sales = entry.sales.size;
+        return entry.side;
+      }),
+  );
+}
+
+export function organicSplit(orders: Order[]): SplitSide[] {
   return splitBy(orders, "Orgânicas", "Publicidade", (o) => !!o.is_ad_sale);
 }
 
-export function repeatSplit(orders: Order[]): [SplitSide, SplitSide] {
+export function repeatSplit(orders: Order[]): SplitSide[] {
   return splitBy(orders, "Cliente novo", "Recompra", (o) => !!o.is_repeat_customer);
 }
 
@@ -179,7 +249,8 @@ export function dayTypeRows(orders: Order[]): { label: string; sales: number; gr
     row.sales++;
     row.gross += Number(o.gross) || 0;
   }
-  return rows;
+  // Tipo de dia sem venda no período não vira indicador zerado.
+  return rows.filter((r) => r.sales > 0);
 }
 
 export function topSkus(orders: Order[], limit = 10): { sku: string; title: string; qty: number; gross: number }[] {

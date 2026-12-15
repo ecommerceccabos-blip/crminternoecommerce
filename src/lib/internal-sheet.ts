@@ -198,9 +198,21 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
   return { rows: out, rejected };
 }
 
+/**
+ * Abas candidatas da planilha interna: abas ocultas são ignoradas
+ * (arquivo real tinha Planilha1/Cancelamentos ocultas antes da aba
+ * visível 2025, e o leitor pegava a oculta de 84 linhas). Se todas
+ * estiverem ocultas, mantém o comportamento antigo (ordem do arquivo).
+ */
+export function internalSheetNames(wb: XLSX.WorkBook): string[] {
+  const meta = new Map((wb.Workbook?.Sheets ?? []).map((s) => [s.name, s.Hidden ?? 0]));
+  const visible = wb.SheetNames.filter((n) => !meta.get(n));
+  return visible.length ? visible : [...wb.SheetNames];
+}
+
 export function parseInternal(buf: ArrayBuffer) {
   const wb = XLSX.read(buf, { type: "array" });
-  for (const n of wb.SheetNames) {
+  for (const n of internalSheetNames(wb)) {
     const ws = wb.Sheets[n];
     if (!ws) continue;
     const rows = parseInternalRows(XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" }));
@@ -212,7 +224,7 @@ export function parseInternal(buf: ArrayBuffer) {
 /** Como parseInternal, mas devolve também as linhas rejeitadas pelo leitor de data, com o motivo. */
 export function parseInternalWithRejections(buf: ArrayBuffer): { rows: InternalRow[]; rejected: RejectedInternalRow[] } {
   const wb = XLSX.read(buf, { type: "array" });
-  for (const n of wb.SheetNames) {
+  for (const n of internalSheetNames(wb)) {
     const ws = wb.Sheets[n];
     if (!ws) continue;
     const detailed = parseInternalRowsDetailed(XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" }));
