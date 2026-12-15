@@ -63,9 +63,49 @@ export function stockSourceLabel(source: string | null | undefined): string {
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 }
 
+/**
+ * Regra da venda cancelada (2026-12-15, substitui "conta como a
+ * planilha"): mantém o bruto, o estorno é igual ao bruto e TODO o
+ * resto zera — taxas, frete, envio reverso, outras taxas, cupons,
+ * bônus e Custo G3 (g3_cost 0, METRO G3 null). Resultado final da
+ * venda cancelada é sempre R$ 0. SKU, LANCE, quantidade, cliente,
+ * NF-e, Pedido G3 e data são preservados. Ano blindado (2024) fica
+ * intocado: a regra não limpa nem recalcula venda de 2024.
+ */
+export function isCleanCancelled(o: { is_cancelled?: boolean | null; sale_date?: string | null }): boolean {
+  return Boolean(o.is_cancelled) && !isLockedSaleDate(o.sale_date);
+}
+
+/** Campos financeiros limpos da cancelada, dado o bruto dela. */
+export function cancelledCleanFields(gross: number) {
+  return {
+    refunds: Number(gross) || 0,
+    platform_fees: 0, shipping_fees: 0, reverse_shipping: 0,
+    other_fees: 0, discounts: 0, bonuses: 0,
+    g3_cost: 0, g3_unit_cost: null,
+  };
+}
+
+/** Aplica a limpeza numa linha/pacote cancelado (fora de ano blindado). */
+export function cleanCancelledRow<T extends { is_cancelled?: boolean | null; sale_date?: string | null; gross?: number | null }>(row: T): T {
+  if (!isCleanCancelled(row)) return row;
+  return { ...row, ...cancelledCleanFields(Number(row.gross) || 0) };
+}
+
+/** Estorno efetivo: cancelada estorna o bruto inteiro. */
+export function lineRefunds(o: Pick<Order, "gross" | "refunds" | "is_cancelled"> & { sale_date?: string | null }): number {
+  return isCleanCancelled(o) ? Number(o.gross) || 0 : Number(o.refunds) || 0;
+}
+
+/** Bônus efetivo: cancelada não tem bônus. */
+export function lineBonuses(o: Pick<Order, "bonuses" | "is_cancelled"> & { sale_date?: string | null }): number {
+  return isCleanCancelled(o) ? 0 : Number(o.bonuses) || 0;
+}
+
 export const TZ = "America/Sao_Paulo";
 
-export function lineDeductions(o: Pick<Order, "platform_fees" | "shipping_fees" | "reverse_shipping" | "other_fees"> & { discounts?: number | null }) {
+export function lineDeductions(o: Pick<Order, "platform_fees" | "shipping_fees" | "reverse_shipping" | "other_fees"> & { discounts?: number | null; is_cancelled?: boolean | null; sale_date?: string | null }) {
+  if (isCleanCancelled(o)) return 0;
   return Number(o.platform_fees) + Number(o.shipping_fees) + Number(o.reverse_shipping) + Number(o.other_fees) + Number(o.discounts ?? 0);
 }
 
@@ -95,11 +135,14 @@ export function isMissingG3Cost(
   return o.g3_cost == null && meterPriceTotal(o, costs) == null;
 }
 
-/** Custo G3 (CMV) de uma linha: a planilha interna conta o custo da venda mesmo quando ela foi cancelada (o cabo já foi cortado) — o TOTAL G3 da linha integrada vale, e a linha de cancelamento não zera o custo. TOTAL G3 gravado vence a tabela de SKU. Sem custo gravado, ano aberto calcula pelo preço do metro do SKU × LANCE (cabo se vende por metro, não por unidade); sem preço do metro ou sem LANCE, vale 0 e fica no aviso. Sem custo registrado na linha, a cancelada não cai na tabela de SKU (custo 0).
- * Ano blindado (2024): usa SÓ o custo gravado na linha — o fallback da
- * tabela de SKU (preços de 2025 em diante) nunca altera o resultado de
- * 2024. Linha de 2024 sem custo gravado vale 0, igual à cancelada. */
+/** Custo G3 (CMV) de uma linha: venda cancelada tem custo 0 (regra
+ * 2026-12-15 — bruto e estorno se anulam, resto zerado, resultado
+ * R$ 0), mesmo com TOTAL G3 gravado de antes da regra. Ano blindado
+ * (2024) intocado: usa só o custo gravado. Sem custo gravado, ano
+ * aberto calcula pelo preço do metro do SKU × LANCE; sem preço do
+ * metro ou sem LANCE, vale 0 e fica no aviso. */
 export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { g3_cost?: number | null; total_meters?: number | null; sale_date?: string | null }, costs: CostMap) {
+  if (isCleanCancelled(o)) return 0;
   if (o.g3_cost != null) return Number(o.g3_cost);
   if (o.is_cancelled || isLockedSaleDate(o.sale_date)) return 0;
   return meterPriceTotal(o, costs) ?? 0;
@@ -126,11 +169,12 @@ export function lineMeterCost(o: Pick<Order, "g3_unit_cost" | "g3_cost" | "total
 }
 
 export function lineNetSale(o: Order) {
-  return Number(o.gross) - lineDeductions(o) + Number(o.bonuses);
+  return Number(o.gross) - lineDeductions(o) + lineBonuses(o);
 }
 
 export function lineProfit(o: Order, costs: CostMap) {
-  return Number(o.gross) - Number(o.refunds) - lineDeductions(o) + Number(o.bonuses) - lineCmv(o, costs) - lineAdCost(o);
+  if (isCleanCancelled(o)) return 0;
+  return Number(o.gross) - lineRefunds(o) - lineDeductions(o) + lineBonuses(o) - lineCmv(o, costs) - lineAdCost(o);
 }
 
 /**
@@ -245,7 +289,17 @@ export function dedupeOrderWrites<T extends { order_key: string }>(rows: T[]): T
     if (prevRecord.is_cancelled || rowRecord.is_cancelled) {
       merged.is_cancelled = true;
       merged.status = rowRecord.is_cancelled ? rowRecord.status : prevRecord.status;
-      merged.refunds = Math.max(Number(prevRecord.refunds) || 0, Number(rowRecord.refunds) || 0);
+      // Cancelada fecha em zero: estorno = bruto do pacote (não o
+      // maior entre writes, que quebraria a conta se o bruto mudou).
+      const gross = Number(merged.gross ?? prevRecord.gross ?? rowRecord.gross) || 0;
+      if (isCleanCancelled(merged as { is_cancelled?: boolean | null; sale_date?: string | null })) {
+        // Sem bruto em nenhum write (updates parciais), mantém o
+        // maior estorno em vez de zerar; com bruto, estorno = bruto.
+        const refunds = gross > 0 ? gross : Math.max(Number(prevRecord.refunds) || 0, Number(rowRecord.refunds) || 0);
+        Object.assign(merged, cancelledCleanFields(gross), { refunds });
+      } else {
+        merged.refunds = Math.max(Number(prevRecord.refunds) || 0, Number(rowRecord.refunds) || 0);
+      }
     }
     byKey.set(row.order_key, merged);
   }
@@ -303,13 +357,13 @@ export function consolidateSale(packages: Order[], costs: CostMap): Consolidated
     titleLabel: distinctTitles.length <= 1 ? (first.title || "") : `${first.title} +${distinctTitles.length - 1}`,
     totalMeters, quantity: sum((o) => Number(o.quantity) || 0),
     gross: sum((o) => Number(o.gross) || 0),
-    platformFees: sum((o) => Number(o.platform_fees) || 0),
-    discounts: sum((o) => Number(o.discounts ?? 0) || 0),
-    shippingFees: sum((o) => Number(o.shipping_fees) || 0),
-    otherFees: sum((o) => Number(o.other_fees) || 0),
-    reverseShipping: sum((o) => Number(o.reverse_shipping) || 0),
-    bonuses: sum((o) => Number(o.bonuses) || 0),
-    refunds: sum((o) => Number(o.refunds) || 0),
+    platformFees: sum((o) => isCleanCancelled(o) ? 0 : Number(o.platform_fees) || 0),
+    discounts: sum((o) => isCleanCancelled(o) ? 0 : Number(o.discounts ?? 0) || 0),
+    shippingFees: sum((o) => isCleanCancelled(o) ? 0 : Number(o.shipping_fees) || 0),
+    otherFees: sum((o) => isCleanCancelled(o) ? 0 : Number(o.other_fees) || 0),
+    reverseShipping: sum((o) => isCleanCancelled(o) ? 0 : Number(o.reverse_shipping) || 0),
+    bonuses: sum((o) => lineBonuses(o)),
+    refunds: sum((o) => lineRefunds(o)),
     netSale: sum((o) => lineNetSale(o)),
     totalG3, profit: sum((o) => lineProfit(o, costs)),
     meterCost: totalMeters > 0 && totalG3 > 0 ? totalG3 / totalMeters : lineMeterCost(first),
@@ -355,9 +409,9 @@ export function computeDre(orders: Order[], costs: CostMap, adExpenses: AdExpens
   const missing = new Set<string>();
   for (const o of orders) {
     gross += Number(o.gross);
-    refunds += Number(o.refunds);
+    refunds += lineRefunds(o);
     deductions += lineDeductions(o);
-    bonuses += Number(o.bonuses);
+    bonuses += lineBonuses(o);
     cmv += lineCmv(o, costs);
     ads += lineAdCost(o);
     sales.add(saleIdentityKey(o));

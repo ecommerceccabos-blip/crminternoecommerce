@@ -148,4 +148,16 @@ describe("incluir pacote novo no Drawer (kit solar)", () => {
     const second = buildNewPackageRow(sale, pkg, ["shopee|2508293A4T10PF|kitsolar6|vol1", first.order_key]);
     expect(first.order_key).not.toBe(second.order_key);
   });
+  it("pacote novo de venda cancelada nasce limpo", () => {
+    const row = buildNewPackageRow(
+      { ...sale, status: "Cancelada", isCancelled: true },
+      { ...pkg, gross: 200, platformFees: 30, shippingFees: 20, discounts: 10, bonuses: 5, refunds: 0 },
+      ["shopee|2508293A4T10PF|kitsolar6|vol1"],
+    );
+    expect(row).toMatchObject({
+      is_cancelled: true, gross: 200, refunds: 200, platform_fees: 0,
+      shipping_fees: 0, reverse_shipping: 0, other_fees: 0, discounts: 0,
+      bonuses: 0, g3_cost: 0, g3_unit_cost: null, total_meters: 100,
+    });
+  });
 });

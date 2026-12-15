@@ -6,7 +6,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { channelLabel, docType, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
+import { cancelledCleanFields, channelLabel, docType, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { lockedYearOf, lockedYearReason } from "@/lib/locked-years";
 import { buildNewPackageRow, buildSaleDate, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "@/lib/order-edit";
@@ -167,20 +167,20 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   const effective = [...effectiveExisting, ...effectiveNew];
   const totalPackages = packages.length + (locked ? 0 : newPkgs.length);
   const sum = (f: (o: Order) => number) => effective.reduce((s, o) => s + f(o), 0);
-  const net = sum((o) => Number(o.gross)) - sum((o) => Number(o.refunds));
+  const net = sum((o) => Number(o.gross)) - sum((o) => lineRefunds(o));
   // Resultado financeiro unificado: somas de todos os pacotes. Taxas de
   // nível de pedido da Shopee já vêm só no primeiro pacote, então a soma
   // não duplica nada.
   const rows: [string, number, string?][] = [
     ["Receita bruta", sum((o) => Number(o.gross))],
-    ["Cancelamentos / reembolsos", -sum((o) => Number(o.refunds))],
+    ["Cancelamentos / reembolsos", -sum((o) => lineRefunds(o))],
     ["Faturamento líquido", net, "b"],
-    ["Comissões e taxas da plataforma", -sum((o) => Number(o.platform_fees))],
-    ["Frete", -sum((o) => Number(o.shipping_fees))],
-    ["Frete reverso", -sum((o) => Number(o.reverse_shipping))],
-    ["Outras taxas / descontos do vendedor", -sum((o) => Number(o.other_fees))],
-    ["Descontos", -sum((o) => Number(o.discounts ?? 0))],
-    ["Bonificações", sum((o) => Number(o.bonuses))],
+    ["Comissões e taxas da plataforma", -sum((o) => isCleanCancelled(o) ? 0 : Number(o.platform_fees))],
+    ["Frete", -sum((o) => isCleanCancelled(o) ? 0 : Number(o.shipping_fees))],
+    ["Frete reverso", -sum((o) => isCleanCancelled(o) ? 0 : Number(o.reverse_shipping))],
+    ["Outras taxas / descontos do vendedor", -sum((o) => isCleanCancelled(o) ? 0 : Number(o.other_fees))],
+    ["Descontos", -sum((o) => isCleanCancelled(o) ? 0 : Number(o.discounts ?? 0))],
+    ["Bonificações", sum((o) => lineBonuses(o))],
     ["Custo G3 total (soma dos pacotes)", -sum((o) => lineCmv(o, costs))],
     ["Lucro da venda", sum((o) => lineProfit(o, costs)), "b"],
   ];
@@ -237,7 +237,21 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     setNewPkgs((prev) => [...prev, { tempId: `novo-${Date.now()}-${prev.length}`, edit: emptyPkgEdit(), meterAuto: true }]);
   const removeNewPackage = (tempId: string) =>
     setNewPkgs((prev) => prev.filter((np) => np.tempId !== tempId));
-  const setSaleField = (patch: Partial<SaleEdit>) => setSale((prev) => ({ ...prev, ...patch }));
+  const setSaleField = (patch: Partial<SaleEdit>) => {
+    setSale((prev) => ({ ...prev, ...patch }));
+    // Marcar Cancelada limpa os campos financeiros na hora: bruto
+    // fica, estorno vira o bruto e o resto zera (resultado R$ 0).
+    // Reativar não inventa valores de volta — ficam como estão.
+    if (patch.cancelled === true) {
+      const cleanEdit = (e: PkgEdit): PkgEdit => ({
+        ...e, platformFees: "0,00", shippingFees: "0,00", reverseShipping: "0,00",
+        otherFees: "0,00", discounts: "0,00", bonuses: "0,00",
+        refunds: e.gross, meter: "", g3: "0,00",
+      });
+      setPkgEdits((prev) => Object.fromEntries(Object.entries(prev).map(([id, e]) => [id, cleanEdit(e)])));
+      setNewPkgs((prev) => prev.map((np) => ({ ...np, edit: cleanEdit(np.edit), meterAuto: false })));
+    }
+  };
   async function save() {
     if (!order) return;
     if (locked) {
@@ -329,8 +343,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     if (sale.city.trim() !== (order.city ?? "")) salePatch.city = sale.city.trim();
     if (stateValue !== (order.state ?? "")) salePatch.state = stateValue;
     if (sale.cancelled !== Boolean(order.is_cancelled)) {
-      // Cancelar/reativar não inventa estorno: o estorno é editável
-      // separadamente em cada pacote.
+      // Cancelar limpa cada pacote abaixo (estorno = bruto, resto
+      // zero); reativar não inventa valores de volta.
       salePatch.is_cancelled = sale.cancelled;
       salePatch.status = sale.cancelled ? "Cancelada" : "Concluída";
     }
@@ -372,6 +386,11 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       for (const f of MONEY_FIELDS) {
         const v = parseMoneyInput(e[f.key]) ?? 0;
         if (v !== (Number(p[f.column]) || 0)) diff[f.column] = v;
+      }
+      if (sale.cancelled) {
+        // Cancelada limpa ao salvar, mesmo se mexeram nos campos
+        // depois de marcar: estorno = bruto editado, resto zerado.
+        Object.assign(diff, cancelledCleanFields(parseMoneyInput(e.gross) ?? 0));
       }
       if (Object.keys(diff).length) Object.assign(patchFor(p.id), diff);
     });

@@ -41,36 +41,39 @@ describe("DRE", () => {
     );
     expect(d.gross).toBe(150);
     expect(d.net).toBe(100);
-    expect(d.deductions).toBe(33);
+    expect(d.deductions).toBe(25); // cancelada limpa: envio reverso zerado
     expect(d.cmv).toBe(40); // 2 m x R$ 20/m; cancelled line without recorded cost has no CMV
-    expect(d.profit).toBe(100 - 33 + 5 - 40);
+    expect(d.profit).toBe(100 - 25 + 5 - 40);
     expect(d.salesCount).toBe(2);
     expect(d.ticket).toBe(75);
   });
-  it("venda cancelada com TOTAL G3 registrado conta o custo (jeito da planilha); sem custo, vale 0", () => {
+  it("cancelada limpa: bruto e estorno se anulam, resto zerado, resultado R$ 0", () => {
     const d = computeDre(
-      [o({ external_id: "1", gross: 450, refunds: 450, is_cancelled: true, g3_cost: 345 }),
-       o({ external_id: "1", gross: 450, is_cancelled: true, g3_cost: 0 }),
-       o({ external_id: "2", gross: 50, refunds: 50, is_cancelled: true })],
+      [o({ external_id: "1", gross: 450, refunds: 100, is_cancelled: true, g3_cost: 345, platform_fees: 40, shipping_fees: 30, discounts: 10, bonuses: 5, sale_date: "2026-01-10T10:00:00-03:00" }),
+       o({ external_id: "2", gross: 50, refunds: 50, is_cancelled: true, sale_date: "2026-01-10T10:00:00-03:00" })],
       { A: 20 },
     );
-    expect(d.gross).toBe(950);
-    expect(d.refunds).toBe(500);
-    expect(d.cmv).toBe(345); // 345 da integrada cancelada + 0 da linha de cancelamento + 0 da sem custo
+    expect(d.gross).toBe(500);
+    expect(d.refunds).toBe(500); // estorno = bruto, mesmo com estorno parcial gravado
+    expect(d.deductions).toBe(0);
+    expect(d.bonuses).toBe(0);
+    expect(d.cmv).toBe(0); // G3 gravado de antes da regra não conta
+    expect(d.profit).toBe(0);
     expect(d.salesCount).toBe(2);
   });
   it("canceladas de 2024 + ID repetido: Jamerson ativo e Rodrigo cancelado são vendas distintas", () => {
     const cancelled = (id: string, gross: number, cost: number) => [
-      o({ external_id: id, gross, refunds: gross, is_cancelled: true, g3_cost: cost }),
-      o({ external_id: id, gross, refunds: 0, is_cancelled: true, g3_cost: 0 }),
+      o({ external_id: id, gross, refunds: gross, is_cancelled: true, g3_cost: cost, sale_date: "2024-11-02T10:00:00-03:00" }),
+      o({ external_id: id, gross, refunds: 0, is_cancelled: true, g3_cost: 0, sale_date: "2024-11-02T10:00:00-03:00" }),
     ];
     const id = "2000009931041900";
     const d = computeDre([
       ...cancelled("2000009992274496", 450, 345),
       ...cancelled("2000006673513003", 408.5, 305),
-      o({ external_id: id, order_key: `mercadolivre|${id}|120100|vol1`, buyer_name: "Jamerson Fernandes", gross: 6990, refunds: 0, is_cancelled: false, g3_cost: 6590 }),
-      o({ external_id: id, order_key: `mercadolivre|${id}#2|101126|vol1`, buyer_name: "Rodrigo Teles Da Silva", gross: 186, refunds: 186, is_cancelled: true, g3_cost: 0 }),
+      o({ external_id: id, order_key: `mercadolivre|${id}|120100|vol1`, buyer_name: "Jamerson Fernandes", gross: 6990, refunds: 0, is_cancelled: false, g3_cost: 6590, sale_date: "2024-11-02T10:00:00-03:00" }),
+      o({ external_id: id, order_key: `mercadolivre|${id}#2|101126|vol1`, buyer_name: "Rodrigo Teles Da Silva", gross: 186, refunds: 186, is_cancelled: true, g3_cost: 0, sale_date: "2024-11-02T10:00:00-03:00" }),
     ], {});
+    // 2024 blindado intocado: regra da cancelada limpa não recalcula.
     expect(d.gross).toBe(8893);
     expect(d.refunds).toBe(1044.5);
     expect(d.cmv).toBe(7240);
@@ -116,7 +119,9 @@ describe("parsers", () => {
     const r = parseMercadoLivreRows(rows)[0]!;
     expect(r.is_cancelled).toBe(true);
     expect(r.refunds).toBe(839.99);
-    expect(r.platform_fees).toBe(138.6);
+    expect(r.platform_fees).toBe(0); // cancelada limpa
+    expect(r.shipping_fees).toBe(0);
+    expect(r.g3_cost).toBe(0);
     expect(r.doc_type).toBe("CNPJ");
     expect(r.state).toBe("RN");
   });
@@ -298,12 +303,12 @@ describe("ID repetido e writes duplicados", () => {
 
   it("dedupeOrderWrites junta a mesma order_key sem desfazer cancelamento", () => {
     const rows = dedupeOrderWrites([
-      { order_key: "mercadolivre|1|A|vol1", internal_order_id: "G1", total_meters: 100, is_cancelled: false, status: "Integrado", refunds: 0 },
-      { order_key: "mercadolivre|1|A|vol1", is_cancelled: true, status: "Cancelado", refunds: 186 },
+      { order_key: "mercadolivre|1|A|vol1", internal_order_id: "G1", total_meters: 100, is_cancelled: false, status: "Integrado", gross: 186, refunds: 0, platform_fees: 20, g3_cost: 90 },
+      { order_key: "mercadolivre|1|A|vol1", is_cancelled: true, status: "Cancelado", refunds: 10 },
       { order_key: "mercadolivre|2|A|vol1", is_cancelled: false, status: "Integrado", refunds: 0 },
     ]);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatchObject({ internal_order_id: "G1", total_meters: 100, is_cancelled: true, status: "Cancelado", refunds: 186 });
+    expect(rows[0]).toMatchObject({ internal_order_id: "G1", total_meters: 100, is_cancelled: true, status: "Cancelado", refunds: 186, platform_fees: 0, g3_cost: 0 });
   });
 
   it("state null/ausente nunca vai ao banco: sanitiza e agrupa por formato (23502)", () => {

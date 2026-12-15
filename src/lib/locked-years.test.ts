@@ -72,8 +72,8 @@ describe("blindagem de 2024", () => {
     expect(after.profit).toBe(before.profit);
     expect(after.missingCostSkus).toEqual([]);
 
-    const dre2025 = computeDre([o({ sale_date: "2025-11-02T18:13:00-03:00" })], { A: 20 });
-    expect(dre2025.cmv).toBe(40); // 2 un. x custo por SKU, ano aberto
+    const dre2025 = computeDre([o({ sale_date: "2025-11-02T18:13:00-03:00", total_meters: 2 })], { A: 20 });
+    expect(dre2025.cmv).toBe(40); // preço do metro x LANCE, ano aberto
   });
 
   it("recálculo de recompra nunca escreve em 2024, mas usa 2024 como referência", () => {

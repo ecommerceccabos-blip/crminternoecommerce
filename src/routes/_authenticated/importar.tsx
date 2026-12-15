@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { dedupeOrderWrites, docType, fmtBRL, fmtDate, groupOrderWritesByShape, orderKeyWithVolume, sanitizeOrderWrite } from "@/lib/finance";
+import { cleanCancelledRow, dedupeOrderWrites, docType, fmtBRL, fmtDate, groupOrderWritesByShape, orderKeyWithVolume, sanitizeOrderWrite } from "@/lib/finance";
 import { parseMercadoLivreWithRejections, parseShopeeWithRejections, planSync, type PlaceholderRow, type RejectedPlatformRow, type SyncDetail } from "@/lib/parsers";
 import { volumeOfOrderKey } from "@/lib/finance";
 import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type InternalRow, type RejectedInternalRow } from "@/lib/internal-sheet";
@@ -157,7 +157,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
       const vol = Math.max(0, ...(data ?? []).filter((o) => o.order_key.includes(`|${sku}|`)).map((o) => volumeOfOrderKey(o.order_key))) + 1;
       // Campo opcional não preenchido sobe igual com padrão vazio/zero
       // (coisa velha não tem esses dados) — nunca null em NOT NULL.
-      const { error: insertError } = await supabase.from("orders").insert(sanitizeOrderWrite({
+      const { error: insertError } = await supabase.from("orders").insert(sanitizeOrderWrite(cleanCancelledRow({
         order_key: orderKeyWithVolume(channel, row.external_id, sku, vol),
         channel, external_id: row.external_id,
         sale_date: row.sale_date,
@@ -173,7 +173,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
         g3_cost: row.g3_cost ?? null, ...(row.g3_unit_cost != null ? { g3_unit_cost: row.g3_unit_cost } : {}),
         stock_source: row.stock_source ?? "", is_repeat_customer: !!row.is_repeat_customer, purpose: row.purpose ?? "",
         is_ad_sale: !!row.is_ad_sale,
-      }) as never);
+      })) as never);
       if (insertError) throw insertError;
       toast.success(`Venda ${row.external_id} salva como pacote ${vol}`);
       qc.invalidateQueries({ queryKey: ["orders"] });

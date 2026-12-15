@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { fmtBRL, fmtNum, fmtPct, type Dre, type Order } from "@/lib/finance";
+import { fmtBRL, fmtNum, fmtPct, isCleanCancelled, type Dre, type Order } from "@/lib/finance";
 
 function Cell({ label, value, sub, tone }: { label: string; value: string; sub?: string | undefined; tone?: string | undefined }) {
   return (
@@ -34,6 +34,7 @@ function Goal({ gross, goalKey }: { gross: number; goalKey: string }) {
 export function DreStrip({ dre, orders, goalKey }: { dre: Dre; orders: Order[]; goalKey?: string | undefined }) {
   let taxas = 0, fretes = 0, cupons = 0;
   for (const o of orders) {
+    if (isCleanCancelled(o)) continue; // cancelada limpa: só bruto/estorno
     taxas += Number(o.platform_fees) + Number(o.other_fees);
     fretes += Number(o.shipping_fees) + Number(o.reverse_shipping);
     cupons += Number(o.discounts ?? 0);

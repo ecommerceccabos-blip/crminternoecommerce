@@ -191,6 +191,11 @@ export function buildNewPackageRow(
   pkg: NewPackageValues,
   existingKeys: string[],
 ) {
+  // Pacote novo de venda cancelada nasce limpo: estorno = bruto dele,
+  // taxas/frete/cupons/bônus/Custo G3 zerados (resultado R$ 0).
+  const clean = sale.isCancelled
+    ? { ...pkg, platformFees: 0, shippingFees: 0, reverseShipping: 0, otherFees: 0, discounts: 0, bonuses: 0, refunds: pkg.gross, g3Cost: 0, g3UnitCost: null }
+    : pkg;
   return {
     channel: sale.channel,
     external_id: sale.externalId,
@@ -201,17 +206,17 @@ export function buildNewPackageRow(
     sku: pkg.sku.trim(),
     title: pkg.title.trim(),
     quantity: pkg.quantity,
-    total_meters: pkg.totalMeters,
-    g3_cost: pkg.g3Cost,
-    g3_unit_cost: pkg.g3UnitCost,
-    gross: pkg.gross,
-    platform_fees: pkg.platformFees,
-    shipping_fees: pkg.shippingFees,
-    reverse_shipping: pkg.reverseShipping,
-    other_fees: pkg.otherFees,
-    discounts: pkg.discounts,
-    bonuses: pkg.bonuses,
-    refunds: pkg.refunds,
+    total_meters: clean.totalMeters,
+    g3_cost: clean.g3Cost,
+    g3_unit_cost: clean.g3UnitCost,
+    gross: clean.gross,
+    platform_fees: clean.platformFees,
+    shipping_fees: clean.shippingFees,
+    reverse_shipping: clean.reverseShipping,
+    other_fees: clean.otherFees,
+    discounts: clean.discounts,
+    bonuses: clean.bonuses,
+    refunds: clean.refunds,
     buyer_name: sale.buyerName,
     document: sale.document,
     doc_type: sale.docType,

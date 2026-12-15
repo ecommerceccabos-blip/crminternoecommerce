@@ -35,3 +35,4 @@ use the editor.
 - Order listing uses database-generated import_position, immutable on updates; inserts stay in parser order so reimports never reshuffle historical rows.
 - Store sheet METRO G3 separately as g3_unit_cost; total_meters represents LANCE and must never hold unit prices.
 - DRE takes orders and SKU costs; through 2025 ADS is the automatic 10% on ad-marked sales and platform ADS records stay isolated to the ADS screen, while from 2026 on the DRE uses the monthly ad_expenses entered on the ADS screen and per-sale 10% no longer applies, preventing double counting.
+- Cancelled sale (outside locked 2024) keeps gross, refunds = gross, and platform/shipping/reverse/other fees, discounts, bonuses and G3 cost are zero (g3_unit_cost null); result is always R$ 0. This replaces the old "conta como a planilha" rule where cancelled G3 counted.

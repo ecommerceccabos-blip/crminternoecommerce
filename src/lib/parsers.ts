@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { docType, fmtBRL, orderKeyWithVolume, type OrderInput } from "./finance";
+import { cancelledCleanFields, cleanCancelledRow, docType, fmtBRL, orderKeyWithVolume, saleIdentitySegment, type OrderInput } from "./finance";
 import { isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
 
 const CANCEL_RE = /cancelad|reembols|devolvid|devolu[cç][aã]o (conclu|finaliz|aprovad)|devolução$/i;
@@ -507,7 +507,8 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
       cep: str(at(r, c.cep)).replace(/\D/g, ""),
     };
     if (!saleDate) pendingDate.push({ row, raw: at(r, c.date) });
-    out.push(row);
+    // Cancelada limpa: bruto mantido, estorno = bruto, resto zerado.
+    out.push(cleanCancelledRow(row));
   }
   fillAssumedDates(out, pendingDate);
   return { rows: out, rejected };
@@ -603,8 +604,8 @@ export function parseShopeeRowsDetailed(rows: unknown[][]): { rows: PlatformOrde
     const status = /^conclu[ií]do$/i.test(rawStatus) ? "Integrado" : rawStatus;
     const quantity = num(at(r, c.qty)) || 1;
     // Bruto cheio pelo Preço original (por unidade × quantidade),
-    // inclusive na cancelada — estorno igual ao bruto, conta como a
-    // planilha. Sem Preço original na planilha, bruto 0 (só o nº da
+    // inclusive na cancelada — estorno igual ao bruto e resto
+    // zerado (regra da cancelada limpa). Sem Preço original, bruto 0 (só o nº da
     // venda é obrigatório; campo vazio sobe igual).
     const gross = first ? round2(num(at(r, c.originalPrice)) * quantity) : 0;
     const sku = str(at(r, c.skuMain)) || str(at(r, c.sku));
@@ -636,7 +637,7 @@ export function parseShopeeRowsDetailed(rows: unknown[][]): { rows: PlatformOrde
       city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))), cep: str(at(r, c.cep)).replace(/\D/g, ""),
     };
     if (!saleDate) pendingDate.push({ row, raw: at(r, c.date) });
-    out.push(row);
+    out.push(cleanCancelledRow(row));
   }
   fillAssumedDates(out, pendingDate);
   return { rows: out, rejected };
@@ -731,7 +732,8 @@ export function planSync(
   const seenBySale = new Map<string, number>();
   for (const o of incoming) {
     const assumedSuffix = o.date_assumed_note ? ` ${o.date_assumed_note}.` : "";
-    const { date_assumed_note: _note, ...clean } = o;
+    const { date_assumed_note: _note, ...rawClean } = o;
+    const clean = cleanCancelledRow(rawClean);
     const base = {
       order_key: o.order_key, channel: o.channel, external_id: o.external_id, sku: o.sku,
       title: o.title ?? "", buyer_name: o.buyer_name ?? "", sale_date: o.sale_date, gross: Number(o.gross) || 0,
@@ -754,6 +756,33 @@ export function planSync(
       plan.skipped++;
       plan.details.push({ ...base, category: "ignorada", reason: lockedYearReason(lockedYear) });
       continue;
+    }
+    // Cancelamento vale para a venda inteira: os outros pacotes já
+    // registrados da mesma identidade também limpam (bruto de cada
+    // um mantido, estorno = bruto dele, resto zerado), mesmo que a
+    // planilha traga uma linha só. Pacote com bruto 0 continua zero.
+    // Writes repetidos são juntados pelo dedupeOrderWrites na tela.
+    if (o.is_cancelled) {
+      const segment = saleIdentitySegment(o);
+      const saleRows: PlaceholderRow[] = [];
+      for (const [key, list] of placeholders ?? []) {
+        if (key !== o.external_id && !key.endsWith(`|${o.external_id}`)) continue;
+        saleRows.push(...list);
+      }
+      for (const p of saleRows) {
+        if (p.order_key === o.order_key) continue;
+        if (saleIdentitySegment({ external_id: p.external_id ?? o.external_id, order_key: p.order_key }) !== segment) continue;
+        const pChannel = p.channel ?? p.order_key.split("|")[0];
+        if (pChannel !== o.channel && !isAwaiting(p, true)) continue;
+        if (isLockedSaleDate(p.sale_date)) continue;
+        // Update parcial: só status + limpeza financeira. Título,
+        // cliente, SKU, LANCE, NF-e e Pedido G3 do pacote ficam.
+        plan.toWrite.push({
+          order_key: p.order_key, channel: pChannel, external_id: p.external_id ?? o.external_id,
+          status: o.status || "Cancelado", is_cancelled: true, gross: Number(p.gross) || 0,
+          ...cancelledCleanFields(Number(p.gross) || 0),
+        } as unknown as PlatformOrderInput);
+      }
     }
     // Candidatos a preencher no lugar: pré-cadastros aguardando a
     // plataforma (qualquer canal, pelo nº da venda) e a própria linha
@@ -816,24 +845,29 @@ export function planSync(
           ...(ph.internal_order_id ? { internal_order_id: ph.internal_order_id } : {}),
           ...(ph.notes ? { notes: ph.notes } : {}),
         };
+        // Cancelada não herda Custo G3/taxas do pré-cadastro: limpa
+        // com o bruto final (o do manual, se a planilha veio zerada).
+        const writtenClean = cleanCancelledRow(written);
         if (ph.is_cancelled && !o.is_cancelled) {
           plan.skipped++;
           plan.details.push({ ...base, category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento." });
         } else if (!ph.is_cancelled && o.is_cancelled) {
           plan.cancelled++;
-          plan.toWrite.push(written);
+          plan.toWrite.push(writtenClean);
           plan.details.push({ ...base, category: "cancelamento", reason: `Pré-cadastro manual atualizado — status "${ph.status || "Concluída"}" → "Cancelado"; estorno ${fmtBRL(Number(o.refunds) || 0)}.` });
         } else if (!isAwaiting(ph, true) && ph.status === o.status && Number(ph.gross) === Number(o.gross) && Number(ph.refunds) === Number(o.refunds) &&
           (o.discounts === undefined || Number(ph.discounts ?? 0) === Number(o.discounts)) &&
           (ph.shipping_fees === undefined || Number(ph.shipping_fees ?? 0) === Number(o.shipping_fees ?? 0)) &&
           (ph.platform_fees === undefined || Number(ph.platform_fees ?? 0) === Number(o.platform_fees ?? 0)) &&
           (ph.bonuses === undefined || Number(ph.bonuses ?? 0) === Number(o.bonuses ?? 0)) &&
-          (ph.other_fees === undefined || Number(ph.other_fees ?? 0) === Number(o.other_fees ?? 0))) {
+          (ph.other_fees === undefined || Number(ph.other_fees ?? 0) === Number(o.other_fees ?? 0)) &&
+          (!o.is_cancelled || ((ph.g3_cost ?? 0) === 0 && ph.g3_unit_cost == null &&
+            Number(ph.discounts ?? 0) === 0 && Number(ph.bonuses ?? 0) === 0))) {
           plan.skipped++;
           plan.details.push({ ...base, category: "ignorada", reason: "Já importada, sem mudança." });
         } else {
           plan.updated++;
-          plan.toWrite.push(written);
+          plan.toWrite.push(writtenClean);
           plan.details.push({ ...base, category: "atualizada", reason: `Pré-cadastro manual atualizado com os dados completos da plataforma.${assumedSuffix}` });
         }
         continue;
@@ -874,6 +908,9 @@ export function planSync(
       ["Outras taxas", e.other_fees, o.other_fees],
       ["Envio reverso", e.reverse_shipping, o.reverse_shipping],
     ];
+    if (o.is_cancelled && ((e.g3_cost ?? 0) !== 0 || e.g3_unit_cost != null)) {
+      changes.push("Custo G3 zerado (cancelada limpa)");
+    }
     for (const [label, before, after] of valueChanges) {
       if (before === undefined || after == null) continue;
       if (Number(before ?? 0) !== Number(after)) changes.push(`${label} ${fmtBRL(Number(before ?? 0))} → ${fmtBRL(Number(after))}`);

@@ -1,12 +1,12 @@
 import { BR_STATES } from "./br-geo";
-import { channelLabel, dayKey, getDayType, groupSales, saleIdentityKey, weekdayIndexFromISO, type DayType, type Order } from "./finance";
+import { channelLabel, dayKey, getDayType, groupSales, lineRefunds, saleIdentityKey, weekdayIndexFromISO, type DayType, type Order } from "./finance";
 import { regionStates } from "./sales-geography";
 
 /**
  * Agregações do dashboard aprovado (mapa/regiões, fluxo mensal, cards e
- * tabelas). Tudo sai dos pedidos reais do período: bruto inclui linhas
- * canceladas e a linha de cancelamento, como no DRE ("conta como a
- * planilha"); contagens de vendas usam saleIdentityKey, nunca linhas de
+ * tabelas). Tudo sai dos pedidos reais do período: bruto inclui
+ * canceladas (estorno = bruto, resto zerado), como no DRE; contagens
+ * de vendas usam saleIdentityKey, nunca linhas de
  * pacote. Tabelas de tipo de dia / Top 10 usam só linhas não canceladas,
  * como nos painéis originais.
  */
@@ -59,7 +59,7 @@ export function regionTotals(orders: Order[]): RegionTotal[] {
     const region = regionOfOrder(o) ?? "N/I";
     const entry = map.get(region) ?? { region, gross: 0, refunds: 0 };
     entry.gross += Number(o.gross) || 0;
-    entry.refunds += Number(o.refunds) || 0;
+    entry.refunds += lineRefunds(o);
     map.set(region, entry);
   }
   return [...map.values()].filter((r) => r.region !== "N/I" || r.gross !== 0 || r.refunds !== 0);

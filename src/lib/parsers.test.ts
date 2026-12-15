@@ -318,7 +318,7 @@ describe("cabeçalho novo do Mercado Livre (dez/2025, VENDEAS_DEZ.xlsx)", () => 
         519.92, "", "", -85.79, "", -44.45, 28, -417.68, 0, "não", "104095", "Ccabos", 50,
         "Cliente", "12345678901", "Cidade", "São Paulo", "01001000"]]);
     expect(rows[0]).toMatchObject({ refunds: 0, bonuses: 298.15, is_cancelled: false });
-    expect(rows[1]).toMatchObject({ refunds: 417.68, bonuses: 28, is_cancelled: true });
+    expect(rows[1]).toMatchObject({ gross: 519.92, refunds: 519.92, bonuses: 0, platform_fees: 0, shipping_fees: 0, discounts: 0, g3_cost: 0, is_cancelled: true }); // cancelada limpa
   });
   it("acréscimo e taxa de parcelamento se anulam (bônus x outras taxas)", () => {
     const rows = parseMercadoLivreRows([header,
@@ -440,7 +440,7 @@ describe("mapeamento Shopee confirmado pelo usuário (2026-12-15)", () => {
     const rows = parseShopeeRowsDetailed([header,
       row("S2", "Cancelado", "30 Metros", 1, 120, 30, 0, 0, 0),
     ]).rows;
-    expect(rows[0]).toMatchObject({ status: "Cancelado", is_cancelled: true, gross: 120, refunds: 120, discounts: 30, total_meters: 30 });
+    expect(rows[0]).toMatchObject({ status: "Cancelado", is_cancelled: true, gross: 120, refunds: 120, discounts: 0, total_meters: 30 });
   });
   it("variação sem metros não inventa LANCE; cupom/incentivo/moedas com valor entram sem duplicar", () => {
     const rows = parseShopeeRowsDetailed([header,
@@ -475,5 +475,24 @@ describe("mapeamento Shopee confirmado pelo usuário (2026-12-15)", () => {
     expect(plan.toWrite[0]).toMatchObject({ gross: 70, discounts: 21, shipping_fees: 13.8, platform_fees: 14.48, other_fees: 0, total_meters: 20 });
     expect(plan.details[0]!.reason).toContain("Custo de envios");
     expect(plan.details[0]!.reason).toContain("Tarifa plataforma");
+  });
+  it("cancelamento limpa também os outros pacotes da venda", () => {
+    const incoming = [{ ...incomingRow("mercadolivre|900|A|vol1", "900", 100, "A"),
+      status: "Cancelada", is_cancelled: true, platform_fees: 20, shipping_fees: 10, refunds: 80 }];
+    const existing = new Map([["mercadolivre|900|A|vol1",
+      { is_cancelled: false, status: "Concluída", gross: 100, refunds: 0, title: "Cabo", buyer_name: "Flavio", sku: "A" }]]);
+    const saleRows = new Map([["900", [
+      { order_key: "mercadolivre|900|A|vol1", channel: "mercadolivre", external_id: "900", sku: "A", title: "Cabo", buyer_name: "Flavio", is_cancelled: false, status: "Concluída", gross: 100, refunds: 0 },
+      { order_key: "mercadolivre|900|B|vol2", channel: "mercadolivre", external_id: "900", sku: "B", title: "Cabo", buyer_name: "Flavio", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+      { order_key: "mercadolivre|900#2|C|vol1", channel: "mercadolivre", external_id: "900", sku: "C", title: "Outro", buyer_name: "Outra", is_cancelled: false, status: "Concluída", gross: 50, refunds: 0 },
+    ]]]);
+    const plan = planSync(incoming as never, existing as never, saleRows as never);
+    expect(plan.cancelled).toBe(1);
+    const vol1 = plan.toWrite.find((w) => w.order_key.endsWith("A|vol1"))!;
+    const vol2 = plan.toWrite.find((w) => w.order_key.endsWith("B|vol2"))!;
+    expect(vol1).toMatchObject({ is_cancelled: true, gross: 100, refunds: 100, platform_fees: 0, shipping_fees: 0, g3_cost: 0 });
+    // Pacote sem bruto continua zero; venda #2 de outro cliente intacta.
+    expect(vol2).toMatchObject({ is_cancelled: true, gross: 0, refunds: 0, g3_cost: 0 });
+    expect(plan.toWrite.some((w) => w.order_key.includes("#2"))).toBe(false);
   });
 });
