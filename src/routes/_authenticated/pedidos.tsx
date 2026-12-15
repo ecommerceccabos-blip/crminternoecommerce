@@ -9,28 +9,40 @@ import { NewManualOrder } from "@/components/app/NewManualOrder";
 import { Button } from "@/components/ui/button";
 import { usePeriod } from "@/lib/hooks";
 import { channelLabel, computeDre, stockSourceLabel, presentChannelOptions, consolidateSales, fmtBRL, fmtDate, getWeekdayLabel, type ConsolidatedSale } from "@/lib/finance";
+import { countMissingG3Sales, saleMatchesFilters } from "@/lib/order-filter";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
   head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:title", content: "Pedidos — Ccabos Gestão" }, { property: "og:description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
   // Deep-link da venda: /pedidos?venda=<canal|identidade> abre o Drawer
   // direto naquela venda (é o clique da aba Pendências). Fechar o Drawer
   // limpa o parâmetro.
-  validateSearch: (search: Record<string, unknown>): { venda?: string | undefined } => ({
+  validateSearch: (search: Record<string, unknown>): { venda?: string | undefined; semCusto?: boolean | undefined; sku?: string | undefined; busca?: string | undefined } => ({
     venda: typeof search['venda'] === "string" && search['venda'] ? search['venda'] : undefined,
+    // Deep-link do aviso "SKUs sem Custo G3": /pedidos?semCusto=1 (e
+    // &sku=<SKU> quando clica num SKU específico da lista).
+    semCusto: search['semCusto'] === true || search['semCusto'] === "1" || search['semCusto'] === 1 ? true : undefined,
+    sku: typeof search['sku'] === "string" && search['sku'] ? search['sku'] : undefined,
+    busca: typeof search['busca'] === "string" && search['busca'] ? search['busca'] : undefined,
   }),
   component: Pedidos,
 });
 
 function Pedidos() {
-  const { venda } = Route.useSearch();
+  const { venda, semCusto, sku, busca } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const [fromD, setFromD] = useState("");
   const [toD, setToD] = useState("");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(busca ?? "");
   const [channel, setChannel] = useState("all");
   const [status, setStatus] = useState("all");
+  const [year, setYear] = useState("all");
+  const [missingG3, setMissingG3] = useState(!!semCusto);
+  const [skuFilter, setSkuFilter] = useState(sku ?? "");
   const [open, setOpen] = useState<ConsolidatedSale | null>(null);
   const [newOrderOpen, setNewOrderOpen] = useState(false);
+  useEffect(() => { if (semCusto) setMissingG3(true); }, [semCusto]);
+  useEffect(() => { if (sku) setSkuFilter(sku); }, [sku]);
+  useEffect(() => { if (busca) setQ(busca); }, [busca]);
   const from = fromD ? `${fromD}T00:00:00-03:00` : undefined;
   const to = toD ? new Date(new Date(`${toD}T00:00:00-03:00`).getTime() + 86400000).toISOString() : undefined;
   const { orders, costs, adExpenses, dre, loading } = usePeriod(from, to);
@@ -39,19 +51,16 @@ function Pedidos() {
   // filtra por venda — se qualquer pacote casa com a busca, a venda
   // inteira entra (todos os pacotes). O DreStrip continua calculado a
   // partir das linhas individuais (filtered), não do agrupado.
-  const grouped = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    const sd = s.replace(/\D/g, "");
-    const matches = (o: { external_id: string; buyer_name: string; sku: string; document: string; invoice_number: string | null; internal_order_id: string }) =>
-      !s || o.external_id.includes(s) || o.buyer_name.toLowerCase().includes(s) || o.sku.toLowerCase().includes(s) ||
-      (sd.length >= 3 && o.document.includes(sd)) || (!!o.invoice_number && o.invoice_number.includes(s)) ||
-      o.internal_order_id.toLowerCase().includes(s);
-    return consolidateSales(orders, costs).filter((g) =>
-      (channel === "all" || g.channel === channel) &&
-      (status === "all" || (status === "cancelled") === g.isCancelled) &&
-      g.packages.some(matches),
-    );
-  }, [orders, costs, q, channel, status]);
+  const allSales = useMemo(() => consolidateSales(orders, costs), [orders, costs]);
+  const missingG3Count = useMemo(() => countMissingG3Sales(allSales), [allSales]);
+  const yearOptions = useMemo(
+    () => [...new Set(orders.map((o) => String(o.sale_date ?? "").slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))].sort().reverse(),
+    [orders],
+  );
+  const grouped = useMemo(
+    () => allSales.filter((g) => saleMatchesFilters(g, { query: q, sku: skuFilter, channel, status, year, missingG3 })),
+    [allSales, q, skuFilter, channel, status, year, missingG3],
+  );
   const filtered = useMemo(() => grouped.flatMap((g) => g.packages), [grouped]);
   // Filtro de canal derivado dos pedidos presentes: só aparece
   // plataforma com dado cadastrado; manual/balcão/WhatsApp fora.
@@ -103,6 +112,19 @@ function Pedidos() {
           <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="all">Todos status</SelectItem><SelectItem value="active">Ativos</SelectItem><SelectItem value="cancelled">Cancelados</SelectItem></SelectContent>
         </Select>
+        <Select value={year} onValueChange={setYear}>
+          <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem value="all">Todos os anos</SelectItem>
+            {yearOptions.map((y) => <SelectItem key={y} value={y}>{y}</SelectItem>)}</SelectContent>
+        </Select>
+        <Button size="sm" variant={missingG3 ? "default" : "outline"} onClick={() => setMissingG3((v) => !v)}>
+          Sem Custo G3 ({missingG3Count})
+        </Button>
+        {skuFilter && (
+          <Button size="sm" variant="secondary" onClick={() => setSkuFilter("")} title="Limpar filtro de SKU">
+            SKU {skuFilter} ✕
+          </Button>
+        )}
         <span className="text-sm text-muted-foreground">De</span>
         <Input type="date" value={fromD} onChange={(e) => setFromD(e.target.value)} className="w-40" />
         <span className="text-sm text-muted-foreground">até</span>

@@ -1,0 +1,77 @@
+import type { Order } from "./finance";
+
+/**
+ * Busca e filtros da lista de Pedidos.
+ *
+ * A busca casa por ID da venda, cliente, documento, SKU (parcial, sem
+ * diferenciar maiúsculas), NF-e e Pedido G3 — se qualquer pacote da
+ * venda casa, a venda inteira entra. Sozinha ela não isola as vendas
+ * com problema: buscar um SKU traz todas as vendas daquele SKU, com e
+ * sem custo. Quem isola é o filtro "Sem Custo G3" abaixo.
+ */
+export type SearchablePackage = Pick<Order, "external_id" | "buyer_name" | "sku" | "document" | "invoice_number" | "internal_order_id">;
+
+export function matchesOrderSearch(o: SearchablePackage, query: string): boolean {
+  const s = query.trim().toLowerCase();
+  if (!s) return true;
+  const digits = s.replace(/\D/g, "");
+  return (
+    o.external_id.toLowerCase().includes(s) ||
+    o.buyer_name.toLowerCase().includes(s) ||
+    String(o.sku ?? "").toLowerCase().includes(s) ||
+    (digits.length >= 3 && String(o.document ?? "").replace(/\D/g, "").includes(digits)) ||
+    (!!o.invoice_number && o.invoice_number.toLowerCase().includes(s)) ||
+    String(o.internal_order_id ?? "").toLowerCase().includes(s)
+  );
+}
+
+/** SKU exato (sem diferenciar maiúsculas) — é o clique num SKU do
+ *  aviso "sem Custo G3", que não pode trazer SKU vizinho nem casar
+ *  com ID/documento como a busca livre faz. */
+export function matchesExactSku(o: Pick<Order, "sku">, sku: string): boolean {
+  const wanted = sku.trim().toLowerCase();
+  if (!wanted) return true;
+  return String(o.sku ?? "").trim().toLowerCase() === wanted;
+}
+
+/**
+ * Pacote sem Custo G3: g3_cost nulo. Zero gravado NÃO é problema —
+ * é desova/estoque velho com custo zero de propósito. Linha de
+ * cancelamento (g3_cost 0) também fica fora pelo mesmo motivo.
+ */
+export function isMissingG3(o: Pick<Order, "g3_cost">): boolean {
+  return o.g3_cost == null;
+}
+
+export type OrderListFilters = {
+  query?: string;
+  sku?: string;
+  channel?: string;
+  status?: string;
+  year?: string;
+  missingG3?: boolean;
+};
+
+type FilterableSale = {
+  channel: string;
+  isCancelled: boolean;
+  packages: Order[];
+};
+
+/** Filtros combináveis da lista: busca + SKU exato + plataforma +
+ *  status + ano + sem Custo G3. Uma linha por venda continua valendo:
+ *  o filtro decide quais vendas entram, nunca quebra a venda. */
+export function saleMatchesFilters(g: FilterableSale, f: OrderListFilters): boolean {
+  if (f.channel && f.channel !== "all" && g.channel !== f.channel) return false;
+  if (f.status && f.status !== "all" && (f.status === "cancelled") !== g.isCancelled) return false;
+  if (f.year && f.year !== "all" && !g.packages.some((p) => String(p.sale_date ?? "").slice(0, 4) === f.year)) return false;
+  if (f.missingG3 && !g.packages.some(isMissingG3)) return false;
+  if (f.sku && !g.packages.some((p) => matchesExactSku(p, f.sku!))) return false;
+  if (f.query && !g.packages.some((p) => matchesOrderSearch(p, f.query!))) return false;
+  return true;
+}
+
+/** Quantas vendas têm algum pacote sem Custo G3 (contador do botão). */
+export function countMissingG3Sales(sales: FilterableSale[]): number {
+  return sales.filter((g) => g.packages.some(isMissingG3)).length;
+}

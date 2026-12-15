@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { fmtBRL, fmtNum, fmtPct, type Dre, type Order } from "@/lib/finance";
 
 function Cell({ label, value, sub, tone }: { label: string; value: string; sub?: string | undefined; tone?: string | undefined }) {
@@ -60,8 +61,22 @@ export function DreStrip({ dre, orders, goalKey }: { dre: Dre; orders: Order[]; 
       </div>
       {dre.missingCostSkus.length > 0 && (
         <p className="text-xs text-destructive">
-          {dre.missingCostSkus.length} SKU(s) sem Custo G3 cadastrado — o lucro está superestimado: {dre.missingCostSkus.slice(0, 8).join(", ")}
-          {dre.missingCostSkus.length > 8 ? "…" : ""}
+          <Link to="/pedidos" search={{ semCusto: true }} className="font-medium underline underline-offset-2">
+            {dre.missingCostSkus.length} SKU(s) sem Custo G3 cadastrado — o lucro está superestimado
+          </Link>
+          {": "}
+          {dre.missingCostSkus.slice(0, 8).map((sku, i) => (
+            <span key={sku}>
+              {i > 0 ? ", " : ""}
+              <Link to="/pedidos" search={{ semCusto: true, sku }} className="underline underline-offset-2">{sku}</Link>
+            </span>
+          ))}
+          {dre.missingCostSkus.length > 8 && (
+            <>
+              {"… "}
+              <Link to="/pedidos" search={{ semCusto: true }} className="underline underline-offset-2">ver todas as vendas sem Custo G3</Link>
+            </>
+          )}
         </p>
       )}
     </div>

@@ -1,0 +1,60 @@
+import { describe, it, expect } from "vitest";
+import { countMissingG3Sales, isMissingG3, matchesExactSku, matchesOrderSearch, saleMatchesFilters } from "./order-filter";
+import type { Order } from "./finance";
+
+const o = (p: Partial<Order>): Order => ({
+  id: "x", order_key: "k", channel: "mercadolivre", external_id: "2000010797153337", sale_date: "2025-12-10T10:00:00-03:00",
+  status: "Integrado", is_cancelled: false, sku: "104015", title: "", quantity: 1, gross: 100, platform_fees: 0,
+  shipping_fees: 0, reverse_shipping: 0, other_fees: 0, bonuses: 0, refunds: 0, is_ad_sale: false, buyer_name: "Maria",
+  document: "12345678901", doc_type: "CPF", city: "", state: "", cep: "", notes: "", created_at: "", updated_at: "",
+  invoice_number: "", cancel_invoice_number: "", internal_order_id: "", import_position: 1, total_meters: 0,
+  g3_unit_cost: null, g3_cost: null, stock_source: "", is_repeat_customer: false, discounts: 0, purpose: "", ...p,
+});
+const sale = (packages: Order[], p: Partial<{ channel: string; isCancelled: boolean }> = {}) => ({
+  channel: packages[0]?.channel ?? "mercadolivre", isCancelled: packages[0]?.is_cancelled ?? false, packages, ...p,
+});
+
+describe("busca de Pedidos", () => {
+  it("acha por SKU parcial, sem diferenciar maiúsculas", () => {
+    expect(matchesOrderSearch(o({ sku: "104015I" }), "104015")).toBe(true);
+    expect(matchesOrderSearch(o({ sku: "Desova" }), "deso")).toBe(true);
+    expect(matchesOrderSearch(o({ sku: "104015" }), "999999")).toBe(false);
+  });
+  it("continua achando por ID, cliente, documento, NF-e e Pedido G3", () => {
+    expect(matchesOrderSearch(o({}), "797153337")).toBe(true);
+    expect(matchesOrderSearch(o({}), "maria")).toBe(true);
+    expect(matchesOrderSearch(o({}), "123.456")).toBe(true);
+    expect(matchesOrderSearch(o({ invoice_number: "NF123" }), "nf123")).toBe(true);
+    expect(matchesOrderSearch(o({ internal_order_id: "G3-77" }), "g3-77")).toBe(true);
+    expect(matchesOrderSearch(o({}), "")).toBe(true);
+  });
+  it("SKU exato não traz SKU vizinho", () => {
+    expect(matchesExactSku(o({ sku: "104015" }), "104015")).toBe(true);
+    expect(matchesExactSku(o({ sku: "104015I" }), "104015")).toBe(false);
+    expect(matchesExactSku(o({ sku: "desova" }), "Desova")).toBe(true);
+  });
+});
+
+describe("filtro Sem Custo G3", () => {
+  it("só g3_cost nulo é problema; zero gravado (desova) fica fora", () => {
+    expect(isMissingG3(o({ g3_cost: null }))).toBe(true);
+    expect(isMissingG3(o({ g3_cost: 0 }))).toBe(false);
+    expect(isMissingG3(o({ g3_cost: 50 }))).toBe(false);
+  });
+  it("isola as vendas sem custo combinando com SKU, ano, plataforma e busca", () => {
+    const semCusto = sale([o({ sku: "104015", g3_cost: null })]);
+    const comCusto = sale([o({ sku: "104015", g3_cost: 60 })]);
+    const desova = sale([o({ sku: "104015", g3_cost: 0 })]);
+    const shopee2024 = sale([o({ channel: "shopee", sku: "104015", g3_cost: null, sale_date: "2024-05-01T10:00:00-03:00" })]);
+    const todas = [semCusto, comCusto, desova, shopee2024];
+    expect(todas.filter((g) => saleMatchesFilters(g, { missingG3: true }))).toEqual([semCusto, shopee2024]);
+    expect(todas.filter((g) => saleMatchesFilters(g, { missingG3: true, sku: "104015", year: "2025", channel: "mercadolivre" }))).toEqual([semCusto]);
+    expect(todas.filter((g) => saleMatchesFilters(g, { missingG3: true, query: "maria" }))).toEqual([semCusto, shopee2024]);
+    expect(countMissingG3Sales(todas)).toBe(2);
+  });
+  it("venda com vários pacotes entra inteira se um pacote está sem custo", () => {
+    const multi = sale([o({ sku: "A", g3_cost: 10 }), o({ sku: "B", g3_cost: null })]);
+    expect(saleMatchesFilters(multi, { missingG3: true })).toBe(true);
+    expect(saleMatchesFilters(multi, { sku: "B", missingG3: true })).toBe(true);
+  });
+});
