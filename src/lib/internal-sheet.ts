@@ -657,7 +657,9 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
           ? `ID repetido de outra venda — separado pelo cliente, SKU e valor; ${r.is_cancelled ? `cancelamento registrado com estorno ${fmtBRL(r.refunds || r.gross)}` : "venda nova criada"} sem tocar na venda do outro cliente.`
           : r.is_cancelled
             ? `Cancelamento sem linha integrada — venda cancelada registrada com bruto e estorno de ${fmtBRL(r.refunds || r.gross)}.`
-            : "Venda nova criada a partir da planilha interna.",
+            : identity.existing.length > 0
+              ? `Pacote adicional da mesma venda — SKU ${r.sku || "(sem SKU)"} não estava nos pacotes cadastrados; criado sem apagar os demais.`
+              : "Venda nova criada a partir da planilha interna.",
         ...(r.is_cancelled ? { row: r } : {}),
       });
     }

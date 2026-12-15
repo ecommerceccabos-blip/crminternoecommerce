@@ -20,9 +20,9 @@ describe("parseHour — formatos da coluna Hora", () => {
   });
 });
 
-function incomingRow(order_key: string, external_id: string, gross = 25.71): OrderInput {
+function incomingRow(order_key: string, external_id: string, gross = 25.71, sku = "A"): OrderInput {
   return {
-    order_key, channel: "mercadolivre", external_id, sku: "A", title: "Cabo",
+    order_key, channel: "mercadolivre", external_id, sku, title: "Cabo",
     buyer_name: "Flavio", sale_date: "2025-10-10T23:45:00-03:00", gross,
     status: "Concluída", is_cancelled: false, quantity: 1,
     platform_fees: 0, shipping_fees: 0, reverse_shipping: 0, other_fees: 0,
@@ -67,6 +67,43 @@ describe("planSync — pré-cadastro manual", () => {
       "mercadolivre|2000006446316969||vol1",
       "mercadolivre|2000006446316969||vol2",
     ]);
+  });
+
+  it("manual com 2 SKUs: planilha da plataforma atualiza cada pacote pelo SKU, sem duplicar", () => {
+    // Manual: Pacote 1 = SKU A (vol1), Pacote 2 = SKU B (vol2).
+    // A planilha traz as linhas na ordem inversa (B primeiro).
+    const plan = planSync(
+      [
+        incomingRow("mercadolivre|900|B|vol1", "900", 80, "B"),
+        incomingRow("mercadolivre|900|A|vol1", "900", 50, "A"),
+      ],
+      new Map(),
+      new Map([["mercadolivre|900", [
+        { order_key: "mercadolivre|900|A|vol1", sku: "A", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+        { order_key: "mercadolivre|900|B|vol2", sku: "B", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+      ]]]),
+    );
+    expect(plan.created).toBe(0);
+    expect(plan.updated).toBe(2);
+    // Cada linha gravou no pacote manual do seu SKU, não na ordem.
+    expect(plan.toWrite.map((r) => [r.order_key, r.sku, r.gross])).toEqual([
+      ["mercadolivre|900|B|vol2", "B", 80],
+      ["mercadolivre|900|A|vol1", "A", 50],
+    ]);
+  });
+
+  it("SKU da planilha que não existe nos pacotes manuais entra como pacote novo, sem consumir os manuais", () => {
+    const plan = planSync(
+      [incomingRow("mercadolivre|900|C|vol1", "900", 70, "C")],
+      new Map(),
+      new Map([["mercadolivre|900", [
+        { order_key: "mercadolivre|900|A|vol1", sku: "A", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+        { order_key: "mercadolivre|900|B|vol2", sku: "B", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+      ]]]),
+    );
+    expect(plan.created).toBe(1);
+    expect(plan.updated).toBe(0);
+    expect(plan.toWrite.map((r) => r.order_key)).toEqual(["mercadolivre|900|C|vol1"]);
   });
 
   it("sem pré-cadastro, a venda é criada normalmente", () => {

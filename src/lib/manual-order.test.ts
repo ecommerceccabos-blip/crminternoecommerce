@@ -1,0 +1,67 @@
+import { describe, it, expect } from "vitest";
+import { buildManualOrderRows } from "./manual-order";
+
+const base = {
+  channel: "mercadolivre",
+  externalId: "2000012345678901",
+  saleDateIso: "2025-12-15T08:36:00-03:00",
+  title: "",
+  gross: 0,
+  invoiceNumber: "123",
+  internalOrderId: "G3-9",
+  buyerName: "",
+  document: "",
+  city: "",
+  state: "",
+  notes: "obs",
+};
+
+describe("Novo Pedido manual — SKU por pacote", () => {
+  it("2 pacotes com SKUs diferentes gravam 2 order_keys distintas, cada um com seu LANCE/Custo G3", () => {
+    const rows = buildManualOrderRows({
+      ...base,
+      packages: [
+        { sku: "104026", quantity: 1, totalMeters: 10, g3Cost: 55.5 },
+        { sku: "101126", quantity: 2, totalMeters: 25, g3Cost: 130 },
+      ],
+    });
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      order_key: "mercadolivre|2000012345678901|104026|vol1",
+      sku: "104026", quantity: 1, total_meters: 10, g3_cost: 55.5,
+      invoice_number: "123", internal_order_id: "G3-9", notes: "obs",
+    });
+    expect(rows[1]).toMatchObject({
+      order_key: "mercadolivre|2000012345678901|101126|vol2",
+      sku: "101126", quantity: 2, total_meters: 25, g3_cost: 130,
+      invoice_number: "123", internal_order_id: "G3-9", notes: "obs",
+    });
+  });
+
+  it("1 pacote continua igual ao pré-cadastro de antes", () => {
+    const rows = buildManualOrderRows({
+      ...base,
+      packages: [{ sku: "104026", quantity: 1, totalMeters: 0, g3Cost: null }],
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      order_key: "mercadolivre|2000012345678901|104026|vol1",
+      channel: "mercadolivre", external_id: "2000012345678901",
+      status: "Concluída", is_cancelled: false, gross: 0, g3_cost: null,
+    });
+  });
+
+  it("SKU vazio sobe igual — só o nº do pedido é obrigatório", () => {
+    const rows = buildManualOrderRows({
+      ...base,
+      packages: [
+        { sku: "", quantity: 1, totalMeters: 0, g3Cost: null },
+        { sku: "101126", quantity: 1, totalMeters: 5, g3Cost: 20 },
+      ],
+    });
+    expect(rows.map((r) => r.order_key)).toEqual([
+      "mercadolivre|2000012345678901||vol1",
+      "mercadolivre|2000012345678901|101126|vol2",
+    ]);
+  });
+});

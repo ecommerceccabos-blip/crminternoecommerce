@@ -512,7 +512,7 @@ export type SyncPlan = {
 /** Pré-cadastro manual de uma venda (só o número do pedido, com ou sem
  *  pacotes), aguardando a planilha completa da plataforma. A chave é
  *  `canal|nº da venda` e a lista vem na ordem dos volumes (vol1, vol2…). */
-export type PlaceholderRow = { order_key: string; is_cancelled: boolean; status: string; gross: number; refunds: number; sale_date?: string | null };
+export type PlaceholderRow = { order_key: string; sku?: string; is_cancelled: boolean; status: string; gross: number; refunds: number; sale_date?: string | null };
 
 export function planSync(
   incoming: PlatformOrderInput[],
@@ -521,8 +521,9 @@ export function planSync(
 ): SyncPlan {
   const plan: SyncPlan = { toWrite: [], created: 0, cancelled: 0, updated: 0, skipped: 0, details: [], duplicates: 0, dedupedTotal: 0 };
   const seen = new Set<string>();
-  // Quantos pré-cadastros de cada venda já foram consumidos nesta importação.
-  const usedPlaceholders = new Map<string, number>();
+  // Pré-cadastros já consumidos nesta importação (por order_key): o
+  // casamento é pelo SKU do pacote, não pela ordem das linhas.
+  const usedPlaceholders = new Set<string>();
   for (const o of incoming) {
     const assumedSuffix = o.date_assumed_note ? ` ${o.date_assumed_note}.` : "";
     const { date_assumed_note: _note, ...clean } = o;
@@ -553,19 +554,27 @@ export function planSync(
       // pedido (e os pacotes, se for o caso) e agora chega a planilha
       // completa da plataforma. A planilha atualiza o pré-cadastro no
       // lugar — com a mesma order_key dele — em vez de criar uma segunda
-      // venda com o mesmo número. Os pacotes são consumidos na ordem:
-      // a 1ª linha da venda preenche o vol1, a 2ª o vol2, e assim por diante.
+      // venda com o mesmo número. Cada linha casa com o pacote manual
+      // do mesmo SKU; pacote sem SKU aceita qualquer linha.
       const phKey = `${o.channel}|${o.external_id}`;
-      const phList = placeholders?.get(phKey);
-      const used = usedPlaceholders.get(phKey) ?? 0;
-      const ph = phList?.[used];
+      const phList = placeholders?.get(phKey) ?? [];
+      const available = phList.filter((p) => !usedPlaceholders.has(p.order_key));
+      // Casa pelo SKU: a linha da plataforma preenche o pacote manual
+      // do MESMO SKU (mais de 1 SKU no mesmo pedido não se mistura).
+      // Pacote manual sem SKU (pré-cadastro só com o número) aceita
+      // qualquer linha. Se nenhum pacote manual tem esse SKU, a linha
+      // entra como pacote novo — sem consumir nem apagar os manuais.
+      const ph =
+        available.find((p) => o.sku && p.sku === o.sku) ??
+        available.find((p) => !p.sku) ??
+        (!o.sku ? available[0] : undefined);
       if (ph && isLockedSaleDate(ph.sale_date)) {
         plan.skipped++;
         plan.details.push({ ...base, category: "ignorada", reason: lockedYearReason(lockedYearOf(ph.sale_date)!) });
         continue;
       }
       if (ph) {
-        usedPlaceholders.set(phKey, used + 1);
+        usedPlaceholders.add(ph.order_key);
         const written = { ...clean, order_key: ph.order_key };
         if (ph.is_cancelled && !o.is_cancelled) {
           plan.skipped++;

@@ -530,3 +530,35 @@ describe("separador de data e serial do Excel na Hora (FECHAMENTO 2025)", () => 
     expect(plan.details.every((d) => d.category === "ignorada" && d.reason.includes("blindado"))).toBe(true);
   });
 });
+
+describe("planilha interna sobre pré-cadastro manual com mais de 1 SKU", () => {
+  const manualPackages = [
+    { order_key: "mercadolivre|900|A|vol1", external_id: "900", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Concluída", refunds: 0, gross: 0 },
+    { order_key: "mercadolivre|900|B|vol2", external_id: "900", sku: "B", channel: "mercadolivre", is_cancelled: false, status: "Concluída", refunds: 0, gross: 0 },
+  ];
+
+  it("cada linha complementa o pacote manual do seu SKU, sem duplicar", () => {
+    const rows = parseInternalRows([H,
+      ["1", "", "G1", "", "", "900", "02/12/2025", "", "Mercado Livre", "", "SP", "B", 2, 80, 0, 5, 3, 0, 72, 25, 40, 0, "", ""],
+      ["1", "", "G1", "", "", "900", "02/12/2025", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
+    const plan = planInternal(rows, manualPackages);
+    expect(plan.inserts).toHaveLength(0);
+    expect(plan.updates.map((u) => u.order_key).sort()).toEqual([
+      "mercadolivre|900|A|vol1",
+      "mercadolivre|900|B|vol2",
+    ]);
+    const byKey = new Map(plan.updates.map((u) => [u.order_key, u]));
+    expect(byKey.get("mercadolivre|900|A|vol1")).toMatchObject({ g3_cost: 20, total_meters: 10 });
+    expect(byKey.get("mercadolivre|900|B|vol2")).toMatchObject({ g3_cost: 40, total_meters: 25 });
+  });
+
+  it("SKU que não existe nos pacotes manuais entra como pacote novo, sem apagar os manuais", () => {
+    const rows = parseInternalRows([H,
+      ["1", "", "G1", "", "", "900", "02/12/2025", "", "Mercado Livre", "", "SP", "C", 1, 70, 0, 5, 3, 0, 62, 15, 30, 0, "", ""]]);
+    const plan = planInternal(rows, manualPackages);
+    expect(plan.updates).toHaveLength(0);
+    expect(plan.inserts).toHaveLength(1);
+    expect(plan.inserts[0]).toMatchObject({ order_key: "mercadolivre|900|C|vol1", sku: "C", gross: 70 });
+    expect(plan.details[0]!.reason).toContain("Pacote adicional");
+  });
+});

@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { buildDateFromParts, toUF } from "@/lib/parsers";
-import { docType, orderKeyWithVolume } from "@/lib/finance";
+import { buildManualOrderRows } from "@/lib/manual-order";
 import { lockedDateReason } from "@/lib/locked-years";
 
 /**
@@ -51,12 +51,8 @@ const initialForm = () => ({
   packages: "1",
   buyer: "",
   document: "",
-  sku: "",
   title: "",
-  quantity: "1",
-  meters: "",
   gross: "",
-  g3: "",
   invoice: "",
   g3Order: "",
   city: "",
@@ -64,14 +60,25 @@ const initialForm = () => ({
   notes: "",
 });
 
+/** Campos de CADA pacote: SKU, quantidade, LANCE e Custo G3.
+ *  Com mais de 1 pacote, cada um ganha os seus (Pacote 1, Pacote 2…)
+ *  para diferenciar mais de 1 SKU no mesmo pedido. */
+type PackageFields = { sku: string; quantity: string; meters: string; g3: string };
+const emptyPackage = (): PackageFields => ({ sku: "", quantity: "1", meters: "", g3: "" });
+const initialPackages = (): PackageFields[] => Array.from({ length: 9 }, emptyPackage);
+
 export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const qc = useQueryClient();
   const [form, setForm] = useState(initialForm);
+  const [pkgFields, setPkgFields] = useState<PackageFields[]>(initialPackages);
+  const setPackage = (i: number, patch: Partial<PackageFields>) =>
+    setPkgFields((prev) => prev.map((p, j) => (j === i ? { ...p, ...patch } : p)));
   // Toda vez que o formulário abre, data e hora voltam para agora —
   // se o usuário deixou a tela aberta por horas, não fica a hora velha.
   useEffect(() => {
     if (open) {
       setForm(initialForm());
+      setPkgFields(initialPackages());
       setError("");
     }
   }, [open]);
@@ -80,6 +87,7 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
   const close = () => {
     setForm(initialForm());
+    setPkgFields(initialPackages());
     setError("");
     onOpenChange(false);
   };
@@ -90,7 +98,6 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
     const externalId = form.orderNumber.trim();
     if (!externalId) { const msg = "Informe o número do pedido."; setError(msg); toast.error(msg); return; }
     const channel = form.platform;
-    const sku = form.sku.trim();
     const title = form.title.trim();
     const buyer = form.buyer.trim();
     // Data montada matematicamente a partir de Dia/Mês/Ano/Hora — sem
@@ -107,25 +114,35 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
       const msg = "Venda bruta inválida — informe um valor maior ou igual a 0.";
       setError(msg); toast.error(msg); return;
     }
-    const qty = Number((form.quantity || "1").replace(",", "."));
-    if (!Number.isFinite(qty) || qty < 1 || !Number.isInteger(qty)) {
-      const msg = "Informe uma quantidade válida (1 ou mais).";
-      setError(msg); toast.error(msg); return;
-    }
     const pkgCount = Number(form.packages || "1");
     if (!Number.isFinite(pkgCount) || pkgCount < 1 || pkgCount > 9 || !Number.isInteger(pkgCount)) {
       const msg = "Informe o número de pacotes (1 a 9).";
       setError(msg); toast.error(msg); return;
     }
-    const meters = parseDecimal(form.meters);
-    if (Number.isNaN(meters) || (meters ?? 0) < 0) {
-      const msg = "LANCE inválido — informe um número maior ou igual a 0.";
-      setError(msg); toast.error(msg); return;
-    }
-    const g3 = parseMoney(form.g3);
-    if (Number.isNaN(g3) || (g3 ?? 0) < 0) {
-      const msg = "Custo G3 inválido — informe um valor maior ou igual a 0.";
-      setError(msg); toast.error(msg); return;
+    // SKU, quantidade, LANCE e Custo G3 são de cada pacote. Só o nº
+    // do pedido é obrigatório: SKU vazio sobe igual, e o resto vazio
+    // vira zero — a planilha da plataforma completa depois, casando
+    // cada pacote pelo SKU.
+    const packages = [];
+    for (let i = 0; i < pkgCount; i++) {
+      const f = pkgFields[i] ?? emptyPackage();
+      const label = pkgCount > 1 ? `Pacote ${i + 1}: ` : "";
+      const qty = Number((f.quantity || "1").replace(",", "."));
+      if (!Number.isFinite(qty) || qty < 1 || !Number.isInteger(qty)) {
+        const msg = `${label}informe uma quantidade válida (1 ou mais).`;
+        setError(msg); toast.error(msg); return;
+      }
+      const meters = parseDecimal(f.meters);
+      if (Number.isNaN(meters) || (meters ?? 0) < 0) {
+        const msg = `${label}LANCE inválido — informe um número maior ou igual a 0.`;
+        setError(msg); toast.error(msg); return;
+      }
+      const g3 = parseMoney(f.g3);
+      if (Number.isNaN(g3) || (g3 ?? 0) < 0) {
+        const msg = `${label}Custo G3 inválido — informe um valor maior ou igual a 0.`;
+        setError(msg); toast.error(msg); return;
+      }
+      packages.push({ sku: f.sku.trim(), quantity: qty, totalMeters: meters ?? 0, g3Cost: g3 });
     }
     const document = form.document.replace(/\D/g, "");
     setSaving(true);
@@ -137,39 +154,21 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
       const msg = "Esse número de pedido já está cadastrado nessa plataforma.";
       setError(msg); toast.error(msg); return;
     }
-    const rows = Array.from({ length: pkgCount }, (_, i) => ({
+    const rows = buildManualOrderRows({
       channel,
-      external_id: externalId,
-      order_key: orderKeyWithVolume(channel, externalId, sku, i + 1),
-      sale_date: built.iso,
-      status: "Concluída",
-      is_cancelled: false,
-      sku,
+      externalId,
+      saleDateIso: built.iso,
+      packages,
       title,
-      quantity: qty,
-      total_meters: meters ?? 0,
       gross: gross ?? 0,
-      g3_cost: g3,
-      invoice_number: form.invoice.trim(),
-      internal_order_id: form.g3Order.trim(),
-      buyer_name: buyer,
+      invoiceNumber: form.invoice.trim(),
+      internalOrderId: form.g3Order.trim(),
+      buyerName: buyer,
       document,
-      doc_type: docType(document),
       city: form.city.trim(),
       state: toUF(form.state),
-      cep: "",
       notes: form.notes.trim(),
-      platform_fees: 0,
-      shipping_fees: 0,
-      reverse_shipping: 0,
-      other_fees: 0,
-      discounts: 0,
-      bonuses: 0,
-      refunds: 0,
-      is_ad_sale: false,
-      is_repeat_customer: false,
-      stock_source: "ccabos",
-    }));
+    });
     const { error: insertError } = await supabase.from("orders").insert(rows);
     setSaving(false);
     if (insertError) {
@@ -180,6 +179,8 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
     qc.invalidateQueries({ queryKey: ["orders"] });
     close();
   }
+
+  const pkgCount = Math.min(9, Math.max(1, Math.trunc(Number(form.packages) || 1)));
 
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
@@ -222,18 +223,6 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
             <label className="font-medium">Documento (CPF/CNPJ)</label>
             <Input value={form.document} onChange={(e) => set({ document: e.target.value })} placeholder="Só números" inputMode="numeric" />
           </div>
-          <div className="space-y-1">
-            <label className="font-medium">Quantidade</label>
-            <Input type="number" min={1} step={1} value={form.quantity} onChange={(e) => set({ quantity: e.target.value })} />
-          </div>
-          <div className="space-y-1">
-            <label className="font-medium">SKU</label>
-            <Input value={form.sku} onChange={(e) => set({ sku: e.target.value })} placeholder="SKU do produto" />
-          </div>
-          <div className="space-y-1">
-            <label className="font-medium">LANCE (m)</label>
-            <Input inputMode="decimal" value={form.meters} onChange={(e) => set({ meters: e.target.value })} placeholder="Metragem (opcional)" />
-          </div>
           <div className="col-span-2 space-y-1">
             <label className="font-medium">Produto / Título</label>
             <Input value={form.title} onChange={(e) => set({ title: e.target.value })} placeholder="Nome do produto" />
@@ -242,10 +231,52 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
             <label className="font-medium">Venda Bruta (R$)</label>
             <Input inputMode="decimal" value={form.gross} onChange={(e) => set({ gross: e.target.value })} placeholder="0,00" />
           </div>
-          <div className="space-y-1">
-            <label className="font-medium">Custo G3 (R$)</label>
-            <Input inputMode="decimal" value={form.g3} onChange={(e) => set({ g3: e.target.value })} placeholder="vazio = custo por SKU" />
-          </div>
+          {pkgCount === 1 ? (
+            <>
+              <div className="space-y-1">
+                <label className="font-medium">SKU</label>
+                <Input value={pkgFields[0]!.sku} onChange={(e) => setPackage(0, { sku: e.target.value })} placeholder="SKU do produto" />
+              </div>
+              <div className="space-y-1">
+                <label className="font-medium">Quantidade</label>
+                <Input type="number" min={1} step={1} value={pkgFields[0]!.quantity} onChange={(e) => setPackage(0, { quantity: e.target.value })} />
+              </div>
+              <div className="space-y-1">
+                <label className="font-medium">LANCE (m)</label>
+                <Input inputMode="decimal" value={pkgFields[0]!.meters} onChange={(e) => setPackage(0, { meters: e.target.value })} placeholder="Metragem (opcional)" />
+              </div>
+              <div className="space-y-1">
+                <label className="font-medium">Custo G3 (R$)</label>
+                <Input inputMode="decimal" value={pkgFields[0]!.g3} onChange={(e) => setPackage(0, { g3: e.target.value })} placeholder="vazio = custo por SKU" />
+              </div>
+            </>
+          ) : (
+            <div className="col-span-2 space-y-3">
+              {Array.from({ length: pkgCount }, (_, i) => (
+                <fieldset key={i} className="space-y-2 rounded-md border p-3">
+                  <legend className="px-1 font-medium">Pacote {i + 1}</legend>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="font-medium">SKU</label>
+                      <Input value={pkgFields[i]!.sku} onChange={(e) => setPackage(i, { sku: e.target.value })} placeholder="SKU deste pacote" />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="font-medium">Quantidade</label>
+                      <Input type="number" min={1} step={1} value={pkgFields[i]!.quantity} onChange={(e) => setPackage(i, { quantity: e.target.value })} />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="font-medium">LANCE (m)</label>
+                      <Input inputMode="decimal" value={pkgFields[i]!.meters} onChange={(e) => setPackage(i, { meters: e.target.value })} placeholder="Metragem (opcional)" />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="font-medium">Custo G3 (R$)</label>
+                      <Input inputMode="decimal" value={pkgFields[i]!.g3} onChange={(e) => setPackage(i, { g3: e.target.value })} placeholder="vazio = custo por SKU" />
+                    </div>
+                  </div>
+                </fieldset>
+              ))}
+            </div>
+          )}
           <div className="space-y-1">
             <label className="font-medium">NF-e</label>
             <Input value={form.invoice} onChange={(e) => set({ invoice: e.target.value })} placeholder="Nº da NF-e (opcional)" />
