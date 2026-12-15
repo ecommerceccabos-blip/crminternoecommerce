@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildManualOrderRows } from "./manual-order";
+import { buildManualOrderRows, suggestedManualG3 } from "./manual-order";
 
 const base = {
   externalId: "2000012345678901",
@@ -61,5 +61,20 @@ describe("Novo Pedido manual — SKU por pacote", () => {
       "manual|2000012345678901||vol1",
       "manual|2000012345678901|101126|vol2",
     ]);
+  });
+});
+
+describe("Novo Pedido manual — sugestão pelo preço do metro", () => {
+  it("sugere preço do metro do SKU x LANCE; sem preço ou sem LANCE, nada", () => {
+    expect(suggestedManualG3("104095", 30, { "104095": 2.5 })).toBe(75);
+    expect(suggestedManualG3("104095", 0, { "104095": 2.5 })).toBeNull();
+    expect(suggestedManualG3("999999", 30, { "104095": 2.5 })).toBeNull();
+  });
+  it("grava g3_unit_cost junto quando a sugestão é usada", () => {
+    const rows = buildManualOrderRows({
+      ...base,
+      packages: [{ sku: "104095", quantity: 1, totalMeters: 30, g3Cost: 75, g3UnitCost: 2.5 }],
+    });
+    expect(rows[0]).toMatchObject({ sku: "104095", total_meters: 30, g3_cost: 75, g3_unit_cost: 2.5 });
   });
 });

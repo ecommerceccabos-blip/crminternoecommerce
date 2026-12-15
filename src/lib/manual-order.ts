@@ -1,4 +1,11 @@
-import { orderKeyWithVolume } from "./finance";
+import { meterPriceTotal, orderKeyWithVolume, type CostMap } from "./finance";
+
+/** Sugestão de Custo G3 do pacote manual: preço do metro do SKU
+ *  (aba Custo G3) × LANCE. Sem preço cadastrado ou sem LANCE, null
+ *  (campo fica vazio para preencher manual ou pela planilha). */
+export function suggestedManualG3(sku: string, totalMeters: number, costs: CostMap): number | null {
+  return meterPriceTotal({ sku: sku.trim(), total_meters: totalMeters }, costs);
+}
 
 /** Um pacote do Novo Pedido manual. Cada pacote tem o SEU SKU,
  *  quantidade, LANCE e Custo G3 — é o que diferencia mais de 1 SKU
@@ -9,6 +16,8 @@ export type ManualPackage = {
   quantity: number;
   totalMeters: number;
   g3Cost: number | null;
+  /** METRO G3 (R$/m) usado na sugestão, quando houver. */
+  g3UnitCost?: number | null;
 };
 
 /** Channel interno do pré-cadastro manual. Não é exibido ao usuário
@@ -45,6 +54,7 @@ export function buildManualOrderRows(input: ManualOrderInput) {
     total_meters: pkg.totalMeters,
     gross: 0,
     g3_cost: pkg.g3Cost,
+    g3_unit_cost: pkg.g3UnitCost ?? null,
     invoice_number: input.invoiceNumber,
     internal_order_id: input.internalOrderId,
     buyer_name: "",

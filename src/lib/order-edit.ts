@@ -31,6 +31,28 @@ export function moneyInputValue(n: number | null | undefined): string {
   return n == null ? "" : Number(n).toFixed(2).replace(".", ",");
 }
 
+/** Preço do metro para o input: até 4 casas (R$/m pode ser 0,0813),
+ *  sem zeros à direita: 2.5 -> "2,50", 0.0813 -> "0,0813". */
+export function meterInputValue(n: number | null | undefined): string {
+  if (n == null || !Number.isFinite(Number(n))) return "";
+  const s = Number(n).toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+  const [int, frac = ""] = s.split(".");
+  return `${int},${frac.padEnd(2, "0")}`;
+}
+
+/** Conta do Drawer/Novo Pedido: Custo G3 total = METRO G3 × LANCE.
+ *  Sem metro ou sem LANCE não há conta (null). */
+export function g3TotalFromMeter(meter: number | null, meters: number | null): number | null {
+  if (meter == null || meters == null || Number.isNaN(meter) || Number.isNaN(meters) || meters <= 0) return null;
+  return Math.round(meter * meters * 100) / 100;
+}
+
+/** Inverso: METRO G3 = Custo G3 total / LANCE (4 casas). */
+export function meterFromG3Total(total: number | null, meters: number | null): number | null {
+  if (total == null || meters == null || Number.isNaN(total) || Number.isNaN(meters) || meters <= 0) return null;
+  return Math.round((total / meters) * 10000) / 10000;
+}
+
 export const EDIT_TZ = "America/Sao_Paulo";
 
 /**

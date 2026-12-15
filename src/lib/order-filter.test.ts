@@ -58,3 +58,17 @@ describe("filtro Sem Custo G3", () => {
     expect(saleMatchesFilters(multi, { sku: "B", missingG3: true })).toBe(true);
   });
 });
+
+describe("filtro Sem Custo G3 com preço do metro", () => {
+  it("com preço cadastrado e LANCE, a venda sai do filtro mesmo sem total gravado", () => {
+    const calculada = sale([o({ sku: "104095", g3_cost: null, total_meters: 30 })]);
+    const semPreco = sale([o({ sku: "104004", g3_cost: null, total_meters: 30 })]);
+    const semLance = sale([o({ sku: "104095", g3_cost: null, total_meters: 0 })]);
+    const costs = { "104095": 2.5 };
+    expect(isMissingG3(calculada.packages[0]!, costs)).toBe(false);
+    expect(saleMatchesFilters(calculada, { missingG3: true, costs })).toBe(false);
+    expect(saleMatchesFilters(semPreco, { missingG3: true, costs })).toBe(true);
+    expect(saleMatchesFilters(semLance, { missingG3: true, costs })).toBe(true);
+    expect(countMissingG3Sales([calculada, semPreco, semLance], costs)).toBe(2);
+  });
+});

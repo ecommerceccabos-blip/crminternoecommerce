@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSaleDate, moneyInputValue, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "./order-edit";
+import { buildSaleDate, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "./order-edit";
 
 describe("parseMoneyInput", () => {
   it("aceita vírgula, ponto, milhar e R$", () => {
@@ -73,5 +73,28 @@ describe("orderKeyWithSku", () => {
   it("chave fora do formato devolve null", () => {
     expect(orderKeyWithSku("sem-formato", "101126")).toBeNull();
     expect(orderKeyWithSku("", "101126")).toBeNull();
+  });
+});
+
+describe("METRO G3 x LANCE = Custo G3 total (Drawer)", () => {
+  it("alterar o metro recalcula o total; alterar o total recalcula o metro", () => {
+    expect(g3TotalFromMeter(2.5, 30)).toBe(75);
+    expect(meterFromG3Total(75, 30)).toBe(2.5);
+    // exemplo errado: total 2,42 em 30 m mostra metro 0,0807 para corrigir
+    expect(meterFromG3Total(2.42, 30)).toBe(0.0807);
+    expect(g3TotalFromMeter(0.0807, 30)).toBe(2.42);
+  });
+  it("sem metro ou sem LANCE não há conta", () => {
+    expect(g3TotalFromMeter(null, 30)).toBeNull();
+    expect(g3TotalFromMeter(2.5, 0)).toBeNull();
+    expect(g3TotalFromMeter(2.5, null)).toBeNull();
+    expect(meterFromG3Total(75, 0)).toBeNull();
+    expect(meterFromG3Total(null, 30)).toBeNull();
+  });
+  it("formata preço do metro com até 4 casas", () => {
+    expect(meterInputValue(2.5)).toBe("2,50");
+    expect(meterInputValue(0.0807)).toBe("0,0807");
+    expect(meterInputValue(0.08)).toBe("0,08");
+    expect(meterInputValue(null)).toBe("");
   });
 });

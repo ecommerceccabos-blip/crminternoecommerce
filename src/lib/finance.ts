@@ -69,14 +69,40 @@ export function lineDeductions(o: Pick<Order, "platform_fees" | "shipping_fees" 
   return Number(o.platform_fees) + Number(o.shipping_fees) + Number(o.reverse_shipping) + Number(o.other_fees) + Number(o.discounts ?? 0);
 }
 
-/** Custo G3 (CMV) de uma linha: a planilha interna conta o custo da venda mesmo quando ela foi cancelada (o cabo já foi cortado) — o TOTAL G3 da linha integrada vale, e a linha de cancelamento não zera o custo. TOTAL G3 da planilha vence a tabela de SKU. Sem custo registrado na linha, a cancelada não cai na tabela de SKU (custo 0).
+/**
+ * Preço do metro cadastrado na aba Custo G3 (sku_costs.unit_cost é
+ * R$/m, NÃO custo por unidade): total = preço do metro × LANCE.
+ * Sem preço cadastrado ou sem LANCE não há conta — retorna null e a
+ * venda continua no aviso "sem Custo G3".
+ */
+export function meterPriceTotal(
+  o: Pick<Order, "sku"> & { total_meters?: number | null },
+  costs: CostMap,
+): number | null {
+  const meterPrice = costs[o.sku];
+  const meters = Number(o.total_meters) || 0;
+  if (meterPrice === undefined || meters <= 0) return null;
+  return Math.round(meterPrice * meters * 100) / 100;
+}
+
+/** Pacote sem Custo G3 de verdade: sem total gravado E sem como
+ *  calcular pelo preço do metro (sem preço cadastrado ou sem LANCE).
+ *  Zero gravado NÃO é problema — desova/estoque velho de propósito. */
+export function isMissingG3Cost(
+  o: Pick<Order, "sku"> & { g3_cost?: number | null; total_meters?: number | null },
+  costs: CostMap,
+): boolean {
+  return o.g3_cost == null && meterPriceTotal(o, costs) == null;
+}
+
+/** Custo G3 (CMV) de uma linha: a planilha interna conta o custo da venda mesmo quando ela foi cancelada (o cabo já foi cortado) — o TOTAL G3 da linha integrada vale, e a linha de cancelamento não zera o custo. TOTAL G3 gravado vence a tabela de SKU. Sem custo gravado, ano aberto calcula pelo preço do metro do SKU × LANCE (cabo se vende por metro, não por unidade); sem preço do metro ou sem LANCE, vale 0 e fica no aviso. Sem custo registrado na linha, a cancelada não cai na tabela de SKU (custo 0).
  * Ano blindado (2024): usa SÓ o custo gravado na linha — o fallback da
  * tabela de SKU (preços de 2025 em diante) nunca altera o resultado de
  * 2024. Linha de 2024 sem custo gravado vale 0, igual à cancelada. */
-export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { g3_cost?: number | null; sale_date?: string | null }, costs: CostMap) {
+export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { g3_cost?: number | null; total_meters?: number | null; sale_date?: string | null }, costs: CostMap) {
   if (o.g3_cost != null) return Number(o.g3_cost);
   if (o.is_cancelled || isLockedSaleDate(o.sale_date)) return 0;
-  return Number(o.quantity) * (costs[o.sku] ?? 0);
+  return meterPriceTotal(o, costs) ?? 0;
 }
 
 /**
@@ -335,7 +361,9 @@ export function computeDre(orders: Order[], costs: CostMap, adExpenses: AdExpens
     cmv += lineCmv(o, costs);
     ads += lineAdCost(o);
     sales.add(saleIdentityKey(o));
-    if (!o.is_cancelled && !isLockedSaleDate(o.sale_date) && o.sku && o.g3_cost == null && costs[o.sku] === undefined) missing.add(o.sku);
+    // Sem custo = sem total gravado e sem conta possível pelo preço
+    // do metro (sem preço cadastrado ou sem LANCE na venda).
+    if (!o.is_cancelled && !isLockedSaleDate(o.sale_date) && o.sku && isMissingG3Cost(o, costs)) missing.add(o.sku);
   }
   // Lançamentos da aba ADS só contam de 2026 em diante (antes, a regra
   // é os 10% por venda publicidade; somar os dois duplicaria o custo).

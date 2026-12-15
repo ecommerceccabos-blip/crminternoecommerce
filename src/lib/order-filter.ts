@@ -1,4 +1,4 @@
-import type { Order } from "./finance";
+import { isMissingG3Cost, type CostMap, type Order } from "./finance";
 
 /**
  * Busca e filtros da lista de Pedidos.
@@ -35,12 +35,16 @@ export function matchesExactSku(o: Pick<Order, "sku">, sku: string): boolean {
 }
 
 /**
- * Pacote sem Custo G3: g3_cost nulo. Zero gravado NÃO é problema —
- * é desova/estoque velho com custo zero de propósito. Linha de
- * cancelamento (g3_cost 0) também fica fora pelo mesmo motivo.
+ * Pacote sem Custo G3: sem total gravado E sem conta pelo preço do
+ * metro (sem preço cadastrado na aba Custo G3 ou sem LANCE). Zero
+ * gravado NÃO é problema — é desova/estoque velho com custo zero de
+ * propósito. Linha de cancelamento (g3_cost 0) também fica fora.
  */
-export function isMissingG3(o: Pick<Order, "g3_cost">): boolean {
-  return o.g3_cost == null;
+export function isMissingG3(
+  o: Pick<Order, "sku" | "g3_cost" | "total_meters">,
+  costs: CostMap = {},
+): boolean {
+  return isMissingG3Cost(o, costs);
 }
 
 export type OrderListFilters = {
@@ -50,6 +54,9 @@ export type OrderListFilters = {
   status?: string;
   year?: string;
   missingG3?: boolean;
+  /** Preços do metro por SKU, para o filtro sem Custo G3 saber quem
+   *  já tem custo calculado (metro × LANCE). */
+  costs?: CostMap;
 };
 
 type FilterableSale = {
@@ -65,13 +72,13 @@ export function saleMatchesFilters(g: FilterableSale, f: OrderListFilters): bool
   if (f.channel && f.channel !== "all" && g.channel !== f.channel) return false;
   if (f.status && f.status !== "all" && (f.status === "cancelled") !== g.isCancelled) return false;
   if (f.year && f.year !== "all" && !g.packages.some((p) => String(p.sale_date ?? "").slice(0, 4) === f.year)) return false;
-  if (f.missingG3 && !g.packages.some(isMissingG3)) return false;
+  if (f.missingG3 && !g.packages.some((p) => isMissingG3(p, f.costs ?? {}))) return false;
   if (f.sku && !g.packages.some((p) => matchesExactSku(p, f.sku!))) return false;
   if (f.query && !g.packages.some((p) => matchesOrderSearch(p, f.query!))) return false;
   return true;
 }
 
 /** Quantas vendas têm algum pacote sem Custo G3 (contador do botão). */
-export function countMissingG3Sales(sales: FilterableSale[]): number {
-  return sales.filter((g) => g.packages.some(isMissingG3)).length;
+export function countMissingG3Sales(sales: FilterableSale[], costs: CostMap = {}): number {
+  return sales.filter((g) => g.packages.some((p) => isMissingG3(p, costs))).length;
 }

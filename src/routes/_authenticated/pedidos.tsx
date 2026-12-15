@@ -52,14 +52,14 @@ function Pedidos() {
   // inteira entra (todos os pacotes). O DreStrip continua calculado a
   // partir das linhas individuais (filtered), não do agrupado.
   const allSales = useMemo(() => consolidateSales(orders, costs), [orders, costs]);
-  const missingG3Count = useMemo(() => countMissingG3Sales(allSales), [allSales]);
+  const missingG3Count = useMemo(() => countMissingG3Sales(allSales, costs), [allSales, costs]);
   const yearOptions = useMemo(
     () => [...new Set(orders.map((o) => String(o.sale_date ?? "").slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))].sort().reverse(),
     [orders],
   );
   const grouped = useMemo(
-    () => allSales.filter((g) => saleMatchesFilters(g, { query: q, sku: skuFilter, channel, status, year, missingG3 })),
-    [allSales, q, skuFilter, channel, status, year, missingG3],
+    () => allSales.filter((g) => saleMatchesFilters(g, { query: q, sku: skuFilter, channel, status, year, missingG3, costs })),
+    [allSales, q, skuFilter, channel, status, year, missingG3, costs],
   );
   const filtered = useMemo(() => grouped.flatMap((g) => g.packages), [grouped]);
   // Filtro de canal derivado dos pedidos presentes: só aparece

@@ -6,10 +6,10 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { channelLabel, docType, stockSourceLabel, fmtBRL, lineCmv, lineMeterCost, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
+import { channelLabel, docType, stockSourceLabel, fmtBRL, lineCmv, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { lockedYearOf, lockedYearReason } from "@/lib/locked-years";
-import { buildSaleDate, moneyInputValue, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "@/lib/order-edit";
+import { buildSaleDate, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "@/lib/order-edit";
 import { errorMessage } from "@/lib/error-message";
 
 /** Destaque dos campos editáveis do Drawer: borda laranja + fundo leve. */
@@ -29,8 +29,10 @@ const MONEY_FIELDS = [
 ] as const;
 type MoneyKey = (typeof MONEY_FIELDS)[number]["key"];
 
-/** Edição de um pacote: tudo como texto do input, convertido ao salvar. */
-type PkgEdit = { sku: string; title: string; quantity: string; meters: string; g3: string } & Record<MoneyKey, string>;
+/** Edição de um pacote: tudo como texto do input, convertido ao salvar.
+ *  meter = METRO G3 (R$/m); g3 = Custo G3 total. Os dois se recalculam:
+ *  total = metro × LANCE e metro = total / LANCE. */
+type PkgEdit = { sku: string; title: string; quantity: string; meters: string; meter: string; g3: string } & Record<MoneyKey, string>;
 
 /** Edição dos campos da venda (valem para todos os pacotes). */
 type SaleEdit = {
@@ -40,14 +42,19 @@ type SaleEdit = {
 
 const emptySale: SaleEdit = { date: "", time: "", buyer: "", document: "", city: "", state: "", cancelled: false, invoice: "", g3Order: "" };
 
-function pkgEditFrom(p: Order): PkgEdit {
+function pkgEditFrom(p: Order, costs: CostMap = {}): PkgEdit {
   const money = {} as Record<MoneyKey, string>;
   for (const f of MONEY_FIELDS) money[f.key] = moneyInputValue(Number(p[f.column]) || 0);
+  // METRO G3 inicial: o gravado; sem ele, o derivado do total gravado
+  // (ex.: total 2,42 em 30 m mostra 0,0807/m para corrigir); sem
+  // total, o preço do metro cadastrado do SKU.
+  const meter = p.g3_unit_cost ?? meterFromG3Total(p.g3_cost ?? null, Number(p.total_meters) || null) ?? costs[p.sku ?? ""] ?? null;
   return {
     sku: p.sku ?? "",
     title: p.title ?? "",
     quantity: String(Number(p.quantity) || 0),
     meters: Number(p.total_meters) ? String(Number(p.total_meters)).replace(".", ",") : "",
+    meter: meterInputValue(meter),
     g3: moneyInputValue(p.g3_cost ?? null),
     ...money,
   };
@@ -79,9 +86,9 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     setPendenciaNote(prev?.note ?? "");
     const pkgs = sortPackages(packagesProp?.length ? packagesProp : order ? [order] : []);
     const next: Record<string, PkgEdit> = {};
-    for (const p of pkgs) next[p.id] = pkgEditFrom(p);
+    for (const p of pkgs) next[p.id] = pkgEditFrom(p, costs);
     setPkgEdits(next);
-  }, [order, packagesProp]);
+  }, [order, packagesProp]); // eslint-disable-line react-hooks/exhaustive-deps -- costs só pré-preenche o METRO ao abrir
   if (!order) return null;
   // Pacotes da venda, na ordem de importação (vol1, vol2, …). Sem a prop,
   // cai para a venda de pacote único (o próprio pedido representativo).
@@ -104,6 +111,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     };
     const m = parseDecimalInput(e.meters);
     const g = parseMoneyInput(e.g3);
+    const meter = parseMoneyInput(e.meter);
     const q = parseDecimalInput(e.quantity);
     const eff: Order = {
       ...p,
@@ -111,6 +119,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       quantity: q == null ? 0 : Number.isNaN(q) ? Number(p.quantity) || 0 : q,
       total_meters: m == null ? 0 : Number.isNaN(m) ? Number(p.total_meters) || 0 : m,
       g3_cost: g == null ? null : Number.isNaN(g) ? (p.g3_cost ?? null) : g,
+      g3_unit_cost: meter == null ? null : Number.isNaN(meter) ? (p.g3_unit_cost ?? null) : meter,
       is_cancelled: sale.cancelled,
     };
     for (const f of MONEY_FIELDS) eff[f.column] = num(e[f.key], Number(p[f.column]) || 0);
@@ -134,8 +143,25 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     ["Custo G3 total (soma dos pacotes)", -sum((o) => lineCmv(o, costs))],
     ["Lucro da venda", sum((o) => lineProfit(o, costs)), "b"],
   ];
+  // METRO G3 × LANCE = Custo G3 total, recalculando ao digitar:
+  // mexer no metro ou no LANCE refaz o total; mexer no total refaz
+  // o metro. Metro vazio limpa o total (volta ao preço do metro
+  // cadastrado do SKU, se houver).
   const setPkgEdit = (id: string, patch: Partial<PkgEdit>) =>
-    setPkgEdits((prev) => ({ ...prev, [id]: { ...(prev[id] ?? pkgEditFrom(packages.find((p) => p.id === id) ?? order)), ...patch } }));
+    setPkgEdits((prev) => {
+      const cur = prev[id] ?? pkgEditFrom(packages.find((p) => p.id === id) ?? order, costs);
+      const next = { ...cur, ...patch };
+      if ("meter" in patch || "meters" in patch) {
+        const total = g3TotalFromMeter(parseMoneyInput(next.meter), parseDecimalInput(next.meters));
+        if (total != null) next.g3 = moneyInputValue(total);
+        else if ("meter" in patch && !next.meter.trim()) next.g3 = "";
+      } else if ("g3" in patch) {
+        const meter = meterFromG3Total(parseMoneyInput(next.g3), parseDecimalInput(next.meters));
+        if (meter != null) next.meter = meterInputValue(meter);
+        else if (!next.g3.trim()) next.meter = "";
+      }
+      return { ...prev, [id]: next };
+    });
   const setSaleField = (patch: Partial<SaleEdit>) => setSale((prev) => ({ ...prev, ...patch }));
   async function save() {
     if (!order) return;
@@ -170,13 +196,14 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       return;
     }
     // Validação numérica por pacote: quantidade, LANCE e valores >= 0.
-    // Vazio é válido e vira 0 (Custo G3 vazio vira null = custo por SKU).
+    // Vazio é válido e vira 0 (Custo G3 vazio vira null = preço do metro do SKU × LANCE).
     for (let i = 0; i < packages.length; i++) {
       const e = pkgEdits[packages[i]!.id];
       if (!e) continue;
       const checks: [string, number | null][] = [
         ["Quantidade", parseDecimalInput(e.quantity)],
         ["LANCE", parseDecimalInput(e.meters)],
+        ["METRO G3", parseMoneyInput(e.meter)],
         ["Custo G3", parseMoneyInput(e.g3)],
         ...MONEY_FIELDS.map((f): [string, number | null] => [f.label.replace(" (R$)", ""), parseMoneyInput(e[f.key])]),
       ];
@@ -255,6 +282,14 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       if (meters !== (Number(p.total_meters) || 0)) diff.total_meters = meters;
       const g3 = parseMoneyInput(e.g3);
       if (g3 !== (p.g3_cost ?? null)) diff.g3_cost = g3;
+      // METRO G3: grava junto quando o usuário mexeu no metro ou no
+      // total (o inicial pode vir derivado/cadastrado — sem mexer,
+      // não grava nada).
+      const initial = pkgEditFrom(p, costs);
+      const meter = parseMoneyInput(e.meter);
+      if ((e.meter !== initial.meter || e.g3 !== initial.g3) && meter !== (p.g3_unit_cost ?? null)) {
+        diff.g3_unit_cost = meter;
+      }
       for (const f of MONEY_FIELDS) {
         const v = parseMoneyInput(e[f.key]) ?? 0;
         if (v !== (Number(p[f.column]) || 0)) diff[f.column] = v;
@@ -336,7 +371,6 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
             <dd><Input disabled={locked} value={sale.g3Order} onChange={(e) => setSaleField({ g3Order: e.target.value })} placeholder="Nº Pedido G3" className={`h-8 ${fieldClass}`} /></dd>
             <dt className="text-muted-foreground">Publicidade</dt><dd>{order.is_ad_sale ? "Sim" : "Não"}</dd>
             <dt className="text-muted-foreground">NF-e devolução</dt><dd className="font-mono">{order.cancel_invoice_number || "—"}</dd>
-            <dt className="text-muted-foreground">METRO G3</dt><dd>{lineMeterCost(effective[0]!) != null ? fmtBRL(lineMeterCost(effective[0]!) ?? 0) : "—"}</dd>
             <dt className="text-muted-foreground">Estoque</dt><dd>{stockSourceLabel(order.stock_source) || "—"}</dd>
             <dt className="text-muted-foreground">Cliente</dt><dd>{order.is_repeat_customer ? "Recompra" : order.buyer_name?.trim() || order.document?.trim() ? "1º pedido" : "—"}</dd>
             {order.purpose && <><dt className="text-muted-foreground">Finalidade</dt><dd>{order.purpose}</dd></>}
@@ -345,7 +379,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
             <h3 className="font-medium">Pacotes ({packages.length})</h3>
             {packages.map((p, i) => {
               const eff = effective[i]!;
-              const e = pkgEdits[p.id] ?? pkgEditFrom(p);
+              const e = pkgEdits[p.id] ?? pkgEditFrom(p, costs);
               return (
                 <div key={p.id} className="space-y-2 rounded-md border p-3">
                   <div className="flex items-baseline justify-between">
@@ -372,9 +406,18 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
                       <Input inputMode="decimal" disabled={locked} value={e.meters} onChange={(ev) => setPkgEdit(p.id, { meters: ev.target.value })} placeholder="0" className={`h-8 ${fieldClass}`} />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-muted-foreground">Custo G3 (R$)</label>
-                      <Input inputMode="decimal" disabled={locked} value={e.g3} onChange={(ev) => setPkgEdit(p.id, { g3: ev.target.value })} placeholder={locked ? "custo gravado na venda" : "vazio = custo por SKU"} className={`h-8 ${fieldClass}`} />
+                      <label className="text-xs font-medium text-muted-foreground">METRO G3 (R$/m)</label>
+                      <Input inputMode="decimal" disabled={locked} value={e.meter} onChange={(ev) => setPkgEdit(p.id, { meter: ev.target.value })} placeholder="preço do metro" className={`h-8 ${fieldClass}`} />
                     </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-muted-foreground">Custo G3 total (R$)</label>
+                    <Input inputMode="decimal" disabled={locked} value={e.g3} onChange={(ev) => setPkgEdit(p.id, { g3: ev.target.value })} placeholder={locked ? "custo gravado na venda" : "vazio = preço do metro do SKU × LANCE"} className={`h-8 ${fieldClass}`} />
+                    {parseMoneyInput(e.meter) != null && parseDecimalInput(e.meters) != null && (
+                      <p className="text-xs text-muted-foreground">
+                        Conta: {fmtBRL(parseMoneyInput(e.meter) ?? 0)}/m × {e.meters} m = {fmtBRL(g3TotalFromMeter(parseMoneyInput(e.meter), parseDecimalInput(e.meters)) ?? 0)}
+                      </p>
+                    )}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     {MONEY_FIELDS.map((f) => (

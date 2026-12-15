@@ -13,13 +13,13 @@ export function parseCostNumber(v: unknown): number | null {
   return isFinite(n) && n >= 0 ? n : null;
 }
 
-/** Reads rows (first row = header) with columns SKU, Descrição (optional) and Custo. Skips rows without SKU or valid cost. */
+/** Reads rows (first row = header) with columns SKU, Descrição (optional) and Preço do metro (R$/m) — the value is the meter price, base of Custo G3 total = metro × LANCE. Old "Custo" header still accepted. Skips rows without SKU or valid price. */
 export function parseCostRows(rows: unknown[][]): { items: CostRow[]; skipped: number } {
   const header = (rows[0] ?? []).map(norm);
   const iSku = header.findIndex((h) => h === "sku" || h.includes("sku"));
   const iDesc = header.findIndex((h) => h.startsWith("descri") || h === "produto");
-  const iCost = header.findIndex((h) => h.includes("custo") || h === "g3" || h.includes("total g3"));
-  if (iSku < 0 || iCost < 0) throw new Error("A planilha precisa ter as colunas SKU e Custo.");
+  const iCost = header.findIndex((h) => h.includes("metro") || h.includes("custo") || h === "g3" || h.includes("total g3"));
+  if (iSku < 0 || iCost < 0) throw new Error("A planilha precisa ter as colunas SKU e Preço do metro (R$/m).");
   const map = new Map<string, CostRow>();
   let skipped = 0;
   for (const r of rows.slice(1)) {
@@ -38,8 +38,8 @@ export async function readCostFile(file: File) {
 }
 
 export function downloadCostSheet(rows: { sku: string; description: string; unit_cost: number | null }[]) {
-  const data = [["SKU", "Descrição", "Custo"], ...rows.map((r) => [r.sku, r.description, r.unit_cost ?? ""])];
+  const data = [["SKU", "Descrição", "Preço do metro (R$/m)"], ...rows.map((r) => [r.sku, r.description, r.unit_cost ?? ""])];
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data), "Custos G3");
-  XLSX.writeFile(wb, "custos-g3.xlsx");
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data), "Preço do metro G3");
+  XLSX.writeFile(wb, "preco-metro-g3.xlsx");
 }

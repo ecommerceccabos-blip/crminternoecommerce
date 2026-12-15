@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { channelLabel, computeDre, consolidateSales, dedupeOrderWrites, groupOrderWritesByShape, lineMeterCost, presentChannelOptions, sanitizeOrderWrite, type Order } from "./finance";
+import { channelLabel, computeDre, consolidateSales, dedupeOrderWrites, groupOrderWritesByShape, isMissingG3Cost, lineCmv, lineMeterCost, meterPriceTotal, presentChannelOptions, sanitizeOrderWrite, type Order } from "./finance";
 import { parseDate, parseMercadoLivreRows, parseShopeeRows, planSync } from "./parsers";
 
 const o = (p: Partial<Order>): Order => ({
@@ -35,14 +35,14 @@ describe("canais exibíveis", () => {
 describe("DRE", () => {
   it("lucro = líquido - deduções + bônus - Custo G3 - ADS das vendas", () => {
     const d = computeDre(
-      [o({ external_id: "1", gross: 100, platform_fees: 15, shipping_fees: 10, bonuses: 5, quantity: 2 }),
+      [o({ external_id: "1", gross: 100, platform_fees: 15, shipping_fees: 10, bonuses: 5, quantity: 2, total_meters: 2 }),
        o({ external_id: "2", gross: 50, refunds: 50, is_cancelled: true, reverse_shipping: 8 })],
       { A: 20 },
     );
     expect(d.gross).toBe(150);
     expect(d.net).toBe(100);
     expect(d.deductions).toBe(33);
-    expect(d.cmv).toBe(40); // cancelled line without recorded cost has no CMV
+    expect(d.cmv).toBe(40); // 2 m x R$ 20/m; cancelled line without recorded cost has no CMV
     expect(d.profit).toBe(100 - 33 + 5 - 40);
     expect(d.salesCount).toBe(2);
     expect(d.ticket).toBe(75);
@@ -326,5 +326,43 @@ describe("ID repetido e writes duplicados", () => {
       { order_key: "mercadolivre|1|A|vol1", state: null, is_cancelled: true, status: "Cancelado", refunds: 10 },
     ] as { order_key: string; state: string | null; is_cancelled: boolean; status: string; refunds: number }[]);
     expect(rows[0]!.state).toBe("SP");
+  });
+});
+
+describe("preço do metro (base do Custo G3)", () => {
+  it("sem total gravado: custo = preço do metro do SKU × LANCE, não × quantidade", () => {
+    const venda = o({ sku: "104095", quantity: 1, total_meters: 30, sale_date: "2025-12-02T09:40:00-03:00" });
+    expect(meterPriceTotal(venda, { "104095": 2.5 })).toBe(75);
+    expect(lineCmv(venda, { "104095": 2.5 })).toBe(75);
+    // quantidade não entra na conta do cabo
+    expect(lineCmv(o({ ...venda, quantity: 7 }), { "104095": 2.5 })).toBe(75);
+  });
+  it("total gravado vence o preço do metro (exemplo 2,42 em 30 m continua 2,42 até corrigir)", () => {
+    const venda = o({ sku: "104095", total_meters: 30, g3_cost: 2.42, sale_date: "2025-12-02T09:40:00-03:00" });
+    expect(lineCmv(venda, { "104095": 2.5 })).toBe(2.42);
+    expect(isMissingG3Cost(venda, {})).toBe(false);
+  });
+  it("sem preço do metro ou sem LANCE: custo 0 e continua sem custo", () => {
+    const semPreco = o({ sku: "104095", total_meters: 30, sale_date: "2026-01-10T10:00:00-03:00" });
+    const semLance = o({ sku: "104095", total_meters: 0, sale_date: "2026-01-10T10:00:00-03:00" });
+    expect(lineCmv(semPreco, {})).toBe(0);
+    expect(isMissingG3Cost(semPreco, {})).toBe(true);
+    expect(lineCmv(semLance, { "104095": 2.5 })).toBe(0);
+    expect(isMissingG3Cost(semLance, { "104095": 2.5 })).toBe(true);
+    // com preço + LANCE sai do aviso mesmo sem total gravado
+    expect(isMissingG3Cost(semPreco, { "104095": 2.5 })).toBe(false);
+    // zero gravado (desova) nunca é sem custo
+    expect(isMissingG3Cost(o({ sku: "104095", g3_cost: 0, total_meters: 30 }), {})).toBe(false);
+  });
+  it("cancelada sem total gravado continua 0, mesmo com preço do metro", () => {
+    const cancelada = o({ sku: "104095", total_meters: 30, is_cancelled: true, sale_date: "2026-01-10T10:00:00-03:00" });
+    expect(lineCmv(cancelada, { "104095": 2.5 })).toBe(0);
+  });
+  it("aviso do DRE: SKU com preço do metro e LANCE sai; sem LANCE fica", () => {
+    const comLance = o({ external_id: "1", sku: "104095", total_meters: 30, gross: 139, sale_date: "2026-01-10T10:00:00-03:00" });
+    const semLance = o({ external_id: "2", sku: "104004", total_meters: 0, gross: 100, sale_date: "2026-01-10T10:00:00-03:00" });
+    const d = computeDre([comLance, semLance], { "104095": 2.5, "104004": 1.8 });
+    expect(d.cmv).toBe(75);
+    expect(d.missingCostSkus).toEqual(["104004"]);
   });
 });

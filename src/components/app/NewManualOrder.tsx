@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -7,7 +7,9 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { buildDateFromParts } from "@/lib/parsers";
-import { buildManualOrderRows } from "@/lib/manual-order";
+import { buildManualOrderRows, suggestedManualG3 } from "@/lib/manual-order";
+import { fetchCosts } from "@/lib/data";
+import { fmtBRL, type CostMap } from "@/lib/finance";
 import { lockedDateReason } from "@/lib/locked-years";
 
 /**
@@ -56,16 +58,35 @@ const initialForm = () => ({
 /** Campos de CADA pacote: SKU, quantidade, LANCE e Custo G3.
  *  Com mais de 1 pacote, cada um ganha os seus (Pacote 1, Pacote 2…)
  *  para diferenciar mais de 1 SKU no mesmo pedido. */
-type PackageFields = { sku: string; quantity: string; meters: string; g3: string };
-const emptyPackage = (): PackageFields => ({ sku: "", quantity: "1", meters: "", g3: "" });
+type PackageFields = { sku: string; quantity: string; meters: string; g3: string; g3Auto: boolean };
+const emptyPackage = (): PackageFields => ({ sku: "", quantity: "1", meters: "", g3: "", g3Auto: false });
+
+/** Ao mexer em SKU/LANCE: se o Custo G3 está vazio ou foi sugerido
+ *  antes, sugere preço do metro do SKU × LANCE (editável — digitar
+ *  por cima desliga a sugestão). Sem preço/LANCE, limpa a sugestão. */
+function withG3Suggestion(pkg: PackageFields, patch: Partial<PackageFields>, costs: CostMap): PackageFields {
+  const next = { ...pkg, ...patch };
+  if ("g3" in patch) return { ...next, g3Auto: false };
+  if (!("sku" in patch) && !("meters" in patch)) return next;
+  if (next.g3.trim() && !next.g3Auto) return next;
+  const meters = parseDecimal(next.meters);
+  const suggested = meters != null && !Number.isNaN(meters)
+    ? suggestedManualG3(next.sku, meters, costs)
+    : null;
+  if (suggested == null) return next.g3Auto ? { ...next, g3: "", g3Auto: false } : next;
+  return { ...next, g3: suggested.toFixed(2).replace(".", ","), g3Auto: true };
+}
 const initialPackages = (): PackageFields[] => Array.from({ length: 9 }, emptyPackage);
 
 export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const qc = useQueryClient();
+  // Preços do metro por SKU (aba Custo G3) para sugerir o total.
+  const costsQuery = useQuery({ queryKey: ["costs"], queryFn: fetchCosts, enabled: open });
+  const costs: CostMap = costsQuery.data?.map ?? {};
   const [form, setForm] = useState(initialForm);
   const [pkgFields, setPkgFields] = useState<PackageFields[]>(initialPackages);
   const setPackage = (i: number, patch: Partial<PackageFields>) =>
-    setPkgFields((prev) => prev.map((p, j) => (j === i ? { ...p, ...patch } : p)));
+    setPkgFields((prev) => prev.map((p, j) => (j === i ? withG3Suggestion(p, patch, costs) : p)));
   // Toda vez que o formulário abre, data e hora voltam para agora —
   // se o usuário deixou a tela aberta por horas, não fica a hora velha.
   useEffect(() => {
@@ -125,7 +146,7 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
         const msg = `${label}Custo G3 inválido — informe um valor maior ou igual a 0.`;
         setError(msg); toast.error(msg); return;
       }
-      packages.push({ sku: f.sku.trim(), quantity: qty, totalMeters: meters ?? 0, g3Cost: g3 });
+      packages.push({ sku: f.sku.trim(), quantity: qty, totalMeters: meters ?? 0, g3Cost: g3, g3UnitCost: f.g3Auto ? (costs[f.sku.trim()] ?? null) : null });
     }
     setSaving(true);
     // Não duplicar: sem seletor de plataforma, o número da venda é a
@@ -198,7 +219,10 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
               </div>
               <div className="space-y-1">
                 <label className="font-medium">Custo G3 (R$)</label>
-                <Input inputMode="decimal" value={pkgFields[0]!.g3} onChange={(e) => setPackage(0, { g3: e.target.value })} placeholder="vazio = custo por SKU" />
+                <Input inputMode="decimal" value={pkgFields[0]!.g3} onChange={(e) => setPackage(0, { g3: e.target.value })} placeholder="vazio = preço do metro × LANCE" />
+                {pkgFields[0]!.g3Auto && costs[pkgFields[0]!.sku.trim()] !== undefined && (
+                  <p className="text-xs text-muted-foreground">Sugerido: {fmtBRL(costs[pkgFields[0]!.sku.trim()]!)}/m × {pkgFields[0]!.meters} m — pode editar.</p>
+                )}
               </div>
             </>
           ) : (
@@ -221,7 +245,10 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
                     </div>
                     <div className="space-y-1">
                       <label className="font-medium">Custo G3 (R$)</label>
-                      <Input inputMode="decimal" value={pkgFields[i]!.g3} onChange={(e) => setPackage(i, { g3: e.target.value })} placeholder="vazio = custo por SKU" />
+                      <Input inputMode="decimal" value={pkgFields[i]!.g3} onChange={(e) => setPackage(i, { g3: e.target.value })} placeholder="vazio = preço do metro × LANCE" />
+                      {pkgFields[i]!.g3Auto && costs[pkgFields[i]!.sku.trim()] !== undefined && (
+                        <p className="text-xs text-muted-foreground">Sugerido: {fmtBRL(costs[pkgFields[i]!.sku.trim()]!)}/m × {pkgFields[i]!.meters} m — pode editar.</p>
+                      )}
                     </div>
                   </div>
                 </fieldset>
