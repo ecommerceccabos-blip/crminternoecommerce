@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { buildSaleDate, moneyInputValue, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "./order-edit";
+
+describe("parseMoneyInput", () => {
+  it("aceita vírgula, ponto, milhar e R$", () => {
+    expect(parseMoneyInput("123,45")).toBe(123.45);
+    expect(parseMoneyInput("1.234,56")).toBe(1234.56);
+    expect(parseMoneyInput("123.45")).toBe(123.45);
+    expect(parseMoneyInput("R$ 89,90")).toBe(89.9);
+    expect(parseMoneyInput("0")).toBe(0);
+    expect(parseMoneyInput("0,00")).toBe(0);
+  });
+  it("vazio é null e lixo é NaN", () => {
+    expect(parseMoneyInput("")).toBeNull();
+    expect(parseMoneyInput("   ")).toBeNull();
+    expect(parseMoneyInput("abc")).toBeNaN();
+  });
+});
+
+describe("parseDecimalInput / moneyInputValue", () => {
+  it("decimal com vírgula ou ponto", () => {
+    expect(parseDecimalInput("12,5")).toBe(12.5);
+    expect(parseDecimalInput("3")).toBe(3);
+    expect(parseDecimalInput("")).toBeNull();
+    expect(parseDecimalInput("x")).toBeNaN();
+  });
+  it("formata para o input e null vira vazio", () => {
+    expect(moneyInputValue(1234.5)).toBe("1234,50");
+    expect(moneyInputValue(0)).toBe("0,00");
+    expect(moneyInputValue(null)).toBe("");
+    expect(moneyInputValue(undefined)).toBe("");
+  });
+});
+
+describe("saleDateParts / buildSaleDate", () => {
+  it("quebra ISO -03:00 em data e hora de São Paulo", () => {
+    expect(saleDateParts("2025-11-23T14:15:00-03:00")).toEqual({ date: "2025-11-23", time: "14:15" });
+  });
+  it("converte UTC para São Paulo, inclusive virando o dia", () => {
+    expect(saleDateParts("2025-11-24T02:30:00Z")).toEqual({ date: "2025-11-23", time: "23:30" });
+  });
+  it("data sem hora e inválida", () => {
+    expect(saleDateParts("2025-01-05")).toEqual({ date: "2025-01-05", time: "00:00" });
+    expect(saleDateParts("")).toEqual({ date: "", time: "" });
+    expect(saleDateParts("lixo")).toEqual({ date: "", time: "" });
+  });
+  it("monta sale_date -03:00 e hora vazia vira 00:00", () => {
+    expect(buildSaleDate("2025-11-23", "14:15")).toBe("2025-11-23T14:15:00-03:00");
+    expect(buildSaleDate("2025-11-23", "")).toBe("2025-11-23T00:00:00-03:00");
+  });
+  it("rejeita data vazia ou inexistente", () => {
+    expect(buildSaleDate("", "10:00")).toBeNull();
+    expect(buildSaleDate("2025-02-31", "10:00")).toBeNull();
+    expect(buildSaleDate("23/11/2025", "10:00")).toBeNull();
+  });
+  it("ida e volta preserva data e hora", () => {
+    const iso = buildSaleDate("2026-03-09", "08:05")!;
+    expect(saleDateParts(iso)).toEqual({ date: "2026-03-09", time: "08:05" });
+  });
+});
+
+describe("orderKeyWithSku", () => {
+  it("troca só o segmento do SKU, mantendo volume", () => {
+    expect(orderKeyWithSku("mercadolivre|2000001|101126|vol2", "104026")).toBe("mercadolivre|2000001|104026|vol2");
+  });
+  it("mantém identidade #2 de ID repetido", () => {
+    expect(orderKeyWithSku("shopee|241210#2|101126|vol1", "120100")).toBe("shopee|241210#2|120100|vol1");
+  });
+  it("SKU vazio limpa o segmento e espaços são cortados", () => {
+    expect(orderKeyWithSku("manual|123|101126|vol1", "  ")).toBe("manual|123||vol1");
+    expect(orderKeyWithSku("manual|123||vol1", " 101126 ")).toBe("manual|123|101126|vol1");
+  });
+  it("chave fora do formato devolve null", () => {
+    expect(orderKeyWithSku("sem-formato", "101126")).toBeNull();
+    expect(orderKeyWithSku("", "101126")).toBeNull();
+  });
+});

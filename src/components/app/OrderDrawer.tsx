@@ -6,41 +6,59 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { channelLabel, fmtBRL, fmtDate, lineCmv, lineMeterCost, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
+import { channelLabel, docType, fmtBRL, lineCmv, lineMeterCost, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { lockedYearOf, lockedYearReason } from "@/lib/locked-years";
+import { buildSaleDate, moneyInputValue, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "@/lib/order-edit";
+import { errorMessage } from "@/lib/error-message";
 
-/**
- * Valores em reais no formato brasileiro: "123,45", "1.234,56" ou "123.45".
- * Retorna null quando vazio, NaN quando inválido.
- */
-function parseMoney(v: string): number | null {
-  const s = v.trim().replace(/[R$\s]/g, "");
-  if (!s) return null;
-  const norm = s.includes(",") ? s.replace(/\./g, "").replace(",", ".") : s;
-  const n = Number(norm);
-  return Number.isFinite(n) ? n : NaN;
+/** Destaque dos campos editáveis do Drawer: borda laranja + fundo leve. */
+const editableClass =
+  "border-orange-400 bg-orange-50 focus-visible:ring-orange-400 dark:border-orange-500/60 dark:bg-orange-950/30";
+
+/** Campos monetários de cada pacote: chave do estado, coluna e rótulo. */
+const MONEY_FIELDS = [
+  { key: "gross", column: "gross", label: "Bruto (R$)" },
+  { key: "platformFees", column: "platform_fees", label: "Taxas da plataforma (R$)" },
+  { key: "shippingFees", column: "shipping_fees", label: "Frete (R$)" },
+  { key: "reverseShipping", column: "reverse_shipping", label: "Envio reverso (R$)" },
+  { key: "otherFees", column: "other_fees", label: "Outras taxas (R$)" },
+  { key: "discounts", column: "discounts", label: "Cupons/descontos (R$)" },
+  { key: "bonuses", column: "bonuses", label: "Bônus (R$)" },
+  { key: "refunds", column: "refunds", label: "Estorno (R$)" },
+] as const;
+type MoneyKey = (typeof MONEY_FIELDS)[number]["key"];
+
+/** Edição de um pacote: tudo como texto do input, convertido ao salvar. */
+type PkgEdit = { sku: string; title: string; quantity: string; meters: string; g3: string } & Record<MoneyKey, string>;
+
+/** Edição dos campos da venda (valem para todos os pacotes). */
+type SaleEdit = {
+  date: string; time: string; buyer: string; document: string;
+  city: string; state: string; cancelled: boolean; invoice: string; g3Order: string;
+};
+
+const emptySale: SaleEdit = { date: "", time: "", buyer: "", document: "", city: "", state: "", cancelled: false, invoice: "", g3Order: "" };
+
+function pkgEditFrom(p: Order): PkgEdit {
+  const money = {} as Record<MoneyKey, string>;
+  for (const f of MONEY_FIELDS) money[f.key] = moneyInputValue(Number(p[f.column]) || 0);
+  return {
+    sku: p.sku ?? "",
+    title: p.title ?? "",
+    quantity: String(Number(p.quantity) || 0),
+    meters: Number(p.total_meters) ? String(Number(p.total_meters)).replace(".", ",") : "",
+    g3: moneyInputValue(p.g3_cost ?? null),
+    ...money,
+  };
 }
-
-/** Metragem (LANCE): aceita vírgula decimal. Vazio vira null (= 0 ao salvar), inválido vira NaN. */
-function parseMeters(v: string): number | null {
-  const s = v.trim().replace(/\s/g, "");
-  if (!s) return null;
-  const n = Number(s.replace(",", "."));
-  return Number.isFinite(n) ? n : NaN;
-}
-
-const fmtMoneyInput = (n: number | null): string => (n == null ? "" : n.toFixed(2).replace(".", ","));
-
-type PkgEdit = { meters: string; g3: string };
 
 export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: { order: Order | null; packages?: Order[]; costs: CostMap; onClose: () => void }) {
   const qc = useQueryClient();
   const [notes, setNotes] = useState("");
-  // Campos da venda (pedido representativo).
-  const [g3Order, setG3Order] = useState("");
-  const [invoice, setInvoice] = useState("");
-  // Campos por pacote, por id do pacote: LANCE e Custo G3 de cada volume.
+  // Campos da venda (data, cliente, status, NF-e, Pedido G3…).
+  const [sale, setSale] = useState<SaleEdit>(emptySale);
+  // Campos por pacote, por id do pacote.
   const [pkgEdits, setPkgEdits] = useState<Record<string, PkgEdit>>({});
   // Pendência desta venda: caixa + o que precisa resolver. Salva em
   // localStorage junto com "Salvar alterações" e aparece na aba Pendências.
@@ -48,44 +66,55 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   const [pendenciaNote, setPendenciaNote] = useState("");
   useEffect(() => {
     setNotes(order?.notes ?? "");
-    setG3Order(order?.internal_order_id ?? "");
-    setInvoice(order?.invoice_number ?? "");
+    const parts = saleDateParts(order?.sale_date);
+    setSale(order ? {
+      date: parts.date, time: parts.time,
+      buyer: order.buyer_name ?? "", document: order.document ?? "",
+      city: order.city ?? "", state: order.state ?? "",
+      cancelled: Boolean(order.is_cancelled),
+      invoice: order.invoice_number ?? "", g3Order: order.internal_order_id ?? "",
+    } : emptySale);
     const prev = order ? loadPendencias()[order.order_key] : undefined;
     setIsPendencia(Boolean(prev && !prev.resolved));
     setPendenciaNote(prev?.note ?? "");
     const pkgs = sortPackages(packagesProp?.length ? packagesProp : order ? [order] : []);
     const next: Record<string, PkgEdit> = {};
-    for (const p of pkgs) {
-      next[p.id] = {
-        meters: Number(p.total_meters) ? String(Number(p.total_meters)).replace(".", ",") : "",
-        g3: fmtMoneyInput(p.g3_cost ?? null),
-      };
-    }
+    for (const p of pkgs) next[p.id] = pkgEditFrom(p);
     setPkgEdits(next);
   }, [order, packagesProp]);
   if (!order) return null;
   // Pacotes da venda, na ordem de importação (vol1, vol2, …). Sem a prop,
   // cai para a venda de pacote único (o próprio pedido representativo).
   const packages = sortPackages(packagesProp?.length ? packagesProp : [order]);
-  // Ano blindado (2024): venda somente leitura — LANCE, Custo G3,
-  // Pedido G3, NF-e e observação não salvam. Pendência (localStorage)
-  // continua liberada.
+  // Ano blindado (2024): venda somente leitura — nenhum campo salva.
+  // Pendência (localStorage) continua liberada.
   const lockedYear = lockedYearOf(order.sale_date) ?? packages.map((x) => lockedYearOf(x.sale_date)).find((y) => y != null) ?? null;
   const locked = lockedYear != null;
+  const fieldClass = locked ? "" : editableClass;
   // Pacotes com as edições aplicadas, para o resultado financeiro recalcular
   // na tela enquanto o usuário digita (o valor salvo só muda ao clicar em
-  // "Salvar alterações").
+  // "Salvar alterações"). Valor inválido mantém o gravado na prévia.
   const effective = packages.map((p) => {
     if (locked) return p;
     const e = pkgEdits[p.id];
     if (!e) return p;
-    const m = parseMeters(e.meters);
-    const g = parseMoney(e.g3);
-    return {
-      ...p,
-      total_meters: m == null || Number.isNaN(m) ? Number(p.total_meters) || 0 : m,
-      g3_cost: g == null ? null : Number.isNaN(g) ? (p.g3_cost ?? null) : g,
+    const num = (v: string, fallback: number) => {
+      const n = parseMoneyInput(v);
+      return n == null ? 0 : Number.isNaN(n) ? fallback : n;
     };
+    const m = parseDecimalInput(e.meters);
+    const g = parseMoneyInput(e.g3);
+    const q = parseDecimalInput(e.quantity);
+    const eff: Order = {
+      ...p,
+      sku: e.sku.trim(), title: e.title,
+      quantity: q == null ? 0 : Number.isNaN(q) ? Number(p.quantity) || 0 : q,
+      total_meters: m == null ? 0 : Number.isNaN(m) ? Number(p.total_meters) || 0 : m,
+      g3_cost: g == null ? null : Number.isNaN(g) ? (p.g3_cost ?? null) : g,
+      is_cancelled: sale.cancelled,
+    };
+    for (const f of MONEY_FIELDS) eff[f.column] = num(e[f.key], Number(p[f.column]) || 0);
+    return eff;
   });
   const sum = (f: (o: Order) => number) => effective.reduce((s, o) => s + f(o), 0);
   const net = sum((o) => Number(o.gross)) - sum((o) => Number(o.refunds));
@@ -106,7 +135,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     ["Lucro da venda", sum((o) => lineProfit(o, costs)), "b"],
   ];
   const setPkgEdit = (id: string, patch: Partial<PkgEdit>) =>
-    setPkgEdits((prev) => ({ ...prev, [id]: { ...(prev[id] ?? { meters: "", g3: "" }), ...patch } }));
+    setPkgEdits((prev) => ({ ...prev, [id]: { ...(prev[id] ?? pkgEditFrom(packages.find((p) => p.id === id) ?? order)), ...patch } }));
+  const setSaleField = (patch: Partial<SaleEdit>) => setSale((prev) => ({ ...prev, ...patch }));
   async function save() {
     if (!order) return;
     if (locked) {
@@ -127,45 +157,110 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       }
       return;
     }
-    // Validação: LANCE e Custo G3 por pacote, números >= 0. Custo G3 vazio
-    // é válido e vira null (volta a usar o custo por SKU).
+    // Data da venda: obrigatória e nunca para ano blindado (mover uma
+    // venda aberta para 2024 furaria a blindagem).
+    const newSaleDate = buildSaleDate(sale.date, sale.time);
+    if (!newSaleDate) {
+      toast.error("Data da venda inválida — informe dia, mês e ano");
+      return;
+    }
+    const targetLocked = lockedYearOf(newSaleDate);
+    if (targetLocked != null) {
+      toast.error(lockedYearReason(targetLocked));
+      return;
+    }
+    // Validação numérica por pacote: quantidade, LANCE e valores >= 0.
+    // Vazio é válido e vira 0 (Custo G3 vazio vira null = custo por SKU).
     for (let i = 0; i < packages.length; i++) {
-      const p = packages[i]!;
-      const e = pkgEdits[p.id];
+      const e = pkgEdits[packages[i]!.id];
       if (!e) continue;
-      const m = parseMeters(e.meters);
-      if (Number.isNaN(m) || (m ?? 0) < 0) {
-        toast.error(`LANCE inválido no Pacote ${i + 1} — informe um número maior ou igual a 0`);
-        return;
-      }
-      const g = parseMoney(e.g3);
-      if (Number.isNaN(g) || (g ?? 0) < 0) {
-        toast.error(`Custo G3 inválido no Pacote ${i + 1} — informe um valor maior ou igual a 0`);
-        return;
+      const checks: [string, number | null][] = [
+        ["Quantidade", parseDecimalInput(e.quantity)],
+        ["LANCE", parseDecimalInput(e.meters)],
+        ["Custo G3", parseMoneyInput(e.g3)],
+        ...MONEY_FIELDS.map((f): [string, number | null] => [f.label.replace(" (R$)", ""), parseMoneyInput(e[f.key])]),
+      ];
+      for (const [label, n] of checks) {
+        if (Number.isNaN(n) || (n ?? 0) < 0) {
+          toast.error(`${label} inválido no Pacote ${i + 1} — informe um número maior ou igual a 0`);
+          return;
+        }
       }
     }
+    // SKU alterado troca também o segmento da order_key. Se a chave nova
+    // colidir com outro pacote da mesma venda, esse pacote não salva
+    // (os demais salvam) e o usuário é avisado.
+    const finalKeys = packages.map((p) => {
+      const e = pkgEdits[p.id];
+      if (!e || e.sku.trim() === (p.sku ?? "")) return p.order_key;
+      return orderKeyWithSku(p.order_key, e.sku) ?? p.order_key;
+    });
+    const blocked = new Set<string>();
+    packages.forEach((p, i) => {
+      const skuChanged = (pkgEdits[p.id]?.sku.trim() ?? p.sku) !== (p.sku ?? "");
+      if (skuChanged && finalKeys.some((k, j) => j !== i && k === finalKeys[i])) blocked.add(p.id);
+    });
     const now = new Date().toISOString();
-    // Junta as alterações por id (o representativo também é um pacote):
-    // só entram pacotes/campos que realmente mudaram.
     const patches = new Map<string, Record<string, unknown>>();
-    const repChanged =
-      notes !== (order.notes ?? "") ||
-      g3Order.trim() !== (order.internal_order_id ?? "") ||
-      invoice.trim() !== (order.invoice_number ?? "");
-    if (repChanged) {
-      patches.set(order.id, { notes, internal_order_id: g3Order.trim(), invoice_number: invoice.trim(), updated_at: now });
+    const patchFor = (id: string) => {
+      if (!patches.has(id)) patches.set(id, { updated_at: now });
+      return patches.get(id)!;
+    };
+    // Campos da venda: só os que mudaram em relação ao representativo,
+    // aplicados em todos os pacotes (menos o bloqueado por colisão).
+    const origParts = saleDateParts(order.sale_date);
+    const dateChanged = sale.date !== origParts.date || (sale.time || "00:00") !== origParts.time;
+    // UF de 2 letras sobe maiúscula; região ("Sul", "Centro-Oeste") fica
+    // como digitada, pois destinos só com região moram no campo state.
+    const stateValue = sale.state.trim().length <= 2 ? sale.state.trim().toUpperCase() : sale.state.trim();
+    const salePatch: Record<string, unknown> = {};
+    if (dateChanged) salePatch.sale_date = newSaleDate;
+    if (sale.buyer.trim() !== (order.buyer_name ?? "")) salePatch.buyer_name = sale.buyer.trim();
+    if (sale.document.trim() !== (order.document ?? "")) {
+      salePatch.document = sale.document.trim();
+      salePatch.doc_type = docType(sale.document);
     }
-    for (const p of packages) {
-      const e = pkgEdits[p.id];
-      if (!e) continue;
-      const m = parseMeters(e.meters);
-      const meters = m == null ? 0 : m;
-      const g = parseMoney(e.g3);
-      const g3 = g == null ? null : g;
-      if (meters !== (Number(p.total_meters) || 0) || g3 !== (p.g3_cost ?? null)) {
-        patches.set(p.id, { ...(patches.get(p.id) ?? {}), total_meters: meters, g3_cost: g3, updated_at: now });
+    if (sale.city.trim() !== (order.city ?? "")) salePatch.city = sale.city.trim();
+    if (stateValue !== (order.state ?? "")) salePatch.state = stateValue;
+    if (sale.cancelled !== Boolean(order.is_cancelled)) {
+      // Cancelar/reativar não inventa estorno: o estorno é editável
+      // separadamente em cada pacote.
+      salePatch.is_cancelled = sale.cancelled;
+      salePatch.status = sale.cancelled ? "Cancelada" : "Concluída";
+    }
+    if (sale.invoice.trim() !== (order.invoice_number ?? "")) salePatch.invoice_number = sale.invoice.trim();
+    if (sale.g3Order.trim() !== (order.internal_order_id ?? "")) salePatch.internal_order_id = sale.g3Order.trim();
+    if (notes !== (order.notes ?? "")) salePatch.notes = notes;
+    if (Object.keys(salePatch).length) {
+      for (const p of packages) {
+        if (blocked.has(p.id)) continue;
+        Object.assign(patchFor(p.id), salePatch);
       }
     }
+    // Campos de cada pacote: só o que mudou naquele pacote.
+    packages.forEach((p, i) => {
+      if (blocked.has(p.id)) return;
+      const e = pkgEdits[p.id];
+      if (!e) return;
+      const diff: Record<string, unknown> = {};
+      const sku = e.sku.trim();
+      if (sku !== (p.sku ?? "")) {
+        diff.sku = sku;
+        if (finalKeys[i] !== p.order_key) diff.order_key = finalKeys[i];
+      }
+      if (e.title.trim() !== (p.title ?? "")) diff.title = e.title.trim();
+      const quantity = parseDecimalInput(e.quantity) ?? 0;
+      if (quantity !== (Number(p.quantity) || 0)) diff.quantity = quantity;
+      const meters = parseDecimalInput(e.meters) ?? 0;
+      if (meters !== (Number(p.total_meters) || 0)) diff.total_meters = meters;
+      const g3 = parseMoneyInput(e.g3);
+      if (g3 !== (p.g3_cost ?? null)) diff.g3_cost = g3;
+      for (const f of MONEY_FIELDS) {
+        const v = parseMoneyInput(e[f.key]) ?? 0;
+        if (v !== (Number(p[f.column]) || 0)) diff[f.column] = v;
+      }
+      if (Object.keys(diff).length) Object.assign(patchFor(p.id), diff);
+    });
     // Pendência: salva (ou remove) junto com as demais alterações.
     const prevPend = loadPendencias()[order.order_key];
     const pendChanged = isPendencia !== Boolean(prevPend && !prevPend.resolved) ||
@@ -179,14 +274,18 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       }
       persistPendencias(map);
     }
+    if (blocked.size) {
+      const names = packages.map((p, i) => (blocked.has(p.id) ? `Pacote ${i + 1}` : null)).filter(Boolean).join(", ");
+      toast.error(`${names} não foi salvo: o SKU novo gera a mesma chave de outro pacote desta venda. Troque o SKU ou confira os pacotes.`);
+    }
     if (patches.size === 0 && !pendChanged) {
-      toast("Nenhuma alteração para salvar");
+      if (!blocked.size) toast("Nenhuma alteração para salvar");
       return;
     }
     for (const [id, patch] of patches) {
       const { error } = await supabase.from("orders").update(patch).eq("id", id);
       if (error) {
-        toast.error("Erro ao salvar alterações");
+        toast.error(errorMessage(error, "Erro ao salvar alterações"));
         return;
       }
     }
@@ -195,26 +294,48 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   }
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
-        <SheetHeader><SheetTitle className="font-mono text-base">{channelLabel(order.channel) ? `${channelLabel(order.channel)} · ` : ""}{order.external_id}{packages.length > 1 ? ` · ${packages.length} pacotes` : ""}</SheetTitle></SheetHeader>
-        <div className="space-y-4 px-4 pb-6 text-sm">
+      <SheetContent className="flex w-full flex-col gap-0 overflow-y-auto p-0 sm:max-w-lg">
+        <SheetHeader className="px-6 pt-6"><SheetTitle className="font-mono text-base">{channelLabel(order.channel) ? `${channelLabel(order.channel)} · ` : ""}{order.external_id}{packages.length > 1 ? ` · ${packages.length} pacotes` : ""}</SheetTitle></SheetHeader>
+        <div className="flex-1 space-y-4 px-6 pb-4 pt-4 text-sm">
+          {!locked && (
+            <p className="rounded-md border border-orange-300 bg-orange-50 px-3 py-2 text-orange-900 dark:border-orange-500/50 dark:bg-orange-950/30 dark:text-orange-100">
+              Campos destacados são editáveis — altere e clique em Salvar alterações.
+            </p>
+          )}
           {locked && (
             <div className="rounded-md border border-amber-500/50 bg-amber-50 p-3 text-amber-900 dark:bg-amber-950/40 dark:text-amber-100">
               <strong>{lockedYear} blindado</strong> — ano fechado, somente leitura. Preços, custos e dados desta venda não podem ser alterados. A pendência abaixo continua liberada.
             </div>
           )}
-          <dl className="grid grid-cols-[120px_1fr] gap-y-1">
-            <dt className="text-muted-foreground">Data</dt><dd>{fmtDate(order.sale_date)}</dd>
-            <dt className="text-muted-foreground">Status</dt><dd className={order.is_cancelled ? "text-destructive" : ""}>{order.status}</dd>
-            <dt className="text-muted-foreground">Produto</dt><dd>{order.title}</dd>
-            <dt className="text-muted-foreground">SKU</dt><dd className="font-mono">{order.sku || "—"}</dd>
-            <dt className="text-muted-foreground">Cliente</dt><dd>{order.buyer_name || "—"}</dd>
-            <dt className="text-muted-foreground">{order.doc_type || "Documento"}</dt><dd className="font-mono">{order.document || "—"}</dd>
-            <dt className="text-muted-foreground">Local</dt><dd>{[order.city, order.state, order.cep].filter(Boolean).join(" · ") || "—"}</dd>
+          <dl className="grid grid-cols-[120px_1fr] items-center gap-y-2">
+            <dt className="text-muted-foreground">Data e hora</dt>
+            <dd className="grid grid-cols-[1fr_110px] gap-2">
+              <Input type="date" disabled={locked} value={sale.date} onChange={(e) => setSaleField({ date: e.target.value })} className={`h-8 ${fieldClass}`} />
+              <Input type="time" disabled={locked} value={sale.time} onChange={(e) => setSaleField({ time: e.target.value })} className={`h-8 ${fieldClass}`} />
+            </dd>
+            <dt className="text-muted-foreground">Status</dt>
+            <dd>
+              <select disabled={locked} value={sale.cancelled ? "cancelada" : "concluida"}
+                onChange={(e) => setSaleField({ cancelled: e.target.value === "cancelada" })}
+                className={`h-8 w-full rounded-md border bg-transparent px-2 text-sm ${locked ? "border-input" : editableClass}`}>
+                <option value="concluida">Concluída</option>
+                <option value="cancelada">Cancelada</option>
+              </select>
+            </dd>
+            <dt className="text-muted-foreground">Cliente</dt>
+            <dd><Input disabled={locked} value={sale.buyer} onChange={(e) => setSaleField({ buyer: e.target.value })} placeholder="Nome do cliente" className={`h-8 ${fieldClass}`} /></dd>
+            <dt className="text-muted-foreground">{docType(sale.document) || "Documento"}</dt>
+            <dd><Input disabled={locked} value={sale.document} onChange={(e) => setSaleField({ document: e.target.value })} placeholder="CPF ou CNPJ" className={`h-8 font-mono ${fieldClass}`} /></dd>
+            <dt className="text-muted-foreground">Cidade</dt>
+            <dd><Input disabled={locked} value={sale.city} onChange={(e) => setSaleField({ city: e.target.value })} placeholder="Cidade" className={`h-8 ${fieldClass}`} /></dd>
+            <dt className="text-muted-foreground">UF / Região</dt>
+            <dd><Input disabled={locked} value={sale.state} onChange={(e) => setSaleField({ state: e.target.value })} placeholder="UF ou região" className={`h-8 ${fieldClass}`} /></dd>
+            <dt className="text-muted-foreground">NF-e saída</dt>
+            <dd><Input disabled={locked} value={sale.invoice} onChange={(e) => setSaleField({ invoice: e.target.value })} placeholder="Nº da NF-e" className={`h-8 ${fieldClass}`} /></dd>
+            <dt className="text-muted-foreground">Pedido G3</dt>
+            <dd><Input disabled={locked} value={sale.g3Order} onChange={(e) => setSaleField({ g3Order: e.target.value })} placeholder="Nº Pedido G3" className={`h-8 ${fieldClass}`} /></dd>
             <dt className="text-muted-foreground">Publicidade</dt><dd>{order.is_ad_sale ? "Sim" : "Não"}</dd>
-            <dt className="text-muted-foreground">NF-e saída</dt><dd><Input value={invoice} disabled={locked} onChange={(e) => setInvoice(e.target.value)} placeholder="Nº da NF-e" className="h-8" /></dd>
             <dt className="text-muted-foreground">NF-e devolução</dt><dd className="font-mono">{order.cancel_invoice_number || "—"}</dd>
-            <dt className="text-muted-foreground">Pedido G3</dt><dd><Input value={g3Order} disabled={locked} onChange={(e) => setG3Order(e.target.value)} placeholder="Nº Pedido G3" className="h-8" /></dd>
             <dt className="text-muted-foreground">METRO G3</dt><dd>{lineMeterCost(effective[0]!) != null ? fmtBRL(lineMeterCost(effective[0]!) ?? 0) : "—"}</dd>
             <dt className="text-muted-foreground">Estoque</dt><dd>{order.stock_source === "full" ? "Full" : "Ccabos"}</dd>
             <dt className="text-muted-foreground">Cliente</dt><dd>{order.is_repeat_customer ? "Recompra" : "1º pedido"}</dd>
@@ -224,24 +345,44 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
             <h3 className="font-medium">Pacotes ({packages.length})</h3>
             {packages.map((p, i) => {
               const eff = effective[i]!;
+              const e = pkgEdits[p.id] ?? pkgEditFrom(p);
               return (
                 <div key={p.id} className="space-y-2 rounded-md border p-3">
-                  <div className="font-medium">Pacote {i + 1}</div>
-                  <dl className="grid grid-cols-[110px_1fr] gap-y-1">
-                    <dt className="text-muted-foreground">SKU</dt><dd className="font-mono">{p.sku || "—"}</dd>
-                    <dt className="text-muted-foreground">Produto</dt><dd>{p.title || "—"}</dd>
-                    <dt className="text-muted-foreground">Quantidade</dt><dd>{Number(p.quantity)}</dd>
-                    <dt className="text-muted-foreground">Custo G3 efetivo</dt><dd>{fmtBRL(lineCmv(eff, costs))}</dd>
-                  </dl>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="flex items-baseline justify-between">
+                    <span className="font-medium">Pacote {i + 1}</span>
+                    <span className="text-xs text-muted-foreground">Custo G3 efetivo: {fmtBRL(lineCmv(eff, costs))}</span>
+                  </div>
+                  <div className="grid grid-cols-[110px_1fr] gap-2">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground">SKU</label>
+                      <Input disabled={locked} value={e.sku} onChange={(ev) => setPkgEdit(p.id, { sku: ev.target.value })} placeholder="SKU" className={`h-8 font-mono ${fieldClass}`} />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground">Produto / título</label>
+                      <Input disabled={locked} value={e.title} onChange={(ev) => setPkgEdit(p.id, { title: ev.target.value })} placeholder="Produto" className={`h-8 ${fieldClass}`} />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground">Quantidade</label>
+                      <Input inputMode="decimal" disabled={locked} value={e.quantity} onChange={(ev) => setPkgEdit(p.id, { quantity: ev.target.value })} placeholder="0" className={`h-8 ${fieldClass}`} />
+                    </div>
                     <div className="space-y-1">
                       <label className="text-xs font-medium text-muted-foreground">LANCE (m)</label>
-                      <Input inputMode="decimal" disabled={locked} value={pkgEdits[p.id]?.meters ?? ""} onChange={(e) => setPkgEdit(p.id, { meters: e.target.value })} placeholder="0" />
+                      <Input inputMode="decimal" disabled={locked} value={e.meters} onChange={(ev) => setPkgEdit(p.id, { meters: ev.target.value })} placeholder="0" className={`h-8 ${fieldClass}`} />
                     </div>
                     <div className="space-y-1">
                       <label className="text-xs font-medium text-muted-foreground">Custo G3 (R$)</label>
-                      <Input inputMode="decimal" disabled={locked} value={pkgEdits[p.id]?.g3 ?? ""} onChange={(e) => setPkgEdit(p.id, { g3: e.target.value })} placeholder={locked ? "custo gravado na venda" : "vazio = custo por SKU"} />
+                      <Input inputMode="decimal" disabled={locked} value={e.g3} onChange={(ev) => setPkgEdit(p.id, { g3: ev.target.value })} placeholder={locked ? "custo gravado na venda" : "vazio = custo por SKU"} className={`h-8 ${fieldClass}`} />
                     </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {MONEY_FIELDS.map((f) => (
+                      <div key={f.key} className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground">{f.label}</label>
+                        <Input inputMode="decimal" disabled={locked} value={e[f.key]} onChange={(ev) => setPkgEdit(p.id, { [f.key]: ev.target.value })} placeholder="0,00" className={`h-8 ${fieldClass}`} />
+                      </div>
+                    ))}
                   </div>
                 </div>
               );
@@ -266,9 +407,14 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
           </div>
           <div className="space-y-2">
             <label className="text-sm font-medium">Observação</label>
-            <Textarea rows={4} value={notes} disabled={locked} onChange={(e) => setNotes(e.target.value)} placeholder="Motivo de cancelamento, nota fiscal, pedido interno…" />
-            <Button size="sm" onClick={save}>Salvar alterações</Button>
+            <Textarea rows={4} value={notes} disabled={locked} onChange={(e) => setNotes(e.target.value)} placeholder="Motivo de cancelamento, nota fiscal, pedido interno…" className={fieldClass} />
           </div>
+        </div>
+        {/* Rodapé fixo: salvar sempre visível, sem rolar até o fim. Em ano
+            blindado o botão só salva a pendência (localStorage), como antes. */}
+        <div className="sticky bottom-0 space-y-2 border-t bg-background px-6 py-3">
+          {locked && <p className="text-center text-sm font-medium text-amber-700 dark:text-amber-300">{lockedYear} blindado — somente leitura</p>}
+          <Button size="lg" onClick={save} className="w-full bg-orange-600 text-base text-white hover:bg-orange-700">Salvar alterações</Button>
         </div>
       </SheetContent>
     </Sheet>
