@@ -5,14 +5,8 @@ const base = {
   channel: "mercadolivre",
   externalId: "2000012345678901",
   saleDateIso: "2025-12-15T08:36:00-03:00",
-  title: "",
-  gross: 0,
   invoiceNumber: "123",
   internalOrderId: "G3-9",
-  buyerName: "",
-  document: "",
-  city: "",
-  state: "",
   notes: "obs",
 };
 
@@ -59,6 +53,11 @@ describe("Novo Pedido manual — SKU por pacote", () => {
         { sku: "101126", quantity: 1, totalMeters: 5, g3Cost: 20 },
       ],
     });
+    // Cliente/documento/título/cidade/UF não estão mais no formulário:
+    // gravam vazios para a planilha da plataforma completar depois.
+    for (const r of rows) {
+      expect(r).toMatchObject({ buyer_name: "", document: "", doc_type: "", title: "", city: "", state: "", gross: 0 });
+    }
     expect(rows.map((r) => r.order_key)).toEqual([
       "mercadolivre|2000012345678901||vol1",
       "mercadolivre|2000012345678901|101126|vol2",

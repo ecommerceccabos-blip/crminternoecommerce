@@ -1,4 +1,4 @@
-import { docType, orderKeyWithVolume } from "./finance";
+import { orderKeyWithVolume } from "./finance";
 
 /** Um pacote do Novo Pedido manual. Cada pacote tem o SEU SKU,
  *  quantidade, LANCE e Custo G3 — é o que diferencia mais de 1 SKU
@@ -16,14 +16,8 @@ export type ManualOrderInput = {
   externalId: string;
   saleDateIso: string;
   packages: ManualPackage[];
-  title: string;
-  gross: number;
   invoiceNumber: string;
   internalOrderId: string;
-  buyerName: string;
-  document: string;
-  city: string;
-  state: string;
   notes: string;
 };
 
@@ -42,18 +36,18 @@ export function buildManualOrderRows(input: ManualOrderInput) {
     status: "Concluída",
     is_cancelled: false,
     sku: pkg.sku,
-    title: input.title,
+    title: "",
     quantity: pkg.quantity,
     total_meters: pkg.totalMeters,
-    gross: input.gross,
+    gross: 0,
     g3_cost: pkg.g3Cost,
     invoice_number: input.invoiceNumber,
     internal_order_id: input.internalOrderId,
-    buyer_name: input.buyerName,
-    document: input.document,
-    doc_type: docType(input.document),
-    city: input.city,
-    state: input.state,
+    buyer_name: "",
+    document: "",
+    doc_type: "",
+    city: "",
+    state: "",
     cep: "",
     notes: input.notes,
     platform_fees: 0,

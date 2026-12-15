@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
-import { buildDateFromParts, toUF } from "@/lib/parsers";
+import { buildDateFromParts } from "@/lib/parsers";
 import { buildManualOrderRows } from "@/lib/manual-order";
 import { lockedDateReason } from "@/lib/locked-years";
 
@@ -49,14 +49,8 @@ const initialForm = () => ({
   orderNumber: "",
   platform: "mercadolivre",
   packages: "1",
-  buyer: "",
-  document: "",
-  title: "",
-  gross: "",
   invoice: "",
   g3Order: "",
-  city: "",
-  state: "",
   notes: "",
 });
 
@@ -98,8 +92,6 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
     const externalId = form.orderNumber.trim();
     if (!externalId) { const msg = "Informe o número do pedido."; setError(msg); toast.error(msg); return; }
     const channel = form.platform;
-    const title = form.title.trim();
-    const buyer = form.buyer.trim();
     // Data montada matematicamente a partir de Dia/Mês/Ano/Hora — sem
     // fallback para a data do servidor: data inválida rejeita o pedido.
     const [y, mo, d] = form.date.split("-").map(Number);
@@ -107,13 +99,6 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
     if (!built.ok) { setError(built.error); toast.error(built.error); return; }
     const lockedReason = lockedDateReason(built.iso);
     if (lockedReason) { setError(lockedReason); toast.error(lockedReason); return; }
-    // Todo o resto é opcional: sem valor informado, o pré-cadastro fica
-    // com zero e é completado depois pela planilha da plataforma.
-    const gross = parseMoney(form.gross);
-    if (Number.isNaN(gross) || (gross ?? 0) < 0) {
-      const msg = "Venda bruta inválida — informe um valor maior ou igual a 0.";
-      setError(msg); toast.error(msg); return;
-    }
     const pkgCount = Number(form.packages || "1");
     if (!Number.isFinite(pkgCount) || pkgCount < 1 || pkgCount > 9 || !Number.isInteger(pkgCount)) {
       const msg = "Informe o número de pacotes (1 a 9).";
@@ -144,7 +129,6 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
       }
       packages.push({ sku: f.sku.trim(), quantity: qty, totalMeters: meters ?? 0, g3Cost: g3 });
     }
-    const document = form.document.replace(/\D/g, "");
     setSaving(true);
     // Não duplicar: se esse número já foi pré-cadastrado nessa plataforma,
     // avisa em vez de criar outra venda com o mesmo número.
@@ -159,14 +143,8 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
       externalId,
       saleDateIso: built.iso,
       packages,
-      title,
-      gross: gross ?? 0,
       invoiceNumber: form.invoice.trim(),
       internalOrderId: form.g3Order.trim(),
-      buyerName: buyer,
-      document,
-      city: form.city.trim(),
-      state: toUF(form.state),
       notes: form.notes.trim(),
     });
     const { error: insertError } = await supabase.from("orders").insert(rows);
@@ -214,22 +192,6 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
           <div className="space-y-1">
             <label className="font-medium">Hora (automática)</label>
             <Input type="time" value={form.time} onChange={(e) => set({ time: e.target.value })} />
-          </div>
-          <div className="col-span-2 space-y-1">
-            <label className="font-medium">Cliente</label>
-            <Input value={form.buyer} onChange={(e) => set({ buyer: e.target.value })} placeholder="Nome do cliente" />
-          </div>
-          <div className="space-y-1">
-            <label className="font-medium">Documento (CPF/CNPJ)</label>
-            <Input value={form.document} onChange={(e) => set({ document: e.target.value })} placeholder="Só números" inputMode="numeric" />
-          </div>
-          <div className="col-span-2 space-y-1">
-            <label className="font-medium">Produto / Título</label>
-            <Input value={form.title} onChange={(e) => set({ title: e.target.value })} placeholder="Nome do produto" />
-          </div>
-          <div className="space-y-1">
-            <label className="font-medium">Venda Bruta (R$)</label>
-            <Input inputMode="decimal" value={form.gross} onChange={(e) => set({ gross: e.target.value })} placeholder="0,00" />
           </div>
           {pkgCount === 1 ? (
             <>
@@ -284,14 +246,6 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
           <div className="space-y-1">
             <label className="font-medium">Nº Pedido G3</label>
             <Input value={form.g3Order} onChange={(e) => set({ g3Order: e.target.value })} placeholder="Pedido G3 (opcional)" />
-          </div>
-          <div className="space-y-1">
-            <label className="font-medium">Cidade</label>
-            <Input value={form.city} onChange={(e) => set({ city: e.target.value })} placeholder="Cidade (opcional)" />
-          </div>
-          <div className="space-y-1">
-            <label className="font-medium">UF</label>
-            <Input value={form.state} onChange={(e) => set({ state: e.target.value })} placeholder="UF (opcional)" maxLength={2} />
           </div>
           <div className="col-span-2 space-y-1">
             <label className="font-medium">Observação</label>
