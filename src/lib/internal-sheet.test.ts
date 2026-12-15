@@ -507,6 +507,26 @@ describe("separador de data e serial do Excel na Hora (FECHAMENTO 2025)", () => 
     // Somas do relatório fecham: 1 inserida + 7 ignoradas = 8 linhas.
     expect(plan.details).toHaveLength(detailed.rows.length);
   });
+  it("complemento só com ID + LANCE/G3/NF-e/Pedido G3 completa a existente, sem apagar dados", () => {
+    const HC = ["ID DA VENDA", "Dia", "Mês", "Ano", "Hora", "SKU", "CLIENTE", "VENDA BRUTA", "LANCE", "TOTAL G3", "NF-E SAIDA", "PEDIDO G3"];
+    const detailed = parseInternalRowsDetailed([HC,
+      ["2000010785773727", "", "", "", "", "", "", 0, 100, 450, "12345", "G3-9"]]);
+    expect(detailed.rows[0]!.separator).toBeUndefined();
+    const existing = [{ order_key: "mercadolivre|2000010785773727|104026|vol1", external_id: "2000010785773727", sku: "104026", channel: "mercadolivre", is_cancelled: false, status: "Concluída", refunds: 0, gross: 500, sale_date: "2026-12-10T10:00:00-03:00" }];
+    const plan = planInternal(detailed.rows, existing);
+    expect(plan.inserts).toHaveLength(0);
+    expect(plan.details[0]).toMatchObject({ category: "complementada" });
+    expect(plan.updates[0]).toMatchObject({ total_meters: 100, g3_cost: 450, invoice_number: "12345", internal_order_id: "G3-9" });
+    expect(plan.updates[0]).not.toHaveProperty("sale_date");
+    expect(plan.updates[0]).not.toHaveProperty("purpose");
+  });
+  it("linha só com nº de venda longo nunca é separador; sem ID continua fora", () => {
+    const detailed = parseInternalRowsDetailed([HS,
+      ["200001062618707", "", "", "", "", "", "", 0],
+      ["", "", "", "", "", "", "", 0]]);
+    expect(detailed.rows).toHaveLength(1);
+    expect(detailed.rows[0]!.separator).toBeUndefined();
+  });
   it("venda de verdade com serial inteiro na Hora assume 00:00 e mantém Dia/Mês/Ano", () => {
     expect(buildDateFromParts(2, "nov", 2025, 45937)).toEqual({ ok: true, iso: "2025-11-02T00:00:00-03:00", hourAssumedMidnight: true });
     expect(buildDateFromParts(2, "nov", 2025, "45841")).toEqual({ ok: true, iso: "2025-11-02T00:00:00-03:00", hourAssumedMidnight: true });

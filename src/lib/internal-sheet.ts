@@ -131,11 +131,20 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
     // 2507036/251008 com serial do Excel na Hora): sem SKU, bruto
     // zero/ausente e sem produto/cliente não é venda — não é rejeitada
     // por data/hora; planInternal a conta como ignorada com motivo.
-    // Complemento compacto com metragem/Pedido G3 e linha com estorno
-    // continuam sendo tratados como venda/complemento de verdade.
+    // Regra do usuário: linha com nº de venda de verdade NUNCA é
+    // separador — só o nº da venda é obrigatório. Complemento manual
+    // (só ID + LANCE/metragem, Custo G3, NF-e ou Pedido G3, sem SKU/
+    // produto/data/bruto) completa a venda existente; ID longo de
+    // plataforma (12+ dígitos) também não é separador. Separador fica
+    // só para a linha sem dado nenhum e ID curto de cabeçalho de data.
+    const hasComplementData = num(at(r, c.meters)) > 0 || num(at(r, c.qty)) > 0
+      || abs(at(r, c.totalG3)) > 0 || abs(at(r, c.unitG3)) > 0
+      || !!str(at(r, c.nf)) || !!str(at(r, c.g3)) || !!str(at(r, c.status))
+      || abs(at(r, c.fee)) > 0 || abs(at(r, c.ship)) > 0 || abs(at(r, c.disc)) > 0
+      || num(at(r, c.bonus)) !== 0 || !!str(at(r, c.doc)) || !!str(at(r, c.city)) || !!str(at(r, c.dest));
     const separator = !str(at(r, c.sku)) && !(num(at(r, c.gross)) > 0)
       && !str(at(r, c.client)) && !str(at(r, c.product)) && !(abs(at(r, c.refund)) > 0)
-      && !(compact && (num(at(r, c.meters)) > 0 || num(at(r, c.qty)) > 0 || str(at(r, c.g3))));
+      && !hasComplementData && !/^\d{12,}$/.test(id);
     let saleDate: string | null = null;
     let hourAssumedMidnight = false;
     let assumedRaw: unknown = null;
@@ -392,7 +401,10 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     // só são tocados por uma linha que os identifique individualmente.
     const cands = [...identity.existing]
       .sort((a, b) => volumeOfOrderKey(a.order_key) - volumeOfOrderKey(b.order_key));
-    let e = cands.find((x) => x.sku === r.sku) ?? (cands.length === 1 || r.compact ? cands[0] : undefined);
+    // Complemento sem SKU (só ID + LANCE/G3/NF-e) casa com a venda
+    // existente pelo nº, mesmo com vários pacotes — completa em ordem
+    // de volume, nunca cria venda duplicada.
+    let e = cands.find((x) => x.sku === r.sku) ?? (cands.length === 1 || r.compact || !r.sku ? cands[0] : undefined);
     // Ano blindado (2024): linha com data de 2024 não cria, não
     // complementa, não cancela e não altera preço — e complemento
     // compacto (sem data) mirando venda existente de 2024 também não
@@ -517,8 +529,11 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       const received: string[] = [];
       if (r.internal_order_id) { add["internal_order_id"] = r.internal_order_id; received.push(`Pedido G3 ${r.internal_order_id}`); }
       if (r.total_meters) { add["total_meters"] = r.total_meters; received.push(`metragem ${r.total_meters} m`); }
+      if (r.invoice_number) { add["invoice_number"] = r.invoice_number; received.push(`NF-e ${r.invoice_number}`); }
+      if (r.g3_cost != null) { add["g3_cost"] = r.g3_cost; received.push(`Total G3 ${fmtBRL(r.g3_cost)}`); }
+      if (r.g3_unit_cost != null) { add["g3_unit_cost"] = r.g3_unit_cost; received.push(`METRO G3 ${fmtBRL(r.g3_unit_cost)}`); }
       if (!received.length) {
-        details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Nada a complementar — sem Pedido G3 nem metragem.", row: r });
+        details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Nada a complementar — sem Pedido G3, metragem, NF-e nem Custo G3.", row: r });
         continue;
       }
       updates.push(add);
@@ -605,7 +620,9 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       if (r.total_meters) received.push(`metragem ${r.total_meters} m`);
       if (r.g3_cost != null) received.push(`Total G3 ${fmtBRL(r.g3_cost)}`);
       if (r.g3_unit_cost != null) received.push(`METRO G3 ${fmtBRL(r.g3_unit_cost)}`);
-      if (r.sale_date) received.push(`data ${r.sale_date.slice(0, 10)}`);
+      // Data assumida (linha de complemento sem data) não sobrescreve a
+      // data real da venda existente.
+      if (r.sale_date && !r.date_assumed_note) received.push(`data ${r.sale_date.slice(0, 10)}`);
       if (r.state) received.push(`região/UF ${r.state}`);
       if (r.city) received.push(`cidade ${r.city}`);
       if (r.purpose) received.push(`finalidade ${r.purpose}`);
@@ -614,9 +631,13 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         continue;
       }
       const isC = e.is_cancelled || r.is_cancelled;
+      // Complemento só grava o que a linha traz: campo vazio/zero da
+      // planilha de complemento não apaga NF-e, Pedido G3, LANCE ou
+      // Custo G3 já gravados na venda existente.
+      const sparseExtra = Object.fromEntries(Object.entries(updateExtra).filter(([, v]) => v !== "" && v !== null && v !== undefined && v !== 0));
       updates.push({
-        order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...updateExtra, is_cancelled: isC,
-        ...(r.sale_date ? { sale_date: r.sale_date } : {}),
+        order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...sparseExtra, is_cancelled: isC,
+        ...(r.sale_date && !r.date_assumed_note ? { sale_date: r.sale_date } : {}),
         ...(r.state ? { state: r.state } : {}),
         ...(r.city ? { city: r.city } : {}),
         status: e.status,
