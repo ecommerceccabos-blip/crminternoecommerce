@@ -327,3 +327,46 @@ describe("cabeçalho novo do Mercado Livre (dez/2025, VENDEAS_DEZ.xlsx)", () => 
     expect(rows[0]).toMatchObject({ bonuses: 33.63, other_fees: 4.56, refunds: 0 });
   });
 });
+
+describe("cupom escondido no Total do Mercado Livre", () => {
+  // Export novo sem coluna de cupom: o Total já vem descontado dele.
+  // Diferença negativa entre Total e componentes = cupom (discounts);
+  // positiva = crédito não mapeado, entra como bônus p/ fechar com o ML.
+  const header = ["N.º de venda", "Data de venda", "Estado", "Unidades", "Receita por produtos (BRL)",
+    "Receita por acréscimo no preço (pago pelo comprador)", "Taxa de parcelamento equivalente ao acréscimo",
+    "Tarifa de venda e impostos (BRL)", "Receita por envio (BRL)", "Tarifas de envio (BRL)",
+    "Descontos e bônus", "Cancelamentos e reembolsos (BRL)", "Total (BRL)", "SKU"];
+  // Bruto 227,46, tarifa -38,67, frete -20,00: sem cupom o Total seria
+  // 168,79. Cupom de 5% = 11,37 escondido → Total 157,42.
+  const row = (id: string, total: number) =>
+    [id, "02/01/2026 10:00", "Entregue", 1, 227.46, "", "", -38.67, "", -20, "", "", total, "104095"];
+  it("cupom de 5% escondido no Total vira discounts", () => {
+    const rows = parseMercadoLivreRows([header, row("2000010000000001", 157.42)]);
+    expect(rows[0]).toMatchObject({ gross: 227.46, discounts: 11.37, bonuses: 0 });
+  });
+  it("linha que fecha exata e tolerância de centavos: discounts 0", () => {
+    const rows = parseMercadoLivreRows([header,
+      row("2000010000000002", 168.79), row("2000010000000003", 168.78), row("2000010000000004", 168.77)]);
+    expect(rows.map((r) => r.discounts)).toEqual([0, 0, 0]);
+    expect(rows.map((r) => r.bonuses)).toEqual([0, 0, 0]);
+  });
+  it("diferença positiva fecha com o Total como bônus, sem desconto negativo", () => {
+    const rows = parseMercadoLivreRows([header, row("2000010000000005", 173.79)]);
+    expect(rows[0]).toMatchObject({ discounts: 0, bonuses: 5 });
+  });
+  it("cupom em coluna própria não duplica; resíduo soma ao da coluna", () => {
+    const h = [...header.slice(0, 12), "Cupom de desconto", ...header.slice(12)];
+    const withCoupon = (id: string, coupon: number, total: number) =>
+      [id, "02/01/2026 10:00", "Entregue", 1, 227.46, "", "", -38.67, "", -20, "", "", coupon, total, "104095"];
+    const rows = parseMercadoLivreRows([h,
+      withCoupon("2000010000000006", -11.37, 157.42),
+      withCoupon("2000010000000007", -5, 157.42)]);
+    expect(rows.map((r) => r.discounts)).toEqual([11.37, 11.37]);
+  });
+  it("sem coluna Total nem cupom: discounts fora da linha (não apaga gravado)", () => {
+    const h = header.filter((x) => x !== "Total (BRL)");
+    const rows = parseMercadoLivreRows([h,
+      ["2000010000000008", "02/01/2026 10:00", "Entregue", 1, 227.46, "", "", -38.67, "", -20, "", "", "104095"]]);
+    expect(rows[0]!.discounts).toBeUndefined();
+  });
+});

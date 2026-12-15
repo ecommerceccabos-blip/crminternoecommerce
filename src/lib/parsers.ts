@@ -430,6 +430,10 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
     installmentFee: ix("Taxa de parcelamento", "first", true),
     diff: ix("Custo por diferenças nas medidas", "first", true),
     bonus: ix(["Descontos e bônus", "Bônus"]), cancel: ix(["Cancelamentos e reembolsos (BRL)", "Cancelamentos e reembolsos"]),
+    // Cupom pode vir em coluna própria (formato 2026) ou escondido na
+    // aritmética do "Total (BRL)" (export novo dez/2025, sem coluna).
+    coupon: ix(["Cupom de desconto (BRL)", "Cupom de desconto", "Desconto por cupom (BRL)", "Desconto por cupom", "Cupons de desconto (BRL)", "Cupons de desconto", "Cupom (BRL)", "Cupom"]),
+    total: ix(["Total (BRL)", "Total a receber (BRL)", "Total"]),
     ads: ix(["Venda por publicidade", "Publicidade"]),
     sku: ix("SKU"), title: ix(["Título do anúncio", "Título", "Produto"]),
     buyer: ix(["Comprador", "Dados pessoais ou da empresa"]), cpf: ix(["CPF", "CNPJ"]),
@@ -465,13 +469,39 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
     // Frete: custo dele = -(Receita por envio + Tarifas de envio); o
     // excedente (cliente pagou mais que o frete) entra como bônus.
     const ship = mercadoLivreShipping(at(r, c.shipRevenue), at(r, c.ship));
+    // Cupom escondido no Total: no export novo o cupom não tem coluna,
+    // mas o "Total (BRL)" já vem descontado dele. Reconcilia o Total
+    // com os componentes mapeados (sinais da planilha): diferença
+    // negativa além de 2 centavos é cupom → discounts. Diferença
+    // positiva é crédito não mapeado: entra como bônus para fechar
+    // com o Total do ML (o dinheiro que ele de fato recebeu), nunca
+    // como desconto negativo. Cupom de coluna própria já entra no
+    // esperado (negativo), então o resíduo não duplica. Sem coluna
+    // Total nem cupom, discounts fica fora da linha (comportamento
+    // atual intacto, sem apagar cupom gravado pela planilha interna).
+    // Cancelada sem valor na coluna de cancelamentos tem estorno
+    // presumido (= bruto): não reconcilia, para não inventar cupom.
+    const couponMapped = abs(at(r, c.coupon));
+    let discounts: number | undefined = c.coupon >= 0 ? couponMapped : undefined;
+    let totalBonus = 0;
+    const totalRaw = at(r, c.total);
+    if (c.total >= 0 && str(totalRaw) !== "" && !(cancelled && cancelVal === 0)) {
+      const expected = round2(gross + num(at(r, c.surcharge)) + num(at(r, c.installmentFee)) +
+        num(at(r, c.fee)) + num(at(r, c.shipRevenue)) + num(at(r, c.ship)) +
+        num(at(r, c.bonus)) + cancelVal + num(at(r, c.diff)) - couponMapped);
+      const diff = round2(num(totalRaw) - expected);
+      if (diff < -0.02) discounts = round2(couponMapped - diff);
+      else if (diff > 0.02) { discounts = couponMapped; totalBonus = diff; }
+      else discounts = couponMapped;
+    }
     const row: PlatformOrderInput = {
       order_key: orderKeyWithVolume("mercadolivre", id, sku, vol), channel: "mercadolivre", external_id: id,
       sale_date: saleDate ?? "", status: status || desc, is_cancelled: cancelled,
       sku, title: str(at(r, c.title)), quantity: num(at(r, c.units)) || 1, gross,
       platform_fees: abs(at(r, c.fee)), shipping_fees: ship.shipping_fees, reverse_shipping: 0,
       other_fees: round2(abs(at(r, c.diff)) + abs(at(r, c.installmentFee))),
-      bonuses: round2(num(at(r, c.bonus)) + ship.shipping_excess + cancelIncome + Math.max(0, num(at(r, c.surcharge)))), refunds,
+      bonuses: round2(num(at(r, c.bonus)) + ship.shipping_excess + cancelIncome + Math.max(0, num(at(r, c.surcharge))) + totalBonus), refunds,
+      ...(discounts !== undefined ? { discounts } : {}),
       is_ad_sale: /^sim/i.test(str(at(r, c.ads))), buyer_name: str(at(r, c.buyer)),
       document, doc_type: docType(document), city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))),
       cep: str(at(r, c.cep)).replace(/\D/g, ""),
@@ -583,6 +613,7 @@ export type PlaceholderRow = {
   order_key: string; channel?: string; external_id?: string; sku?: string;
   title?: string; buyer_name?: string; awaiting?: boolean;
   is_cancelled: boolean; status: string; gross: number; refunds: number;
+  discounts?: number | null;
   sale_date?: string | null;
   total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null;
   invoice_number?: string | null; internal_order_id?: string | null; notes?: string | null;
@@ -590,6 +621,7 @@ export type PlaceholderRow = {
 
 type ExistingRow = {
   is_cancelled: boolean; status: string; gross: number; refunds: number;
+  discounts?: number | null;
   sale_date?: string | null; title?: string; buyer_name?: string; sku?: string;
   total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null;
   invoice_number?: string | null; internal_order_id?: string | null; notes?: string | null;
@@ -710,7 +742,8 @@ export function planSync(
           plan.cancelled++;
           plan.toWrite.push(written);
           plan.details.push({ ...base, category: "cancelamento", reason: `Pré-cadastro manual atualizado — status "${ph.status || "Concluída"}" → "Cancelado"; estorno ${fmtBRL(Number(o.refunds) || 0)}.` });
-        } else if (!isAwaiting(ph, true) && ph.status === o.status && Number(ph.gross) === Number(o.gross) && Number(ph.refunds) === Number(o.refunds)) {
+        } else if (!isAwaiting(ph, true) && ph.status === o.status && Number(ph.gross) === Number(o.gross) && Number(ph.refunds) === Number(o.refunds) &&
+          (o.discounts === undefined || Number(ph.discounts ?? 0) === Number(o.discounts))) {
           plan.skipped++;
           plan.details.push({ ...base, category: "ignorada", reason: "Já importada, sem mudança." });
         } else {
@@ -742,6 +775,9 @@ export function planSync(
     if (e.status !== o.status) changes.push(`Status "${e.status || "—"}" → "${o.status || "—"}"`);
     if (Number(e.gross) !== Number(o.gross)) changes.push(`Bruto ${fmtBRL(Number(e.gross))} → ${fmtBRL(Number(o.gross))}`);
     if (Number(e.refunds) !== Number(o.refunds)) changes.push(`Estorno ${fmtBRL(Number(e.refunds))} → ${fmtBRL(Number(o.refunds))}`);
+    // Cupom só compara quando a planilha traz Total/cupom (discounts
+    // definido); sem isso, re-subida não apaga cupom já gravado.
+    if (o.discounts !== undefined && Number(e.discounts ?? 0) !== Number(o.discounts)) changes.push(`Cupom ${fmtBRL(Number(e.discounts ?? 0))} → ${fmtBRL(Number(o.discounts))}`);
     if (changes.length) {
       plan.updated++;
       plan.toWrite.push(clean);
