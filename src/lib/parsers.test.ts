@@ -251,3 +251,37 @@ describe("parseDate — só o nº da venda é obrigatório", () => {
     expect(detailed.rows[0]!.date_assumed_note).toContain("Data assumida do ano da planilha (2025)");
   });
 });
+
+import { mercadoLivreShipping, parseMercadoLivreRows } from "./parsers";
+
+describe("frete Mercado Livre — Receita por envio abate Tarifas de envio", () => {
+  it("exemplo real venda 2000010797153337: receita 15,99 e tarifas -34,75 dão custo 18,76", () => {
+    expect(mercadoLivreShipping(15.99, -34.75)).toEqual({ shipping_fees: 18.76, shipping_excess: 0 });
+  });
+  it("cliente não paga nada: receita 0/vazia e tarifas com o valor real pago", () => {
+    expect(mercadoLivreShipping(0, -18.76)).toEqual({ shipping_fees: 18.76, shipping_excess: 0 });
+    expect(mercadoLivreShipping("", -18.76)).toEqual({ shipping_fees: 18.76, shipping_excess: 0 });
+    expect(mercadoLivreShipping(undefined, -18.76)).toEqual({ shipping_fees: 18.76, shipping_excess: 0 });
+  });
+  it("cliente pagou mais que o frete: custo 0 e excedente vira receita (bônus)", () => {
+    expect(mercadoLivreShipping(40, -34.75)).toEqual({ shipping_fees: 0, shipping_excess: 5.25 });
+    expect(mercadoLivreShipping(34.75, -34.75)).toEqual({ shipping_fees: 0, shipping_excess: 0 });
+  });
+  it("planilha ML: shipping_fees é o custo dele, sem dupla contagem em bonuses", () => {
+    const header = ["N.º de venda", "Data de venda", "Estado", "Unidades", "Receita por produtos (BRL)",
+      "Receita por envio (BRL)", "Tarifa de venda e impostos (BRL)", "Tarifas de envio (BRL)",
+      "Descontos e bônus", "SKU"];
+    const rows = parseMercadoLivreRows([[], [], [], [], [], header,
+      // Exemplo real: produto 139,00, tarifa -25,02, envio receita 15,99 / tarifas -34,75.
+      ["2000010797153337", "02/11/2026 18:13", "Concluída", 1, 139, 15.99, -25.02, -34.75, 0, "A"],
+      // Cliente não pagou frete: receita vazia, tarifas = valor real pago.
+      ["2000010797153338", "02/11/2026 18:13", "Concluída", 1, 139, "", -25.02, -18.76, 0, "A"],
+      // Excedente de frete soma ao bônus da planilha.
+      ["2000010797153339", "02/11/2026 18:13", "Concluída", 1, 139, 40, -25.02, -34.75, 2, "A"]]);
+    expect(rows[0]).toMatchObject({ gross: 139, platform_fees: 25.02, shipping_fees: 18.76, bonuses: 0 });
+    // Total a receber confere com o ML: 139,00 - 25,02 - 18,76 = 95,22.
+    expect(rows[0]!.gross - rows[0]!.platform_fees - rows[0]!.shipping_fees + rows[0]!.bonuses).toBeCloseTo(95.22, 2);
+    expect(rows[1]).toMatchObject({ shipping_fees: 18.76, bonuses: 0 });
+    expect(rows[2]).toMatchObject({ shipping_fees: 0, bonuses: 7.25 });
+  });
+});

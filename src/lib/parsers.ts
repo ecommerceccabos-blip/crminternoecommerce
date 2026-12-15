@@ -28,6 +28,22 @@ export function num(v: unknown): number {
 }
 const str = (v: unknown) => (v == null ? "" : String(v).trim());
 const abs = (v: unknown) => Math.abs(num(v));
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Custo de envio do vendedor na planilha do Mercado Livre.
+ *  A planilha traz duas colunas: "Receita por envio (BRL)" é o extra que
+ *  o CLIENTE paga pelo frete (positivo) e "Tarifas de envio (BRL)" é o
+ *  frete real cobrado (negativo). O custo que o vendedor paga é
+ *  -(receita + tarifas) — ex.: receita 15,99 e tarifas -34,75 dão custo
+ *  18,76. Cliente que não paga nada: receita 0/vazia e tarifas com o
+ *  valor real pago, e a mesma fórmula dá o custo certo.
+ *  Se o cliente pagou mais que o frete (receita + tarifas > 0), o custo
+ *  é 0 e o excedente é receita do vendedor: vai para bonuses. A receita
+ *  que só abate o frete NÃO entra em bonuses (sem dupla contagem). */
+export function mercadoLivreShipping(receitaPorEnvio: unknown, tarifasDeEnvio: unknown): { shipping_fees: number; shipping_excess: number } {
+  const net = round2(num(receitaPorEnvio) + num(tarifasDeEnvio));
+  return { shipping_fees: net < 0 ? -net : 0, shipping_excess: net > 0 ? net : 0 };
+}
 
 export function isCancelledStatus(...texts: string[]) {
   return texts.some((t) => CANCEL_RE.test(t));
@@ -379,7 +395,8 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
   const c = {
     id: ix("N.º de venda"), date: ix("Data de venda"), state: ix("Estado"), desc: ix("Descrição do status"),
     units: ix("Unidades"), gross: ix("Receita por produtos (BRL)"), fee: ix("Tarifa de venda e impostos (BRL)"),
-    ship: ix("Tarifas de envio (BRL)"), diff: ix("Custo por diferenças nas medidas", "first", true),
+    ship: ix("Tarifas de envio (BRL)"), shipRevenue: ix("Receita por envio (BRL)"),
+    diff: ix("Custo por diferenças nas medidas", "first", true),
     bonus: ix("Descontos e bônus"), cancel: ix("Cancelamentos e reembolsos (BRL)"), ads: ix("Venda por publicidade"),
     sku: ix("SKU"), title: ix("Título do anúncio"), buyer: ix("Comprador"), cpf: ix("CPF"),
     doc: ix("Tipo e número do documento"), city: ix("Cidade"), uf: ix("Estado", "last"), cep: ix("CEP"),
@@ -406,12 +423,15 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
     const volBase = `mercadolivre|${id}|${sku}`;
     const vol = (volCounts.get(volBase) ?? 0) + 1;
     volCounts.set(volBase, vol);
+    // Frete: custo dele = -(Receita por envio + Tarifas de envio); o
+    // excedente (cliente pagou mais que o frete) entra como bônus.
+    const ship = mercadoLivreShipping(at(r, c.shipRevenue), at(r, c.ship));
     const row: PlatformOrderInput = {
       order_key: orderKeyWithVolume("mercadolivre", id, sku, vol), channel: "mercadolivre", external_id: id,
       sale_date: saleDate ?? "", status: status || desc, is_cancelled: cancelled,
       sku, title: str(at(r, c.title)), quantity: num(at(r, c.units)) || 1, gross,
-      platform_fees: abs(at(r, c.fee)), shipping_fees: abs(at(r, c.ship)), reverse_shipping: 0,
-      other_fees: abs(at(r, c.diff)), bonuses: num(at(r, c.bonus)), refunds,
+      platform_fees: abs(at(r, c.fee)), shipping_fees: ship.shipping_fees, reverse_shipping: 0,
+      other_fees: abs(at(r, c.diff)), bonuses: round2(num(at(r, c.bonus)) + ship.shipping_excess), refunds,
       is_ad_sale: /^sim/i.test(str(at(r, c.ads))), buyer_name: str(at(r, c.buyer)),
       document, doc_type: docType(document), city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))),
       cep: str(at(r, c.cep)).replace(/\D/g, ""),
