@@ -192,6 +192,10 @@ export type ConsolidatedSale = {
   skuLabel: string; titleLabel: string;
   totalMeters: number; quantity: number;
   gross: number; platformFees: number; discounts: number; shippingFees: number;
+  /** other_fees somado: custo por diferenças de medidas (ML) / desconto do vendedor (Shopee). */
+  otherFees: number;
+  /** reverse_shipping somado: taxa de envio reversa (Shopee). */
+  reverseShipping: number;
   bonuses: number; refunds: number; netSale: number; totalG3: number; profit: number;
   /** METRO G3 consolidado: média ponderada totalG3/totalMeters quando há metragem e custo; senão o do primeiro pacote. */
   meterCost: number | null;
@@ -228,6 +232,8 @@ export function consolidateSale(packages: Order[], costs: CostMap): Consolidated
     platformFees: sum((o) => Number(o.platform_fees) || 0),
     discounts: sum((o) => Number(o.discounts ?? 0) || 0),
     shippingFees: sum((o) => Number(o.shipping_fees) || 0),
+    otherFees: sum((o) => Number(o.other_fees) || 0),
+    reverseShipping: sum((o) => Number(o.reverse_shipping) || 0),
     bonuses: sum((o) => Number(o.bonuses) || 0),
     refunds: sum((o) => Number(o.refunds) || 0),
     netSale: sum((o) => lineNetSale(o)),

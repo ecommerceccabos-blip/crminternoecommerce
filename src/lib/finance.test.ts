@@ -223,12 +223,23 @@ describe("pacotes múltiplos do mesmo SKU (índice de volume na order_key)", () 
     expect(sale!.packageCount).toBe(2);
     expect(sale!.gross).toBe(150);
     expect(sale!.platformFees).toBe(15);
+    expect(sale!.otherFees).toBe(0);
+    expect(sale!.reverseShipping).toBe(0);
     expect(sale!.quantity).toBe(3);
     expect(sale!.totalMeters).toBe(150);
     expect(sale!.totalG3).toBe(90);
     expect(sale!.meterCost).toBeCloseTo(0.6);
     expect(sale!.skuLabel).toBe("A");
     expect(sale!.representative.order_key).toBe("mercadolivre|10|A|vol1");
+  });
+  it("venda consolidada soma outras taxas e envio reverso (união ML/Shopee)", () => {
+    const pkgs = [
+      o({ external_id: "13", order_key: "shopee|13|A|vol1", channel: "shopee", import_position: 1, gross: 200, other_fees: 5, reverse_shipping: 12 }),
+      o({ external_id: "13", order_key: "shopee|13|B|vol1", channel: "shopee", import_position: 2, sku: "B", gross: 0, other_fees: 0, reverse_shipping: 0 }),
+    ];
+    const [sale] = consolidateSales(pkgs, {});
+    expect(sale!.otherFees).toBe(5);
+    expect(sale!.reverseShipping).toBe(12);
   });
   it("venda consolidada com SKUs diferentes resume como 'primeiro +N'", () => {
     const pkgs = [

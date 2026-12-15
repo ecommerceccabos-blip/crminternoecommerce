@@ -107,11 +107,16 @@ function Pedidos() {
       <div className="overflow-x-auto rounded-md border bg-card">
         <table className="tabular w-full text-sm">
           <thead className="bg-muted text-left text-xs text-muted-foreground">
-            <tr>{["NF-e", "PEDIDO", "ID DA VENDA", "DATA", "DIA DA SEMANA", "PLATAFORMA", "CLIENTE", "DOCUMENTO", "REGIÃO", "SKU", "LANCE", "VENDA BRUTA", "TARIFA PLATAFORMA", "CUPONS", "CUSTOS ENVIO", "BÔNUS", "VENDA LÍQUIDA", "METRO G3", "TOTAL G3", "GORDURA", "ORIGEM DA VENDA", "PRODUTO", "CIDADE", "UF", "STATUS DO PEDIDO", "NF-e Devolução", "ESTORNO", "Estoque", "Recompra", "Qtd"].map((h) => <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>)}</tr>
+            <tr>{["NF-e", "PEDIDO", "ID DA VENDA", "DATA", "DIA DA SEMANA", "PLATAFORMA", "CLIENTE", "DOCUMENTO", "REGIÃO", "SKU", "LANCE", "VENDA BRUTA", "TARIFA PLATAFORMA", "CUPONS", "CUSTOS ENVIO", "ENVIO REVERSO", "OUTRAS TAXAS", "BÔNUS", "VENDA LÍQUIDA", "METRO G3", "TOTAL G3", "GORDURA", "ORIGEM DA VENDA", "PRODUTO", "CIDADE", "UF", "CEP", "STATUS DO PEDIDO", "NF-e Devolução", "ESTORNO", "Estoque", "Recompra", "Qtd"].map((h) => <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody>
             {grouped.map((g) => {
               const o = g.representative;
+              // União ML + Shopee: campo que a plataforma não traz fica
+              // em branco (nunca R$ 0,00 inventado). Valor presente na
+              // linha (ex.: cupom da planilha interna) sempre aparece.
+              const money = (v: number, applies = true) => (applies && v !== 0 ? fmtBRL(v) : "");
+              const isShopee = g.channel === "shopee";
               return (
                 <tr key={g.key} onClick={() => openSale(g)} className="cursor-pointer border-t hover:bg-muted/60">
                   <td className="px-2 font-mono text-xs">{o.invoice_number}</td>
@@ -121,7 +126,7 @@ function Pedidos() {
                   <td className="whitespace-nowrap px-2 py-1.5">{fmtDate(o.sale_date)}</td>
                   {/* Só o dia da semana, calculado da data — sem selo de fim de semana nem de feriado. */}
                   <td className="whitespace-nowrap px-2 py-1.5">{getWeekdayLabel(o.sale_date)}</td>
-                  <td className="px-2">{CHANNEL_LABEL[o.channel]}</td>
+                  <td className="px-2">{o.channel === "manual" ? "" : CHANNEL_LABEL[o.channel] ?? o.channel}</td>
                   <td className="max-w-40 truncate px-2" title={o.buyer_name}>{o.buyer_name}</td>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{o.document}{o.doc_type ? ` (${o.doc_type})` : ""}</td>
                   <td className="px-2">{o.state}</td>
@@ -129,20 +134,23 @@ function Pedidos() {
                   <td className="px-2 text-right">{g.totalMeters || ""}</td>
                   <td className="whitespace-nowrap px-2 text-right">{fmtBRL(g.gross)}</td>
                   <td className="whitespace-nowrap px-2 text-right">{fmtBRL(g.platformFees)}</td>
-                  <td className="whitespace-nowrap px-2 text-right">{fmtBRL(g.discounts)}</td>
-                  <td className="whitespace-nowrap px-2 text-right">{fmtBRL(g.shippingFees)}</td>
-                  <td className="whitespace-nowrap px-2 text-right">{fmtBRL(g.bonuses)}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{money(g.discounts)}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{money(g.shippingFees, !isShopee || g.shippingFees !== 0)}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{money(g.reverseShipping, isShopee || g.reverseShipping !== 0)}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{money(g.otherFees)}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{money(g.bonuses, !isShopee || g.bonuses !== 0)}</td>
                   <td className="whitespace-nowrap px-2 text-right">{fmtBRL(g.netSale)}</td>
                   <td className="whitespace-nowrap px-2 text-right">{g.meterCost != null ? fmtBRL(g.meterCost) : ""}</td>
                   <td className="whitespace-nowrap px-2 text-right">{g.totalG3 > 0 ? fmtBRL(g.totalG3) : ""}</td>
                   <td className={`whitespace-nowrap px-2 text-right ${g.profit < 0 ? "text-destructive" : ""}`}>{fmtBRL(g.profit)}</td>
-                  <td className="px-2">{o.is_ad_sale ? "Publicidade" : "Orgânico"}</td>
+                  <td className="px-2">{o.is_ad_sale ? "Publicidade" : g.channel === "mercadolivre" ? "Orgânico" : ""}</td>
                   <td className="max-w-64 truncate px-2" title={g.titleLabel}>{g.titleLabel}</td>
                   <td className="max-w-32 truncate px-2" title={o.city}>{o.city}</td>
                   <td className="px-2">{o.state}</td>
+                  <td className="whitespace-nowrap px-2 font-mono text-xs">{o.cep}</td>
                   <td className={`max-w-36 truncate px-2 ${g.isCancelled ? "text-destructive" : ""}`} title={g.status}>{g.status}</td>
                   <td className="px-2 font-mono text-xs">{g.cancelInvoiceNumber}</td>
-                  <td className="whitespace-nowrap px-2 text-right">{fmtBRL(g.refunds)}</td>
+                  <td className="whitespace-nowrap px-2 text-right">{money(g.refunds)}</td>
                   <td className="px-2">{o.stock_source === "full" ? "Full" : "Ccabos"}</td>
                   <td className="px-2">{o.is_repeat_customer ? "Sim" : ""}</td>
                   <td className="px-2 text-right">{g.quantity}</td>
