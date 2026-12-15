@@ -458,27 +458,32 @@ function Importar() {
       if (!rows.length && !rejected.length) throw new Error("Nenhuma venda encontrada. Confira se a planilha é do canal correto.");
       if (rejected.length) toast.warning(`${rejected.length} linha(s) rejeitada(s) por data ausente, sem ano ou inválida — clique em Rejeitadas no relatório para ver cada uma.`);
       const keys = [...new Set(rows.map((r) => r.order_key))];
-      const existing = new Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number; sale_date?: string | null }>();
+      const existing = new Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number; sale_date?: string | null; title?: string; buyer_name?: string; sku?: string; total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null; invoice_number?: string | null; internal_order_id?: string | null; notes?: string | null }>();
       for (let i = 0; i < keys.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,is_cancelled,status,gross,refunds,sale_date").in("order_key", keys.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,is_cancelled,status,gross,refunds,sale_date,title,buyer_name,sku,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes").in("order_key", keys.slice(i, i + 200));
         if (error) throw error;
         for (const d of data) existing.set(d.order_key, d);
       }
-      // Pré-cadastros manuais (só o número do pedido, sem título e sem
-      // valor) para as vendas desta planilha: a planilha completa os
-      // atualiza no lugar, em vez de duplicar a venda. A chave é
-      // `canal|nº da venda`; a lista fica na ordem dos volumes.
+      // Pré-cadastros manuais aguardando a plataforma (título e
+      // cliente vazios — com preço/Custo G3 preenchidos ou não, e em
+      // qualquer canal, inclusive Balcão/WhatsApp): a planilha
+      // completa os atualiza no lugar pelo nº da venda, em vez de
+      // duplicar. Linhas já preenchidas a partir de um pré-cadastro
+      // (order_key de outro canal) também entram, para a
+      // reimportação atualizar a mesma linha. A chave é o nº da
+      // venda; a lista fica na ordem dos volumes.
       const saleIds = [...new Set(rows.map((r) => r.external_id))];
       const placeholders = new Map<string, PlaceholderRow[]>();
       for (let i = 0; i < saleIds.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,channel,external_id,sku,title,gross,is_cancelled,status,refunds,sale_date").in("external_id", saleIds.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,channel,external_id,sku,title,buyer_name,gross,is_cancelled,status,refunds,sale_date,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes").in("external_id", saleIds.slice(i, i + 200));
         if (error) throw error;
         for (const d of data) {
-          if (Number(d.gross) === 0 && !d.title) {
-            const key = `${d.channel}|${d.external_id}`;
-            const list = placeholders.get(key) ?? [];
-            list.push(d);
-            placeholders.set(key, list);
+          const awaiting = !d.title && !d.buyer_name;
+          const filledFromManual = d.order_key.split("|")[0] !== d.channel;
+          if (awaiting || filledFromManual) {
+            const list = placeholders.get(d.external_id) ?? [];
+            list.push({ ...d, awaiting });
+            placeholders.set(d.external_id, list);
           }
         }
       }

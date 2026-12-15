@@ -106,6 +106,81 @@ describe("planSync — pré-cadastro manual", () => {
     expect(plan.toWrite.map((r) => r.order_key)).toEqual(["mercadolivre|900|C|vol1"]);
   });
 
+  it("manual em Balcão/WhatsApp (canal manual): planilha ML encontra pelo nº e preenche no lugar", () => {
+    const plan = planSync(
+      [incomingRow("mercadolivre|900|A|vol1", "900", 120, "A")],
+      new Map(),
+      new Map([["900", [
+        { order_key: "manual|900|A|vol1", channel: "manual", external_id: "900", sku: "A", title: "", buyer_name: "", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+      ]]]),
+    );
+    expect(plan.created).toBe(0);
+    expect(plan.updated).toBe(1);
+    // Mesma order_key do manual (atualiza no lugar, sem duplicar);
+    // o campo channel passa a ser o da plataforma.
+    expect(plan.toWrite[0]).toMatchObject({ order_key: "manual|900|A|vol1", channel: "mercadolivre", gross: 120, title: "Cabo", buyer_name: "Flavio" });
+  });
+
+  it("manual com preço preenchido e mesmo status/bruto da planilha ainda recebe os campos vazios", () => {
+    // Causa do relato: número + pacote + preço no manual; a planilha
+    // ML tem o mesmo bruto e status, e caía em "sem mudança".
+    const plan = planSync(
+      [incomingRow("mercadolivre|900|A|vol1", "900", 120, "A")],
+      new Map([["mercadolivre|900|A|vol1", { is_cancelled: false, status: "Concluída", gross: 120, refunds: 0, title: "", buyer_name: "", sku: "A" }]]),
+    );
+    expect(plan.skipped).toBe(0);
+    expect(plan.updated).toBe(1);
+    expect(plan.toWrite[0]).toMatchObject({ order_key: "mercadolivre|900|A|vol1", title: "Cabo", buyer_name: "Flavio", gross: 120 });
+  });
+
+  it("SKU manual divergente do SKU da planilha preenche o pacote vazio, sem criar pacote novo", () => {
+    const plan = planSync(
+      [incomingRow("mercadolivre|900|B|vol1", "900", 120, "B")],
+      new Map(),
+      new Map([["900", [
+        { order_key: "mercadolivre|900|X|vol1", channel: "mercadolivre", external_id: "900", sku: "X", title: "", buyer_name: "", is_cancelled: false, status: "Concluída", gross: 120, refunds: 0 },
+      ]]]),
+    );
+    expect(plan.created).toBe(0);
+    expect(plan.updated).toBe(1);
+    expect(plan.toWrite[0]).toMatchObject({ order_key: "mercadolivre|900|X|vol1", sku: "B", title: "Cabo" });
+  });
+
+  it("multi-SKU: pacote do mesmo SKU tem prioridade sobre o fallback de SKU divergente", () => {
+    const plan = planSync(
+      [
+        incomingRow("mercadolivre|900|B|vol1", "900", 80, "B"),
+        incomingRow("mercadolivre|900|C|vol1", "900", 70, "C"),
+      ],
+      new Map(),
+      new Map([["900", [
+        { order_key: "mercadolivre|900|A|vol1", channel: "mercadolivre", external_id: "900", sku: "A", title: "", buyer_name: "", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+        { order_key: "mercadolivre|900|B|vol2", channel: "mercadolivre", external_id: "900", sku: "B", title: "", buyer_name: "", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+      ]]]),
+    );
+    expect(plan.created).toBe(0);
+    expect(plan.updated).toBe(2);
+    expect(plan.toWrite.map((r) => [r.order_key, r.sku])).toEqual([
+      ["mercadolivre|900|B|vol2", "B"],
+      ["mercadolivre|900|A|vol1", "C"],
+    ]);
+  });
+
+  it("campos internos do manual (LANCE, Custo G3, NF-e, Pedido G3, observação) não são apagados", () => {
+    const plan = planSync(
+      [incomingRow("mercadolivre|900|A|vol1", "900", 120, "A")],
+      new Map(),
+      new Map([["900", [
+        { order_key: "manual|900|A|vol1", channel: "manual", external_id: "900", sku: "A", title: "", buyer_name: "", is_cancelled: false, status: "Concluída", gross: 120, refunds: 0, total_meters: 50, g3_cost: 65, invoice_number: "123", internal_order_id: "G3-9", notes: "conferir" },
+      ]]]),
+    );
+    expect(plan.updated).toBe(1);
+    expect(plan.toWrite[0]).toMatchObject({
+      order_key: "manual|900|A|vol1", title: "Cabo", buyer_name: "Flavio",
+      total_meters: 50, g3_cost: 65, invoice_number: "123", internal_order_id: "G3-9", notes: "conferir",
+    });
+  });
+
   it("sem pré-cadastro, a venda é criada normalmente", () => {
     const plan = planSync(
       [incomingRow("mercadolivre|2000006446316969|A|vol1", "2000006446316969")],

@@ -509,14 +509,40 @@ export type SyncPlan = {
  *  pacotes distintos do mesmo pedido/SKU não colidem e nenhum é descartado.
  *  Cada linha dedupada cai em exatamente UMA categoria, com o motivo em
  *  português claro, para o relatório clicável de importação. */
-/** Pré-cadastro manual de uma venda (só o número do pedido, com ou sem
- *  pacotes), aguardando a planilha completa da plataforma. A chave é
- *  `canal|nº da venda` e a lista vem na ordem dos volumes (vol1, vol2…). */
-export type PlaceholderRow = { order_key: string; sku?: string; is_cancelled: boolean; status: string; gross: number; refunds: number; sale_date?: string | null };
+/** Pré-cadastro manual de uma venda (número do pedido e pacotes,
+ *  com ou sem preço/SKU), aguardando a planilha completa da
+ *  plataforma. A chave do mapa é o nº da venda (a antiga
+ *  `canal|nº da venda` também é aceita): o cadastro pode ter sido
+ *  feito como Balcão/WhatsApp (`manual`) ou em outro canal, e a
+ *  planilha da plataforma encontra pelo número mesmo assim.
+ *  `awaiting` = título e cliente ainda vazios (aguardando a
+ *  plataforma), tenha preço/Custo G3 preenchidos ou não. Linhas já
+ *  preenchidas a partir de um pré-cadastro (order_key de outro
+ *  canal) também vêm aqui, para reimportação atualizar no lugar. */
+export type PlaceholderRow = {
+  order_key: string; channel?: string; external_id?: string; sku?: string;
+  title?: string; buyer_name?: string; awaiting?: boolean;
+  is_cancelled: boolean; status: string; gross: number; refunds: number;
+  sale_date?: string | null;
+  total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null;
+  invoice_number?: string | null; internal_order_id?: string | null; notes?: string | null;
+};
+
+type ExistingRow = {
+  is_cancelled: boolean; status: string; gross: number; refunds: number;
+  sale_date?: string | null; title?: string; buyer_name?: string; sku?: string;
+  total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null;
+  invoice_number?: string | null; internal_order_id?: string | null; notes?: string | null;
+};
+
+// Sem título/cliente informados (chamador antigo), não presume
+// aguardando; quem busca no banco sempre informa os dois campos.
+const isAwaiting = (r: { title?: string; buyer_name?: string; awaiting?: boolean }, fallback = false) =>
+  r.awaiting ?? (r.title === undefined && r.buyer_name === undefined ? fallback : !r.title && !r.buyer_name);
 
 export function planSync(
   incoming: PlatformOrderInput[],
-  existing: Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number; sale_date?: string | null }>,
+  existing: Map<string, ExistingRow>,
   placeholders?: Map<string, PlaceholderRow[]>,
 ): SyncPlan {
   const plan: SyncPlan = { toWrite: [], created: 0, cancelled: 0, updated: 0, skipped: 0, details: [], duplicates: 0, dedupedTotal: 0 };
@@ -524,6 +550,12 @@ export function planSync(
   // Pré-cadastros já consumidos nesta importação (por order_key): o
   // casamento é pelo SKU do pacote, não pela ordem das linhas.
   const usedPlaceholders = new Set<string>();
+  // Linhas da planilha por venda: decide o fallback de SKU divergente
+  // (só preenche pacote vazio quando as linhas restantes cabem nos
+  // pacotes aguardando; SKU novo além disso é pacote adicional).
+  const incomingBySale = new Map<string, number>();
+  for (const o of incoming) incomingBySale.set(o.external_id, (incomingBySale.get(o.external_id) ?? 0) + 1);
+  const seenBySale = new Map<string, number>();
   for (const o of incoming) {
     const assumedSuffix = o.date_assumed_note ? ` ${o.date_assumed_note}.` : "";
     const { date_assumed_note: _note, ...clean } = o;
@@ -539,6 +571,7 @@ export function planSync(
     }
     seen.add(o.order_key);
     plan.dedupedTotal++;
+    seenBySale.set(o.external_id, (seenBySale.get(o.external_id) ?? 0) + 1);
     const e = existing.get(o.order_key);
     // Ano blindado (2024): linha de 2024 não cria, não atualiza e não
     // cancela nada — nem mesmo uma venda existente de 2024 tocada por
@@ -549,25 +582,44 @@ export function planSync(
       plan.details.push({ ...base, category: "ignorada", reason: lockedYearReason(lockedYear) });
       continue;
     }
-    if (!e) {
-      // Pré-cadastro manual: a venda foi registrada só com o número do
-      // pedido (e os pacotes, se for o caso) e agora chega a planilha
-      // completa da plataforma. A planilha atualiza o pré-cadastro no
-      // lugar — com a mesma order_key dele — em vez de criar uma segunda
-      // venda com o mesmo número. Cada linha casa com o pacote manual
-      // do mesmo SKU; pacote sem SKU aceita qualquer linha.
-      const phKey = `${o.channel}|${o.external_id}`;
-      const phList = placeholders?.get(phKey) ?? [];
-      const available = phList.filter((p) => !usedPlaceholders.has(p.order_key));
-      // Casa pelo SKU: a linha da plataforma preenche o pacote manual
-      // do MESMO SKU (mais de 1 SKU no mesmo pedido não se mistura).
-      // Pacote manual sem SKU (pré-cadastro só com o número) aceita
-      // qualquer linha. Se nenhum pacote manual tem esse SKU, a linha
-      // entra como pacote novo — sem consumir nem apagar os manuais.
+    // Candidatos a preencher no lugar: pré-cadastros aguardando a
+    // plataforma (qualquer canal, pelo nº da venda) e a própria linha
+    // existente quando ela ainda está vazia (manual no mesmo canal e
+    // SKU, com preço igual ao da planilha, caía em "sem mudança" e
+    // nunca recebia título/cliente/taxas).
+    const candidates: PlaceholderRow[] = [];
+    const candKeys = new Set<string>();
+    for (const [key, list] of placeholders ?? []) {
+      if (key !== o.external_id && !key.endsWith(`|${o.external_id}`)) continue;
+      for (const ph of list) {
+        if (candKeys.has(ph.order_key) || usedPlaceholders.has(ph.order_key)) continue;
+        candKeys.add(ph.order_key);
+        candidates.push(ph);
+      }
+    }
+    if (e && isAwaiting(e) && !candKeys.has(o.order_key)) {
+      candidates.push({ ...e, order_key: o.order_key, channel: o.channel, external_id: o.external_id, sku: e.sku ?? o.sku, awaiting: true });
+    }
+    if (!e || isAwaiting(e)) {
+      const awaiting = candidates.filter((p) => isAwaiting(p, true));
+      const sameChannel = (p: PlaceholderRow) => (p.channel ?? p.order_key.split("|")[0]) === o.channel;
+      const remainingLines = (incomingBySale.get(o.external_id) ?? 1) - (seenBySale.get(o.external_id) ?? 1) + 1;
+      // Prioridade: mesmo canal + mesmo SKU, mesmo canal sem SKU,
+      // outro canal + mesmo SKU, outro canal sem SKU. Sem casamento
+      // de SKU, o fallback preenche o pacote vazio na ordem de volume
+      // quando as linhas restantes da venda cabem nos pacotes
+      // aguardando (SKU manual divergente não vira pacote novo nem
+      // deixa o manual vazio); havendo pacote do mesmo SKU, ele
+      // sempre tem prioridade, preservando o multi-SKU.
       const ph =
-        available.find((p) => o.sku && p.sku === o.sku) ??
-        available.find((p) => !p.sku) ??
-        (!o.sku ? available[0] : undefined);
+        awaiting.find((p) => sameChannel(p) && o.sku && p.sku === o.sku) ??
+        awaiting.find((p) => sameChannel(p) && !p.sku) ??
+        awaiting.find((p) => o.sku && p.sku === o.sku) ??
+        awaiting.find((p) => !p.sku) ??
+        (!o.sku || awaiting.length <= remainingLines ? awaiting[0] : undefined) ??
+        // Reimportação de venda já preenchida a partir do manual:
+        // atualiza a mesma linha (order_key de outro canal).
+        candidates.find((p) => !isAwaiting(p, true) && o.sku && p.sku === o.sku);
       if (ph && isLockedSaleDate(ph.sale_date)) {
         plan.skipped++;
         plan.details.push({ ...base, category: "ignorada", reason: lockedYearReason(lockedYearOf(ph.sale_date)!) });
@@ -575,7 +627,22 @@ export function planSync(
       }
       if (ph) {
         usedPlaceholders.add(ph.order_key);
-        const written = { ...clean, order_key: ph.order_key };
+        // Atualiza no lugar: mantém a order_key do pré-cadastro (o
+        // canal dela pode ser manual/outro) e o campo channel passa a
+        // ser o da plataforma. Campos internos já preenchidos no
+        // manual (LANCE, Custo G3, NF-e, Nº Pedido G3, observação)
+        // nunca são apagados pela planilha da plataforma.
+        const written: PlatformOrderInput = {
+          ...clean,
+          order_key: ph.order_key,
+          ...(Number(clean.gross) === 0 && Number(ph.gross) > 0 ? { gross: Number(ph.gross) } : {}),
+          ...(ph.total_meters ? { total_meters: ph.total_meters } : {}),
+          ...(ph.g3_cost != null ? { g3_cost: ph.g3_cost } : {}),
+          ...(ph.g3_unit_cost != null ? { g3_unit_cost: ph.g3_unit_cost } : {}),
+          ...(ph.invoice_number ? { invoice_number: ph.invoice_number } : {}),
+          ...(ph.internal_order_id ? { internal_order_id: ph.internal_order_id } : {}),
+          ...(ph.notes ? { notes: ph.notes } : {}),
+        };
         if (ph.is_cancelled && !o.is_cancelled) {
           plan.skipped++;
           plan.details.push({ ...base, category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento." });
@@ -583,6 +650,9 @@ export function planSync(
           plan.cancelled++;
           plan.toWrite.push(written);
           plan.details.push({ ...base, category: "cancelamento", reason: `Pré-cadastro manual atualizado — status "${ph.status || "Concluída"}" → "Cancelado"; estorno ${fmtBRL(Number(o.refunds) || 0)}.` });
+        } else if (!isAwaiting(ph, true) && ph.status === o.status && Number(ph.gross) === Number(o.gross) && Number(ph.refunds) === Number(o.refunds)) {
+          plan.skipped++;
+          plan.details.push({ ...base, category: "ignorada", reason: "Já importada, sem mudança." });
         } else {
           plan.updated++;
           plan.toWrite.push(written);
@@ -590,10 +660,12 @@ export function planSync(
         }
         continue;
       }
-      plan.created++;
-      plan.toWrite.push(clean);
-      plan.details.push({ ...base, category: "nova", reason: `Venda nova — não existia no banco.${assumedSuffix}` });
-      continue;
+      if (!e) {
+        plan.created++;
+        plan.toWrite.push(clean);
+        plan.details.push({ ...base, category: "nova", reason: `Venda nova — não existia no banco.${assumedSuffix}` });
+        continue;
+      }
     }
     if (e.is_cancelled && !o.is_cancelled) {
       plan.skipped++;
