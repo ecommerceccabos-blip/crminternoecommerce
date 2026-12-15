@@ -115,3 +115,116 @@ export function orderKeyWithSku(orderKey: string, newSku: string): string | null
   const volume = parts[parts.length - 1]!;
   return [parts[0], parts[1], newSku.trim(), volume].join("|");
 }
+
+/**
+ * Próxima order_key livre para um pacote NOVO incluído no Drawer:
+ * mesmo canal e mesma identidade da venda (segmento com #2 quando o
+ * ID é repetido), SKU do pacote novo e o menor volN ainda não usado
+ * pelas chaves existentes (e pelas já planejadas nesta edição).
+ * Assim o pacote novo entra na mesma venda sem colidir com nenhum
+ * pacote gravado, inclusive outro pacote do mesmo SKU.
+ */
+export function nextPackageOrderKey(
+  existingKeys: string[],
+  channel: string,
+  identitySegment: string,
+  sku: string,
+): string {
+  const used = new Set(existingKeys);
+  for (let vol = 1; ; vol++) {
+    const key = `${channel}|${identitySegment}|${sku.trim()}|vol${vol}`;
+    if (!used.has(key)) return key;
+  }
+}
+
+/** Valores já convertidos de um pacote novo incluído no Drawer. */
+export type NewPackageValues = {
+  sku: string;
+  title: string;
+  quantity: number;
+  totalMeters: number;
+  g3Cost: number | null;
+  g3UnitCost: number | null;
+  gross: number;
+  platformFees: number;
+  shippingFees: number;
+  reverseShipping: number;
+  otherFees: number;
+  discounts: number;
+  bonuses: number;
+  refunds: number;
+};
+
+/** Dados da venda que o pacote novo herda (já com as edições da tela). */
+export type NewPackageSale = {
+  channel: string;
+  externalId: string;
+  identitySegment: string;
+  saleDate: string;
+  status: string;
+  isCancelled: boolean;
+  buyerName: string;
+  document: string;
+  docType: string;
+  city: string;
+  state: string;
+  cep: string;
+  invoiceNumber: string;
+  cancelInvoiceNumber: string;
+  internalOrderId: string;
+  notes: string;
+  stockSource: string;
+  isAdSale: boolean;
+  isRepeatCustomer: boolean;
+  purpose: string;
+};
+
+/**
+ * Linha a inserir do pacote novo: mesma venda (canal, ID, data,
+ * cliente, documento, cidade/UF, NF-e, Pedido G3 e status herdados),
+ * valores próprios do pacote e order_key no próximo volume livre.
+ * Sem id/import_position: o banco gera (sequência), então o pacote
+ * novo entra no fim da listagem sem reordenar os antigos.
+ */
+export function buildNewPackageRow(
+  sale: NewPackageSale,
+  pkg: NewPackageValues,
+  existingKeys: string[],
+) {
+  return {
+    channel: sale.channel,
+    external_id: sale.externalId,
+    order_key: nextPackageOrderKey(existingKeys, sale.channel, sale.identitySegment, pkg.sku),
+    sale_date: sale.saleDate,
+    status: sale.status,
+    is_cancelled: sale.isCancelled,
+    sku: pkg.sku.trim(),
+    title: pkg.title.trim(),
+    quantity: pkg.quantity,
+    total_meters: pkg.totalMeters,
+    g3_cost: pkg.g3Cost,
+    g3_unit_cost: pkg.g3UnitCost,
+    gross: pkg.gross,
+    platform_fees: pkg.platformFees,
+    shipping_fees: pkg.shippingFees,
+    reverse_shipping: pkg.reverseShipping,
+    other_fees: pkg.otherFees,
+    discounts: pkg.discounts,
+    bonuses: pkg.bonuses,
+    refunds: pkg.refunds,
+    buyer_name: sale.buyerName,
+    document: sale.document,
+    doc_type: sale.docType,
+    city: sale.city,
+    state: sale.state,
+    cep: sale.cep,
+    invoice_number: sale.invoiceNumber,
+    cancel_invoice_number: sale.cancelInvoiceNumber,
+    internal_order_id: sale.internalOrderId,
+    notes: sale.notes,
+    stock_source: sale.stockSource,
+    is_ad_sale: sale.isAdSale,
+    is_repeat_customer: sale.isRepeatCustomer,
+    purpose: sale.purpose,
+  };
+}

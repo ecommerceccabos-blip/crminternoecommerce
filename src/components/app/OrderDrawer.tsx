@@ -6,10 +6,10 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { channelLabel, docType, stockSourceLabel, fmtBRL, lineCmv, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
+import { channelLabel, docType, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { lockedYearOf, lockedYearReason } from "@/lib/locked-years";
-import { buildSaleDate, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "@/lib/order-edit";
+import { buildNewPackageRow, buildSaleDate, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "@/lib/order-edit";
 import { errorMessage } from "@/lib/error-message";
 
 /** Destaque dos campos editáveis do Drawer: borda laranja + fundo leve. */
@@ -42,6 +42,19 @@ type SaleEdit = {
 
 const emptySale: SaleEdit = { date: "", time: "", buyer: "", document: "", city: "", state: "", cancelled: false, invoice: "", g3Order: "" };
 
+/** Pacote NOVO incluído nesta edição (kit solar com 2 cabos, por
+ *  exemplo): ainda não existe no banco, só entra ao salvar. Pode ser
+ *  removido antes de salvar; pacote já gravado nunca é apagado aqui.
+ *  meterAuto = METRO G3 veio do preço cadastrado do SKU (sugestão);
+ *  digitar metro/total na mão desliga a sugestão. */
+type NewPkg = { tempId: string; edit: PkgEdit; meterAuto: boolean };
+
+function emptyPkgEdit(): PkgEdit {
+  const money = {} as Record<MoneyKey, string>;
+  for (const f of MONEY_FIELDS) money[f.key] = "0,00";
+  return { sku: "", title: "", quantity: "1", meters: "", meter: "", g3: "", ...money };
+}
+
 function pkgEditFrom(p: Order, costs: CostMap = {}): PkgEdit {
   const money = {} as Record<MoneyKey, string>;
   for (const f of MONEY_FIELDS) money[f.key] = moneyInputValue(Number(p[f.column]) || 0);
@@ -67,6 +80,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   const [sale, setSale] = useState<SaleEdit>(emptySale);
   // Campos por pacote, por id do pacote.
   const [pkgEdits, setPkgEdits] = useState<Record<string, PkgEdit>>({});
+  // Pacotes novos incluídos nesta edição (ainda não salvos).
+  const [newPkgs, setNewPkgs] = useState<NewPkg[]>([]);
   // Pendência desta venda: caixa + o que precisa resolver. Salva em
   // localStorage junto com "Salvar alterações" e aparece na aba Pendências.
   const [isPendencia, setIsPendencia] = useState(false);
@@ -88,6 +103,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     const next: Record<string, PkgEdit> = {};
     for (const p of pkgs) next[p.id] = pkgEditFrom(p, costs);
     setPkgEdits(next);
+    setNewPkgs([]);
   }, [order, packagesProp]); // eslint-disable-line react-hooks/exhaustive-deps -- costs só pré-preenche o METRO ao abrir
   if (!order) return null;
   // Pacotes da venda, na ordem de importação (vol1, vol2, …). Sem a prop,
@@ -101,7 +117,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   // Pacotes com as edições aplicadas, para o resultado financeiro recalcular
   // na tela enquanto o usuário digita (o valor salvo só muda ao clicar em
   // "Salvar alterações"). Valor inválido mantém o gravado na prévia.
-  const effective = packages.map((p) => {
+  const effectiveExisting = packages.map((p) => {
     if (locked) return p;
     const e = pkgEdits[p.id];
     if (!e) return p;
@@ -125,6 +141,31 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     for (const f of MONEY_FIELDS) eff[f.column] = num(e[f.key], Number(p[f.column]) || 0);
     return eff;
   });
+  // Pacotes novos entram na prévia do resultado unificado enquanto
+  // digita, como se já fizessem parte da venda.
+  const effectiveNew: Order[] = locked ? [] : newPkgs.map((np) => {
+    const e = np.edit;
+    const num = (v: string) => { const n = parseMoneyInput(v); return n == null || Number.isNaN(n) ? 0 : n; };
+    const m = parseDecimalInput(e.meters);
+    const g = parseMoneyInput(e.g3);
+    const meter = parseMoneyInput(e.meter);
+    const q = parseDecimalInput(e.quantity);
+    const eff: Order = {
+      ...order,
+      id: np.tempId,
+      order_key: `${order.channel}|${saleIdentitySegment(order)}|${e.sku.trim()}|volNovo`,
+      sku: e.sku.trim(), title: e.title,
+      quantity: q == null || Number.isNaN(q) ? 0 : q,
+      total_meters: m == null || Number.isNaN(m) ? 0 : m,
+      g3_cost: g == null || Number.isNaN(g) ? null : g,
+      g3_unit_cost: meter == null || Number.isNaN(meter) ? null : meter,
+      is_cancelled: sale.cancelled,
+    };
+    for (const f of MONEY_FIELDS) eff[f.column] = num(e[f.key]);
+    return eff;
+  });
+  const effective = [...effectiveExisting, ...effectiveNew];
+  const totalPackages = packages.length + (locked ? 0 : newPkgs.length);
   const sum = (f: (o: Order) => number) => effective.reduce((s, o) => s + f(o), 0);
   const net = sum((o) => Number(o.gross)) - sum((o) => Number(o.refunds));
   // Resultado financeiro unificado: somas de todos os pacotes. Taxas de
@@ -162,6 +203,40 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       }
       return { ...prev, [id]: next };
     });
+  // Edição do pacote novo: mesma conta metro × LANCE dos gravados,
+  // mais a sugestão do preço do metro cadastrado ao trocar o SKU
+  // (enquanto o usuário não digitar metro/total na mão).
+  const setNewPkgEdit = (tempId: string, patch: Partial<PkgEdit>) =>
+    setNewPkgs((prev) => prev.map((np) => {
+      if (np.tempId !== tempId) return np;
+      const next = { ...np.edit, ...patch };
+      let meterAuto = np.meterAuto;
+      if ("meter" in patch || "g3" in patch) meterAuto = false;
+      if (("sku" in patch || "meters" in patch) && meterAuto) {
+        const price = costs[next.sku.trim()];
+        if (price != null) {
+          next.meter = meterInputValue(price);
+          const total = g3TotalFromMeter(price, parseDecimalInput(next.meters));
+          next.g3 = total != null ? moneyInputValue(total) : "";
+        } else if ("sku" in patch) {
+          next.meter = "";
+          next.g3 = "";
+        }
+      } else if ("meter" in patch || "meters" in patch) {
+        const total = g3TotalFromMeter(parseMoneyInput(next.meter), parseDecimalInput(next.meters));
+        if (total != null) next.g3 = moneyInputValue(total);
+        else if ("meter" in patch && !next.meter.trim()) next.g3 = "";
+      } else if ("g3" in patch) {
+        const meter = meterFromG3Total(parseMoneyInput(next.g3), parseDecimalInput(next.meters));
+        if (meter != null) next.meter = meterInputValue(meter);
+        else if (!next.g3.trim()) next.meter = "";
+      }
+      return { ...np, edit: next, meterAuto };
+    }));
+  const addPackage = () =>
+    setNewPkgs((prev) => [...prev, { tempId: `novo-${Date.now()}-${prev.length}`, edit: emptyPkgEdit(), meterAuto: true }]);
+  const removeNewPackage = (tempId: string) =>
+    setNewPkgs((prev) => prev.filter((np) => np.tempId !== tempId));
   const setSaleField = (patch: Partial<SaleEdit>) => setSale((prev) => ({ ...prev, ...patch }));
   async function save() {
     if (!order) return;
@@ -197,8 +272,12 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     }
     // Validação numérica por pacote: quantidade, LANCE e valores >= 0.
     // Vazio é válido e vira 0 (Custo G3 vazio vira null = preço do metro do SKU × LANCE).
-    for (let i = 0; i < packages.length; i++) {
-      const e = pkgEdits[packages[i]!.id];
+    const allEdits: (PkgEdit | undefined)[] = [
+      ...packages.map((p) => pkgEdits[p.id]),
+      ...newPkgs.map((np) => np.edit),
+    ];
+    for (let i = 0; i < allEdits.length; i++) {
+      const e = allEdits[i];
       if (!e) continue;
       const checks: [string, number | null][] = [
         ["Quantidade", parseDecimalInput(e.quantity)],
@@ -313,7 +392,54 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       const names = packages.map((p, i) => (blocked.has(p.id) ? `Pacote ${i + 1}` : null)).filter(Boolean).join(", ");
       toast.error(`${names} não foi salvo: o SKU novo gera a mesma chave de outro pacote desta venda. Troque o SKU ou confira os pacotes.`);
     }
-    if (patches.size === 0 && !pendChanged) {
+    // Pacotes novos: uma linha por pacote, mesma venda, próximo
+    // volume livre (considerando também os outros pacotes novos).
+    const plannedKeys = [...finalKeys];
+    const newRows = newPkgs.map((np) => {
+      const e = np.edit;
+      const row = buildNewPackageRow({
+        channel: order.channel,
+        externalId: order.external_id,
+        identitySegment: saleIdentitySegment(order),
+        saleDate: newSaleDate,
+        status: sale.cancelled !== Boolean(order.is_cancelled)
+          ? (sale.cancelled ? "Cancelada" : "Concluída")
+          : (order.status ?? (sale.cancelled ? "Cancelada" : "Concluída")),
+        isCancelled: sale.cancelled,
+        buyerName: sale.buyer.trim(),
+        document: sale.document.trim(),
+        docType: docType(sale.document),
+        city: sale.city.trim(),
+        state: stateValue,
+        cep: order.cep ?? "",
+        invoiceNumber: sale.invoice.trim(),
+        cancelInvoiceNumber: order.cancel_invoice_number ?? "",
+        internalOrderId: sale.g3Order.trim(),
+        notes,
+        stockSource: order.stock_source ?? "",
+        isAdSale: Boolean(order.is_ad_sale),
+        isRepeatCustomer: Boolean(order.is_repeat_customer),
+        purpose: order.purpose ?? "",
+      }, {
+        sku: e.sku.trim(),
+        title: e.title.trim(),
+        quantity: parseDecimalInput(e.quantity) ?? 0,
+        totalMeters: parseDecimalInput(e.meters) ?? 0,
+        g3Cost: parseMoneyInput(e.g3),
+        g3UnitCost: parseMoneyInput(e.meter),
+        gross: parseMoneyInput(e.gross) ?? 0,
+        platformFees: parseMoneyInput(e.platformFees) ?? 0,
+        shippingFees: parseMoneyInput(e.shippingFees) ?? 0,
+        reverseShipping: parseMoneyInput(e.reverseShipping) ?? 0,
+        otherFees: parseMoneyInput(e.otherFees) ?? 0,
+        discounts: parseMoneyInput(e.discounts) ?? 0,
+        bonuses: parseMoneyInput(e.bonuses) ?? 0,
+        refunds: parseMoneyInput(e.refunds) ?? 0,
+      }, plannedKeys);
+      plannedKeys.push(row.order_key);
+      return row;
+    });
+    if (patches.size === 0 && newRows.length === 0 && !pendChanged) {
       if (!blocked.size) toast("Nenhuma alteração para salvar");
       return;
     }
@@ -324,13 +450,21 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
         return;
       }
     }
+    if (newRows.length) {
+      const { error } = await supabase.from("orders").insert(newRows);
+      if (error) {
+        toast.error(errorMessage(error, "Erro ao incluir o pacote novo"));
+        return;
+      }
+      setNewPkgs([]);
+    }
     toast.success(isPendencia ? "Alterações salvas — venda marcada como pendência" : "Alterações salvas");
     qc.invalidateQueries({ queryKey: ["orders"] });
   }
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="flex w-full flex-col gap-0 overflow-y-auto p-0 sm:max-w-lg">
-        <SheetHeader className="px-6 pt-6"><SheetTitle className="font-mono text-base">{channelLabel(order.channel) ? `${channelLabel(order.channel)} · ` : ""}{order.external_id}{packages.length > 1 ? ` · ${packages.length} pacotes` : ""}</SheetTitle></SheetHeader>
+        <SheetHeader className="px-6 pt-6"><SheetTitle className="font-mono text-base">{channelLabel(order.channel) ? `${channelLabel(order.channel)} · ` : ""}{order.external_id}{totalPackages > 1 ? ` · ${totalPackages} pacotes` : ""}</SheetTitle></SheetHeader>
         <div className="flex-1 space-y-4 px-6 pb-4 pt-4 text-sm">
           {!locked && (
             <p className="rounded-md border border-orange-300 bg-orange-50 px-3 py-2 text-orange-900 dark:border-orange-500/50 dark:bg-orange-950/30 dark:text-orange-100">
@@ -376,7 +510,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
             {order.purpose && <><dt className="text-muted-foreground">Finalidade</dt><dd>{order.purpose}</dd></>}
           </dl>
           <div className="space-y-2">
-            <h3 className="font-medium">Pacotes ({packages.length})</h3>
+            <h3 className="font-medium">Pacotes ({totalPackages})</h3>
             {packages.map((p, i) => {
               const eff = effective[i]!;
               const e = pkgEdits[p.id] ?? pkgEditFrom(p, costs);
@@ -430,6 +564,69 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
                 </div>
               );
             })}
+            {!locked && newPkgs.map((np, j) => {
+              const i = packages.length + j;
+              const eff = effective[i]!;
+              const e = np.edit;
+              return (
+                <div key={np.tempId} className="space-y-2 rounded-md border border-orange-300 p-3 dark:border-orange-500/50">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-medium">Pacote {i + 1} <span className="text-xs font-normal text-orange-700 dark:text-orange-300">(novo, ainda não salvo)</span></span>
+                    <span className="flex items-center gap-2">
+                      <span className="text-xs text-muted-foreground">Custo G3 efetivo: {fmtBRL(lineCmv(eff, costs))}</span>
+                      <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-destructive" onClick={() => removeNewPackage(np.tempId)}>Remover</Button>
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-[110px_1fr] gap-2">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground">SKU</label>
+                      <Input value={e.sku} onChange={(ev) => setNewPkgEdit(np.tempId, { sku: ev.target.value })} placeholder="SKU" className={`h-8 font-mono ${fieldClass}`} />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground">Produto / título</label>
+                      <Input value={e.title} onChange={(ev) => setNewPkgEdit(np.tempId, { title: ev.target.value })} placeholder="Produto" className={`h-8 ${fieldClass}`} />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground">Quantidade</label>
+                      <Input inputMode="decimal" value={e.quantity} onChange={(ev) => setNewPkgEdit(np.tempId, { quantity: ev.target.value })} placeholder="0" className={`h-8 ${fieldClass}`} />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground">LANCE (m)</label>
+                      <Input inputMode="decimal" value={e.meters} onChange={(ev) => setNewPkgEdit(np.tempId, { meters: ev.target.value })} placeholder="0" className={`h-8 ${fieldClass}`} />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-muted-foreground">METRO G3 (R$/m)</label>
+                      <Input inputMode="decimal" value={e.meter} onChange={(ev) => setNewPkgEdit(np.tempId, { meter: ev.target.value })} placeholder="preço do metro" className={`h-8 ${fieldClass}`} />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-muted-foreground">Custo G3 total (R$)</label>
+                    <Input inputMode="decimal" value={e.g3} onChange={(ev) => setNewPkgEdit(np.tempId, { g3: ev.target.value })} placeholder="vazio = preço do metro do SKU × LANCE" className={`h-8 ${fieldClass}`} />
+                    {parseMoneyInput(e.meter) != null && parseDecimalInput(e.meters) != null && (
+                      <p className="text-xs text-muted-foreground">
+                        Conta: {fmtBRL(parseMoneyInput(e.meter) ?? 0)}/m × {e.meters} m = {fmtBRL(g3TotalFromMeter(parseMoneyInput(e.meter), parseDecimalInput(e.meters)) ?? 0)}
+                        {np.meterAuto && costs[e.sku.trim()] != null ? " (preço do metro cadastrado do SKU)" : ""}
+                      </p>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {MONEY_FIELDS.map((f) => (
+                      <div key={f.key} className="space-y-1">
+                        <label className="text-xs font-medium text-muted-foreground">{f.label}</label>
+                        <Input inputMode="decimal" value={e[f.key]} onChange={(ev) => setNewPkgEdit(np.tempId, { [f.key]: ev.target.value })} placeholder="0,00" className={`h-8 ${fieldClass}`} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            {!locked && (
+              <Button type="button" variant="outline" className="w-full border-orange-400 text-orange-700 hover:bg-orange-50 dark:border-orange-500/60 dark:text-orange-300 dark:hover:bg-orange-950/30" onClick={addPackage}>
+                + Adicionar pacote
+              </Button>
+            )}
           </div>
           <table className="tabular w-full">
             <tbody>{rows.map(([l, v, b]) => (

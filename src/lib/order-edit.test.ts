@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSaleDate, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "./order-edit";
+import { buildNewPackageRow, buildSaleDate, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "./order-edit";
 
 describe("parseMoneyInput", () => {
   it("aceita vírgula, ponto, milhar e R$", () => {
@@ -96,5 +96,56 @@ describe("METRO G3 x LANCE = Custo G3 total (Drawer)", () => {
     expect(meterInputValue(0.0807)).toBe("0,0807");
     expect(meterInputValue(0.08)).toBe("0,08");
     expect(meterInputValue(null)).toBe("");
+  });
+});
+
+describe("incluir pacote novo no Drawer (kit solar)", () => {
+  const sale = {
+    channel: "shopee", externalId: "2508293A4T10PF", identitySegment: "2508293A4T10PF",
+    saleDate: "2025-08-28T10:00:00-03:00", status: "Integrado", isCancelled: false,
+    buyerName: "Cliente", document: "123", docType: "CPF", city: "Cidade", state: "SP",
+    cep: "01000-000", invoiceNumber: "000.001", cancelInvoiceNumber: "",
+    internalOrderId: "047254", notes: "", stockSource: "", isAdSale: false,
+    isRepeatCustomer: false, purpose: "",
+  };
+  const pkg = {
+    sku: "700004", title: "", quantity: 1, totalMeters: 100,
+    g3Cost: 598, g3UnitCost: 5.98, gross: 0, platformFees: 0, shippingFees: 0,
+    reverseShipping: 0, otherFees: 0, discounts: 0, bonuses: 0, refunds: 0,
+  };
+  it("próximo volume livre preservando identidade #2", () => {
+    expect(nextPackageOrderKey(
+      ["shopee|241210#2|700003|vol1"], "shopee", "241210#2", "700004",
+    )).toBe("shopee|241210#2|700004|vol1");
+    expect(nextPackageOrderKey(
+      ["shopee|2508293A4T10PF|kitsolar6|vol1", "shopee|2508293A4T10PF|700004|vol2"],
+      "shopee", "2508293A4T10PF", "700004",
+    )).toBe("shopee|2508293A4T10PF|700004|vol1");
+    expect(nextPackageOrderKey(
+      ["shopee|2508293A4T10PF|700003|vol1", "shopee|2508293A4T10PF|700004|vol1"],
+      "shopee", "2508293A4T10PF", "700004",
+    )).toBe("shopee|2508293A4T10PF|700004|vol2");
+  });
+  it("linha nova herda a venda e traz valores próprios zerados", () => {
+    const row = buildNewPackageRow(sale, pkg, ["shopee|2508293A4T10PF|kitsolar6|vol1"]);
+    expect(row.order_key).toBe("shopee|2508293A4T10PF|700004|vol1");
+    expect(row.channel).toBe("shopee");
+    expect(row.external_id).toBe("2508293A4T10PF");
+    expect(row.sale_date).toBe(sale.saleDate);
+    expect(row.buyer_name).toBe("Cliente");
+    expect(row.invoice_number).toBe("000.001");
+    expect(row.internal_order_id).toBe("047254");
+    expect(row.status).toBe("Integrado");
+    expect(row.sku).toBe("700004");
+    expect(row.total_meters).toBe(100);
+    expect(row.g3_cost).toBe(598);
+    expect(row.gross).toBe(0);
+    expect("import_position" in row).toBe(false);
+    expect("id" in row).toBe(false);
+  });
+  it("dois pacotes novos do mesmo SKU não colidem", () => {
+    const first = buildNewPackageRow(sale, pkg, ["shopee|2508293A4T10PF|kitsolar6|vol1"]);
+    const second = buildNewPackageRow(sale, pkg, ["shopee|2508293A4T10PF|kitsolar6|vol1", first.order_key]);
+    expect(first.order_key).not.toBe(second.order_key);
   });
 });
