@@ -78,10 +78,11 @@ function withG3Suggestion(pkg: PackageFields, patch: Partial<PackageFields>, cos
 }
 const initialPackages = (): PackageFields[] => Array.from({ length: 9 }, emptyPackage);
 
-/** Lances mais usados (pedido dele em 2026-12-16): botõezinhos de um
- *  clique embaixo do campo LANCE — 10, 50 e 100 m preenchem na hora,
- *  sem digitar. Clicar de novo no mesmo valor não limpa; digitar por
- *  cima continua valendo para qualquer outra metragem. */
+/** Lances mais usados (pedido dele em 2026-12-16): números em texto
+ *  discreto embaixo do campo LANCE — 10 · 50 · 100, sem cara de botão
+ *  para não distrair no preenchimento. Um clique no número preenche
+ *  na hora, sem digitar. Clicar de novo no mesmo valor não limpa;
+ *  digitar por cima continua valendo para qualquer outra metragem. */
 const QUICK_LANCES = [10, 50, 100] as const;
 
 function LanceField({ value, onChange }: { value: string; onChange: (meters: string) => void }) {
@@ -89,18 +90,25 @@ function LanceField({ value, onChange }: { value: string; onChange: (meters: str
     <div className="space-y-1">
       <label className="font-medium">LANCE (m)</label>
       <Input inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)} placeholder="Metragem (opcional)" />
-      <div className="flex gap-1.5 pt-0.5">
-        {QUICK_LANCES.map((m) => (
-          <Button
-            key={m}
-            type="button"
-            size="sm"
-            variant={value.trim() === String(m) ? "default" : "outline"}
-            className="h-7 flex-1 px-0 text-xs"
-            onClick={() => onChange(String(m))}
-          >
-            {m} m
-          </Button>
+      <div className="flex items-center gap-1 pt-0.5 text-xs text-muted-foreground">
+        {QUICK_LANCES.map((m, i) => (
+          <span key={m} className="flex items-center gap-1">
+            {i > 0 && <span aria-hidden="true">·</span>}
+            <span
+              role="button"
+              tabIndex={0}
+              className={`cursor-pointer px-0.5 hover:text-foreground hover:underline ${value.trim() === String(m) ? "font-medium text-foreground" : ""}`}
+              onClick={() => onChange(String(m))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onChange(String(m));
+                }
+              }}
+            >
+              {m}
+            </span>
+          </span>
         ))}
       </div>
     </div>
