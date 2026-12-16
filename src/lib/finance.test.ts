@@ -366,6 +366,18 @@ describe("preço do metro (base do Custo G3)", () => {
     expect(lineCmv(o({ ...dois, g3_cost: 123 }), { "105030": 2.5 })).toBe(123);
     // blindado 2025 sem total gravado não ganha fallback novo
     expect(lineCmv(o({ ...dois, sale_date: "2025-06-01T10:00:00-03:00" }), { "105030": 2.5 })).toBe(0);
+    // venda real dele 2000016701113147: qtd 2 × lance 100 m × R$ 3,45
+    // = 200 m e R$ 690,00 — no consolidado, no DRE e pelo metro
+    // gravado no pacote mesmo sem o cadastro de preços carregado
+    const real = o({ external_id: "2000016701113147", sku: "105030", quantity: 2, total_meters: 100, gross: 668.85, sale_date: "2026-12-16T16:41:00-03:00" });
+    const consolidada = consolidateSales([real], { "105030": 3.45 })[0]!;
+    expect(consolidada.totalMeters).toBe(200);
+    expect(consolidada.totalG3).toBe(690);
+    const dreReal = computeDre([real], { "105030": 3.45 });
+    expect(dreReal.totalMeters).toBe(200);
+    expect(dreReal.cmv).toBe(690);
+    expect(lineCmv(o({ ...real, g3_unit_cost: 3.45 }), {})).toBe(690);
+    expect(isMissingG3Cost(o({ ...real, g3_unit_cost: 3.45 }), {})).toBe(false);
   });
   it("total gravado vence o preço do metro (exemplo 2,42 em 30 m continua 2,42 até corrigir)", () => {
     const venda = o({ sku: "104095", total_meters: 30, g3_cost: 2.42, sale_date: "2025-12-02T09:40:00-03:00" });

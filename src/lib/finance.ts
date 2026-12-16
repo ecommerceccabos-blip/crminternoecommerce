@@ -165,10 +165,23 @@ export function meterPriceTotal(
  *  calcular pelo preço do metro (sem preço cadastrado ou sem LANCE).
  *  Zero gravado NÃO é problema — desova/estoque velho de propósito. */
 export function isMissingG3Cost(
-  o: Pick<Order, "sku"> & { g3_cost?: number | null; total_meters?: number | null; quantity?: number | null },
+  o: Pick<Order, "sku"> & { g3_cost?: number | null; g3_unit_cost?: number | null; total_meters?: number | null; quantity?: number | null },
   costs: CostMap,
 ): boolean {
-  return o.g3_cost == null && meterPriceTotal(o, costs) == null;
+  return o.g3_cost == null && packageMeterTotal(o) == null && meterPriceTotal(o, costs) == null;
+}
+
+/** Custo pelo METRO G3 gravado no próprio pacote (g3_unit_cost):
+ *  metro × LANCE × quantidade. Vale mesmo se o cadastro de preços
+ *  ainda não carregou/atualizou — o metro exibido no card é o metro
+ *  da conta. Sem metro gravado ou sem LANCE, null. */
+export function packageMeterTotal(
+  o: { g3_unit_cost?: number | null; total_meters?: number | null; quantity?: number | null },
+): number | null {
+  const meter = Number(o.g3_unit_cost);
+  const meters = packageMeters(o);
+  if (o.g3_unit_cost == null || !isFinite(meter) || meter <= 0 || meters <= 0) return null;
+  return Math.round(meter * meters * 100) / 100;
 }
 
 /** Custo G3 (CMV) de uma linha: venda cancelada tem custo 0 (regra
@@ -179,11 +192,13 @@ export function isMissingG3Cost(
  * do pacote; sem preço do
  * metro ou sem LANCE, vale 0 e fica no aviso. Ano de vendas
  * existentes blindadas (2025): só o custo gravado, sem fallback. */
-export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { g3_cost?: number | null; total_meters?: number | null; sale_date?: string | null }, costs: CostMap) {
+export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { g3_cost?: number | null; g3_unit_cost?: number | null; total_meters?: number | null; sale_date?: string | null }, costs: CostMap) {
   if (isCleanCancelled(o)) return 0;
   if (o.g3_cost != null) return Number(o.g3_cost);
   if (o.is_cancelled || isImmutableSaleDate(o.sale_date)) return 0;
-  return meterPriceTotal(o, costs) ?? 0;
+  // Metro gravado no pacote manda; senão, preço do metro cadastrado.
+  // Ambos × LANCE × quantidade (qtd 2 × 100 m × R$ 3,45 = R$ 690).
+  return packageMeterTotal(o) ?? meterPriceTotal(o, costs) ?? 0;
 }
 
 /**
@@ -437,6 +452,8 @@ export type Dre = {
   deductions: number;
   bonuses: number;
   cmv: number;
+  /** Metragem total do período: soma LANCE × quantidade de cada pacote (cancelada limpa fora). */
+  totalMeters: number;
   ads: number;
   profit: number;
   margin: number;
@@ -445,7 +462,7 @@ export type Dre = {
 
 export function computeDre(orders: Order[], costs: CostMap, adExpenses: AdExpenseInput[] = []): Dre {
   let ads = 0;
-  let gross = 0, refunds = 0, deductions = 0, bonuses = 0, cmv = 0;
+  let gross = 0, refunds = 0, deductions = 0, bonuses = 0, cmv = 0, totalMeters = 0;
   const sales = new Set<string>();
   const missing = new Set<string>();
   for (const o of orders) {
@@ -454,6 +471,7 @@ export function computeDre(orders: Order[], costs: CostMap, adExpenses: AdExpens
     deductions += lineDeductions(o);
     bonuses += lineBonuses(o);
     cmv += lineCmv(o, costs);
+    if (!isCleanCancelled(o)) totalMeters += packageMeters(o);
     ads += lineAdCost(o);
     sales.add(saleIdentityKey(o));
     // Sem custo = sem total gravado e sem conta possível pelo preço
@@ -471,7 +489,7 @@ export function computeDre(orders: Order[], costs: CostMap, adExpenses: AdExpens
   return {
     gross, refunds, net, salesCount: sales.size,
     ticket: sales.size ? gross / sales.size : 0,
-    deductions, bonuses, cmv, ads, profit,
+    deductions, bonuses, cmv, totalMeters, ads, profit,
     // Margem negativa quando a gordura é negativa: com líquido > 0 é
     // gordura/líquido; sem líquido (bruto 0, ex. só ADS no mês) e
     // gordura < 0 mostra -100%, nunca 0,0% neutro.

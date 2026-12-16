@@ -47,7 +47,7 @@ export function DreStrip({ dre, orders, goalKey, showMissingCostWarning = true }
     ["Desconto Cupons", `− ${fmtBRL(cupons)}`],
     ["Bônus nas Vendas", `+ ${fmtBRL(dre.bonuses)}`],
     ["Cancelamento", `− ${fmtBRL(dre.refunds)}`],
-    ["Integração G3", `− ${fmtBRL(dre.cmv)}`],
+    ["Integração G3", `− ${fmtBRL(dre.cmv)}`, dre.totalMeters > 0 ? `${fmtNum(dre.totalMeters)} m no total` : undefined],
     ["ADS", `− ${fmtBRL(dre.ads)}`],
     ["Gordura", fmtBRL(dre.profit), `Margem ${fmtPct(dre.margin)}`, dre.profit < 0 ? "text-destructive" : "text-positive"],
   ];

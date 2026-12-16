@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { channelLabel, docType, formatInvoiceNumber, invoiceSeries, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
+import { channelLabel, docType, formatInvoiceNumber, invoiceSeries, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, packageMeters, fmtNum, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { existingLockedBanner, existingLockedYearOf, immutableSaleYearOf, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
 import { buildNewPackageRow, buildSaleDate, distributeGeneralMoney, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts, sumGeneralMoney, type GeneralMoney } from "@/lib/order-edit";
@@ -179,6 +179,9 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   const totalPackages = packages.length + (locked ? 0 : newPkgs.length);
   const sum = (f: (o: Order) => number) => effective.reduce((s, o) => s + f(o), 0);
   const net = sum((o) => Number(o.gross)) - sum((o) => lineRefunds(o));
+  // Metragem total da venda: soma dos pacotes (LANCE × quantidade de
+  // cada um) — qtd 2 de lance 100 m aparece como 200 m no total.
+  const totalMeters = sum((o) => (isCleanCancelled(o) ? 0 : packageMeters(o)));
   // Resultado financeiro unificado: somas de todos os pacotes. Taxas de
   // nível de pedido da Shopee já vêm só no primeiro pacote, então a soma
   // não duplica nada.
@@ -627,7 +630,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
                 <div key={p.id} className="space-y-2 rounded-md border p-3">
                   <div className="flex items-baseline justify-between">
                     <span className="font-medium">Pacote {i + 1}</span>
-                    <span className="text-xs text-muted-foreground">Custo G3 efetivo: {fmtBRL(lineCmv(eff, costs))}</span>
+                    <span className="text-xs text-muted-foreground">{fmtNum(packageMeters(eff))} m · Custo G3 efetivo: {fmtBRL(lineCmv(eff, costs))}</span>
                   </div>
                   <div className="grid grid-cols-[110px_1fr] gap-2">
                     <div className="space-y-1">
@@ -658,7 +661,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
                     <Input inputMode="decimal" disabled={locked} value={e.g3} onChange={(ev) => setPkgEdit(p.id, { g3: ev.target.value })} placeholder={locked ? "custo gravado na venda" : "vazio = preço do metro × LANCE × qtd"} className={`h-8 ${fieldClass}`} />
                     {parseMoneyInput(e.meter) != null && parseDecimalInput(e.meters) != null && (
                       <p className="text-xs text-muted-foreground">
-                        Conta: {fmtBRL(parseMoneyInput(e.meter) ?? 0)}/m × {e.meters} m × {e.quantity || 1} = {fmtBRL(g3TotalFromMeter(parseMoneyInput(e.meter), parseDecimalInput(e.meters), parseDecimalInput(e.quantity)) ?? 0)}
+                        Conta: {fmtBRL(parseMoneyInput(e.meter) ?? 0)}/m × {e.meters} m × {e.quantity || 1} ({fmtNum(packageMeters(eff))} m) = {fmtBRL(g3TotalFromMeter(parseMoneyInput(e.meter), parseDecimalInput(e.meters), parseDecimalInput(e.quantity)) ?? 0)}
                       </p>
                     )}
                   </div>
@@ -674,7 +677,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="font-medium">Pacote {i + 1} <span className="text-xs font-normal text-orange-700 dark:text-orange-300">(novo, ainda não salvo)</span></span>
                     <span className="flex items-center gap-2">
-                      <span className="text-xs text-muted-foreground">Custo G3 efetivo: {fmtBRL(lineCmv(eff, costs))}</span>
+                      <span className="text-xs text-muted-foreground">{fmtNum(packageMeters(eff))} m · Custo G3 efetivo: {fmtBRL(lineCmv(eff, costs))}</span>
                       <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-destructive" onClick={() => removeNewPackage(np.tempId)}>Remover</Button>
                     </span>
                   </div>
@@ -707,7 +710,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
                     <Input inputMode="decimal" value={e.g3} onChange={(ev) => setNewPkgEdit(np.tempId, { g3: ev.target.value })} placeholder="vazio = preço do metro × LANCE × qtd" className={`h-8 ${fieldClass}`} />
                     {parseMoneyInput(e.meter) != null && parseDecimalInput(e.meters) != null && (
                       <p className="text-xs text-muted-foreground">
-                        Conta: {fmtBRL(parseMoneyInput(e.meter) ?? 0)}/m × {e.meters} m × {e.quantity || 1} = {fmtBRL(g3TotalFromMeter(parseMoneyInput(e.meter), parseDecimalInput(e.meters), parseDecimalInput(e.quantity)) ?? 0)}
+                        Conta: {fmtBRL(parseMoneyInput(e.meter) ?? 0)}/m × {e.meters} m × {e.quantity || 1} ({fmtNum(packageMeters(eff))} m) = {fmtBRL(g3TotalFromMeter(parseMoneyInput(e.meter), parseDecimalInput(e.meters), parseDecimalInput(e.quantity)) ?? 0)}
                         {np.meterAuto && costs[e.sku.trim()] != null ? " (preço do metro cadastrado do SKU)" : ""}
                       </p>
                     )}
@@ -722,7 +725,10 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
             )}
           </div>
           <table className="tabular w-full">
-            <tbody>{rows.map(([l, v, b]) => (
+            <tbody>
+              <tr className="border-t font-semibold"><td className="py-1.5">Metragem total (LANCE × quantidade, soma dos pacotes)</td>
+                <td className="text-right">{fmtNum(totalMeters)} m</td></tr>
+              {rows.map(([l, v, b]) => (
               <tr key={l} className={`border-t ${b ? "font-semibold" : ""}`}><td className="py-1.5">{l}</td>
                 <td className={`text-right ${v < 0 ? "text-destructive" : ""}`}>{fmtBRL(v)}</td></tr>
             ))}</tbody>

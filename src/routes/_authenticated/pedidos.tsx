@@ -8,7 +8,7 @@ import { OrderDrawer } from "@/components/app/OrderDrawer";
 import { NewManualOrder } from "@/components/app/NewManualOrder";
 import { Button } from "@/components/ui/button";
 import { usePeriod } from "@/lib/hooks";
-import { channelLabel, computeDre, stockSourceLabel, presentChannelOptions, consolidateSales, formatInvoiceNumber, fmtBRL, fmtDate, getWeekdayLabel, type ConsolidatedSale } from "@/lib/finance";
+import { channelLabel, computeDre, stockSourceLabel, presentChannelOptions, consolidateSales, formatInvoiceNumber, fmtBRL, fmtNum, fmtDate, getWeekdayLabel, type ConsolidatedSale } from "@/lib/finance";
 import { countMissingG3Sales, countNegativeSales, countProblemSales, saleMatchesFilters, saleProblems } from "@/lib/order-filter";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
@@ -155,7 +155,7 @@ function Pedidos() {
       <div className="overflow-x-auto rounded-md border bg-card">
         <table className="tabular w-full text-sm">
           <thead className="bg-muted text-left text-xs text-muted-foreground">
-            <tr>{["NF-e", "PEDIDO", "ID DA VENDA", "DATA", "DIA DA SEMANA", "PLATAFORMA", "CLIENTE", "DOCUMENTO", "REGIÃO", "SKU", "LANCE", "VENDA BRUTA", "TARIFA PLATAFORMA", "CUPONS", "CUSTOS ENVIO", "ENVIO REVERSO", "OUTRAS TAXAS", "BÔNUS", "VENDA LÍQUIDA", "METRO G3", "TOTAL G3", "GORDURA", "ORIGEM DA VENDA", "PRODUTO", "CIDADE", "UF", "CEP", "STATUS DO PEDIDO", "NF-e Devolução", "ESTORNO", "Estoque", "Recompra", "Qtd"].map((h) => <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>)}</tr>
+            <tr>{["NF-e", "PEDIDO", "ID DA VENDA", "DATA", "DIA DA SEMANA", "PLATAFORMA", "CLIENTE", "DOCUMENTO", "REGIÃO", "SKU", "LANCE TOTAL (m)", "VENDA BRUTA", "TARIFA PLATAFORMA", "CUPONS", "CUSTOS ENVIO", "ENVIO REVERSO", "OUTRAS TAXAS", "BÔNUS", "VENDA LÍQUIDA", "METRO G3", "TOTAL G3", "GORDURA", "ORIGEM DA VENDA", "PRODUTO", "CIDADE", "UF", "CEP", "STATUS DO PEDIDO", "NF-e Devolução", "ESTORNO", "Estoque", "Recompra", "Qtd"].map((h) => <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody>
             {grouped.map((g) => {
@@ -182,7 +182,7 @@ function Pedidos() {
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{o.document}{o.doc_type ? ` (${o.doc_type})` : ""}</td>
                   <td className="px-2">{o.state}</td>
                   <td className="px-2 font-mono text-xs">{g.skuLabel}</td>
-                  <td className="px-2 text-right">{g.totalMeters || ""}</td>
+                  <td className="px-2 text-right">{g.totalMeters ? fmtNum(g.totalMeters) : ""}</td>
                   <td className="whitespace-nowrap px-2 text-right">{fmtBRL(g.gross)}</td>
                   <td className="whitespace-nowrap px-2 text-right">{fmtBRL(g.platformFees)}</td>
                   <td className="whitespace-nowrap px-2 text-right">{money(g.discounts)}</td>
