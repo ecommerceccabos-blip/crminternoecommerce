@@ -3,8 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
+import { toast } from "sonner";
 import { DreStrip } from "@/components/app/DreStrip";
 import { NewManualOrder } from "@/components/app/NewManualOrder";
+import { OrderDrawer } from "@/components/app/OrderDrawer";
+import { pickSaleToOpen, saleSearchTerm } from "@/lib/sale-search";
+import type { ConsolidatedSale } from "@/lib/finance";
 import { BrazilMap } from "@/components/app/BrazilMap";
 import { usePeriod } from "@/lib/hooks";
 import { currentMonth, dayKey, fmtBRL, fmtNum, fmtPct, monthRange } from "@/lib/finance";
@@ -284,10 +288,43 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
   const [year, setYear] = useState(currentMonth().slice(0, 4));
   const [selectedRegion, setSelectedRegion] = useState<DashboardRegion | null>(null);
   const [newOrderOpen, setNewOrderOpen] = useState(false);
+  const [saleSearch, setSaleSearch] = useState("");
+  const [searchingSale, setSearchingSale] = useState(false);
+  const [openSale, setOpenSale] = useState<ConsolidatedSale | null>(null);
   const [from, to] = yearly
     ? ([`${year}-01-01T00:00:00-03:00`, `${Number(year) + 1}-01-01T00:00:00-03:00`] as [string, string])
     : monthRange(month);
-  const { orders, dre, loading } = usePeriod(from, to);
+  const { orders, costs, dre, loading } = usePeriod(from, to);
+
+  // Caixinha ao lado do Novo Pedido: digita o número da venda (com ou
+  // sem #), Enter/buscar abre o Drawer daquela venda para completar
+  // algo rápido. Busca em todas as vendas, não só no mês aberto.
+  const searchSale = async () => {
+    const term = saleSearchTerm(saleSearch);
+    if (!term || searchingSale) return;
+    setSearchingSale(true);
+    try {
+      const { data, error } = await supabase
+        .from("orders")
+        .select("*")
+        .eq("external_id", term)
+        .order("import_position", { ascending: true });
+      if (error) throw error;
+      const picked = pickSaleToOpen(data ?? [], costs);
+      if (!picked) {
+        toast.error(`Pedido ${term} não encontrado — confira o número ou cadastre pelo Novo Pedido.`);
+        return;
+      }
+      if (picked.distinct > 1) {
+        toast.info(`Há ${picked.distinct} vendas com o número ${term} — abrindo a mais recente.`);
+      }
+      setOpenSale(picked.sale);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Erro ao buscar o pedido.");
+    } finally {
+      setSearchingSale(false);
+    }
+  };
   const years = useQuery({ queryKey: ["order-years"], queryFn: fetchYears, enabled: yearly });
 
   const toggleRegion = (region: DashboardRegion) =>
@@ -352,6 +389,21 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
           />
         )}
         {!yearly && <Button size="sm" onClick={() => setNewOrderOpen(true)}>Novo Pedido</Button>}
+        {!yearly && (
+          <span className="flex items-center gap-1.5">
+            <Input
+              value={saleSearch}
+              onChange={(e) => setSaleSearch(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") void searchSale(); }}
+              placeholder="Nº do pedido"
+              aria-label="Buscar pedido pelo número"
+              className="h-9 w-44 bg-card"
+            />
+            <Button size="sm" variant="outline" onClick={() => void searchSale()} disabled={searchingSale || !saleSearch.trim()}>
+              {searchingSale ? "Buscando…" : "Buscar"}
+            </Button>
+          </span>
+        )}
         {loading && <span className="text-sm text-muted-foreground">Carregando…</span>}
         {selectedRegion && (
           <span className="text-sm text-muted-foreground">
@@ -495,6 +547,8 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       {/* Mesmo modal ágil de Pedidos: salva, fecha e o mês atualiza
           (NewManualOrder invalida ["orders"], que alimenta usePeriod). */}
       {newOrderOpen && <NewManualOrder open onOpenChange={setNewOrderOpen} />}
+      {/* Drawer da venda buscada na caixinha, igual ao de Pedidos. */}
+      <OrderDrawer order={openSale?.representative ?? null} packages={openSale?.packages} costs={costs} onClose={() => setOpenSale(null)} />
     </div>
   );
 }
