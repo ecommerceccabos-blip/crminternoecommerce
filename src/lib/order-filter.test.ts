@@ -27,6 +27,9 @@ describe("busca de Pedidos", () => {
     expect(matchesOrderSearch(o({ invoice_number: "NF123" }), "nf123")).toBe(true);
     expect(matchesOrderSearch(o({ internal_order_id: "G3-77" }), "g3-77")).toBe(true);
     expect(matchesOrderSearch(o({}), "")).toBe(true);
+    expect(matchesOrderSearch(o({ invoice_number: "123456" }), "série 02")).toBe(true);
+    expect(matchesOrderSearch(o({ channel: "shopee", invoice_number: "123456" }), "série 04")).toBe(true);
+    expect(matchesOrderSearch(o({ channel: "manual", invoice_number: "123456" }), "série")).toBe(false);
   });
   it("SKU exato não traz SKU vizinho", () => {
     expect(matchesExactSku(o({ sku: "104015" }), "104015")).toBe(true);

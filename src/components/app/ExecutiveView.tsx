@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
 import { DreStrip } from "@/components/app/DreStrip";
+import { Button } from "@/components/ui/button";
+import { NewManualOrder } from "@/components/app/NewManualOrder";
 import { BrazilMap } from "@/components/app/BrazilMap";
 import { usePeriod } from "@/lib/hooks";
 import { currentMonth, dayKey, fmtBRL, fmtNum, fmtPct, monthRange } from "@/lib/finance";
@@ -281,6 +283,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
   const [month, setMonth] = useState(currentMonth());
   const [year, setYear] = useState(currentMonth().slice(0, 4));
   const [selectedRegion, setSelectedRegion] = useState<DashboardRegion | null>(null);
+  const [newOrderOpen, setNewOrderOpen] = useState(false);
   const [from, to] = yearly
     ? ([`${year}-01-01T00:00:00-03:00`, `${Number(year) + 1}-01-01T00:00:00-03:00`] as [string, string])
     : monthRange(month);
@@ -348,6 +351,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
             className="w-44"
           />
         )}
+        {!yearly && <Button size="sm" onClick={() => setNewOrderOpen(true)}>Novo Pedido</Button>}
         {loading && <span className="text-sm text-muted-foreground">Carregando…</span>}
         {selectedRegion && (
           <span className="text-sm text-muted-foreground">
@@ -488,6 +492,9 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
         )}
       </div>
       )}
+      {/* Mesmo modal ágil de Pedidos: salva, fecha e o mês atualiza
+          (NewManualOrder invalida ["orders"], que alimenta usePeriod). */}
+      {newOrderOpen && <NewManualOrder open onOpenChange={setNewOrderOpen} />}
     </div>
   );
 }

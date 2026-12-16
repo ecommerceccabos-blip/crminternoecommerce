@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { channelLabel, computeDre, consolidateSales, dedupeOrderWrites, groupOrderWritesByShape, isMissingG3Cost, lineCmv, lineMeterCost, meterPriceTotal, presentChannelOptions, sanitizeOrderWrite, type Order } from "./finance";
+import { channelLabel, computeDre, formatInvoiceNumber, invoiceSeries, consolidateSales, dedupeOrderWrites, groupOrderWritesByShape, isMissingG3Cost, lineCmv, lineMeterCost, meterPriceTotal, presentChannelOptions, sanitizeOrderWrite, type Order } from "./finance";
 import { parseDate, parseMercadoLivreRows, parseShopeeRows, planSync } from "./parsers";
 
 const o = (p: Partial<Order>): Order => ({
@@ -370,5 +370,24 @@ describe("preço do metro (base do Custo G3)", () => {
     const d = computeDre([comLance, semLance], { "104095": 2.5, "104004": 1.8 });
     expect(d.cmv).toBe(75);
     expect(d.missingCostSkus).toEqual(["104004"]);
+  });
+});
+
+describe("série da NF-e por plataforma", () => {
+  it("Mercado Livre série 02, Shopee série 04, manual/amazon sem série", () => {
+    expect(invoiceSeries("mercadolivre")).toBe("02");
+    expect(invoiceSeries("shopee")).toBe("04");
+    expect(invoiceSeries("manual")).toBeNull();
+    expect(invoiceSeries("amazon")).toBeNull();
+    expect(invoiceSeries("")).toBeNull();
+    expect(invoiceSeries(null)).toBeNull();
+  });
+  it("exibe número · Série sem alterar o número gravado", () => {
+    expect(formatInvoiceNumber("123456", "mercadolivre")).toBe("123456 · Série 02");
+    expect(formatInvoiceNumber("123456", "shopee")).toBe("123456 · Série 04");
+    expect(formatInvoiceNumber("123456", "manual")).toBe("123456");
+    expect(formatInvoiceNumber("", "mercadolivre")).toBe("");
+    expect(formatInvoiceNumber(null, "shopee")).toBe("");
+    expect(formatInvoiceNumber("123456 Série 02", "mercadolivre")).toBe("123456 Série 02");
   });
 });

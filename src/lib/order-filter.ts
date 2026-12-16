@@ -1,4 +1,4 @@
-import { isMissingG3Cost, lineProfit, type CostMap, type Order } from "./finance";
+import { formatInvoiceNumber, isMissingG3Cost, lineProfit, type CostMap, type Order } from "./finance";
 
 /**
  * Busca e filtros da lista de Pedidos.
@@ -9,7 +9,7 @@ import { isMissingG3Cost, lineProfit, type CostMap, type Order } from "./finance
  * com problema: buscar um SKU traz todas as vendas daquele SKU, com e
  * sem custo. Quem isola é o filtro "Sem Custo G3" abaixo.
  */
-export type SearchablePackage = Pick<Order, "external_id" | "buyer_name" | "sku" | "document" | "invoice_number" | "internal_order_id">;
+export type SearchablePackage = Pick<Order, "channel" | "external_id" | "buyer_name" | "sku" | "document" | "invoice_number" | "internal_order_id">;
 
 export function matchesOrderSearch(o: SearchablePackage, query: string): boolean {
   const s = query.trim().toLowerCase();
@@ -20,7 +20,7 @@ export function matchesOrderSearch(o: SearchablePackage, query: string): boolean
     o.buyer_name.toLowerCase().includes(s) ||
     String(o.sku ?? "").toLowerCase().includes(s) ||
     (digits.length >= 3 && String(o.document ?? "").replace(/\D/g, "").includes(digits)) ||
-    (!!o.invoice_number && o.invoice_number.toLowerCase().includes(s)) ||
+    (!!o.invoice_number && formatInvoiceNumber(o.invoice_number, o.channel).toLowerCase().includes(s)) ||
     String(o.internal_order_id ?? "").toLowerCase().includes(s)
   );
 }

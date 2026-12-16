@@ -8,7 +8,7 @@ import { OrderDrawer } from "@/components/app/OrderDrawer";
 import { NewManualOrder } from "@/components/app/NewManualOrder";
 import { Button } from "@/components/ui/button";
 import { usePeriod } from "@/lib/hooks";
-import { channelLabel, computeDre, stockSourceLabel, presentChannelOptions, consolidateSales, fmtBRL, fmtDate, getWeekdayLabel, type ConsolidatedSale } from "@/lib/finance";
+import { channelLabel, computeDre, stockSourceLabel, presentChannelOptions, consolidateSales, formatInvoiceNumber, fmtBRL, fmtDate, getWeekdayLabel, type ConsolidatedSale } from "@/lib/finance";
 import { countMissingG3Sales, countNegativeSales, saleMatchesFilters } from "@/lib/order-filter";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
@@ -152,7 +152,7 @@ function Pedidos() {
               const isShopee = g.channel === "shopee";
               return (
                 <tr key={g.key} onClick={() => openSale(g)} className="cursor-pointer border-t hover:bg-muted/60">
-                  <td className="px-2 font-mono text-xs">{o.invoice_number}</td>
+                  <td className="whitespace-nowrap px-2 font-mono text-xs">{formatInvoiceNumber(g.invoiceNumber, g.channel)}</td>
                   <td className="px-2 font-mono text-xs">{o.internal_order_id}</td>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{o.external_id}{g.packageCount > 1 && (
                     <span className="ml-1.5 rounded bg-accent px-1.5 py-0.5 font-sans text-[10px] text-accent-foreground">{g.packageCount} pacotes</span>)}</td>
@@ -182,7 +182,7 @@ function Pedidos() {
                   <td className="px-2">{o.state}</td>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{o.cep}</td>
                   <td className={`max-w-36 truncate px-2 ${g.isCancelled ? "text-destructive" : ""}`} title={g.status}>{g.status}</td>
-                  <td className="px-2 font-mono text-xs">{g.cancelInvoiceNumber}</td>
+                  <td className="whitespace-nowrap px-2 font-mono text-xs">{formatInvoiceNumber(g.cancelInvoiceNumber, g.channel)}</td>
                   <td className="whitespace-nowrap px-2 text-right">{money(g.refunds)}</td>
                   <td className="px-2">{stockSourceLabel(o.stock_source)}</td>
                   <td className="px-2">{o.is_repeat_customer ? "Sim" : ""}</td>

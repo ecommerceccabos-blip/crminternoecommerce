@@ -14,6 +14,29 @@ export const CHANNEL_LABEL: Record<string, string> = {
   amazon: "Amazon",
 };
 
+/** Série da NF-e por plataforma (regra do usuário, 2026-12-16):
+ *  Mercado Livre série 02, Shopee série 04. É só exibição derivada do
+ *  canal — invoice_number gravado nunca muda e não há campo de série
+ *  no banco. Manual sem plataforma (pré-cadastro) e canal sem regra
+ *  ficam sem série até a planilha completar o canal. */
+export function invoiceSeries(channel: string | null | undefined): string | null {
+  const key = String(channel ?? "").trim().toLowerCase();
+  if (key === "mercadolivre") return "02";
+  if (key === "shopee") return "04";
+  return null;
+}
+
+/** NF-e para exibição: "123456 · Série 02" (ML) / "· Série 04" (Shopee).
+ *  Sem número fica vazio; sem série conhecida mostra só o número. Se o
+ *  número gravado já trouxer a série escrita, não duplica. */
+export function formatInvoiceNumber(invoice: string | null | undefined, channel: string | null | undefined): string {
+  const number = String(invoice ?? "").trim();
+  if (!number) return "";
+  const series = invoiceSeries(channel);
+  if (!series || /s[ée]rie/i.test(number)) return number;
+  return `${number} · Série ${series}`;
+}
+
 /** Canais internos que nunca aparecem como plataforma/canal: venda
  *  manual é só pré-cadastro/correção (não existe balcão/WhatsApp) e a
  *  planilha da plataforma troca o channel quando completa a venda. */
@@ -328,7 +351,7 @@ export type ConsolidatedSale = {
   bonuses: number; refunds: number; netSale: number; totalG3: number; profit: number;
   /** METRO G3 consolidado: média ponderada totalG3/totalMeters quando há metragem e custo; senão o do primeiro pacote. */
   meterCost: number | null;
-  isCancelled: boolean; status: string; cancelInvoiceNumber: string;
+  isCancelled: boolean; status: string; invoiceNumber: string; cancelInvoiceNumber: string;
 };
 
 /**
@@ -370,6 +393,7 @@ export function consolidateSale(packages: Order[], costs: CostMap): Consolidated
     meterCost: totalMeters > 0 && totalG3 > 0 ? totalG3 / totalMeters : lineMeterCost(first),
     isCancelled: sorted.some((o) => o.is_cancelled),
     status: cancelled ? cancelled.status : first.status,
+    invoiceNumber: sorted.map((o) => o.invoice_number).find(Boolean) ?? "",
     cancelInvoiceNumber: sorted.map((o) => o.cancel_invoice_number).find(Boolean) ?? "",
   };
 }

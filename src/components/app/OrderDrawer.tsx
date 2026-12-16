@@ -6,7 +6,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { channelLabel, docType, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
+import { channelLabel, docType, formatInvoiceNumber, invoiceSeries, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { existingLockedBanner, existingLockedYearOf, immutableSaleYearOf, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
 import { buildNewPackageRow, buildSaleDate, distributeGeneralMoney, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts, sumGeneralMoney, type GeneralMoney } from "@/lib/order-edit";
@@ -582,11 +582,16 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
             <dt className="text-muted-foreground">UF / Região</dt>
             <dd><Input disabled={locked} value={sale.state} onChange={(e) => setSaleField({ state: e.target.value })} placeholder="UF ou região" className={`h-8 ${fieldClass}`} /></dd>
             <dt className="text-muted-foreground">NF-e saída</dt>
-            <dd><Input disabled={locked} value={sale.invoice} onChange={(e) => setSaleField({ invoice: e.target.value })} placeholder="Nº da NF-e" className={`h-8 ${fieldClass}`} /></dd>
+            <dd>
+              <Input disabled={locked} value={sale.invoice} onChange={(e) => setSaleField({ invoice: e.target.value })} placeholder="Nº da NF-e" className={`h-8 ${fieldClass}`} />
+              {invoiceSeries(order.channel)
+                ? <p className="mt-1 text-xs text-muted-foreground">Série {invoiceSeries(order.channel)} automática ({channelLabel(order.channel)}){sale.invoice.trim() ? `: ${formatInvoiceNumber(sale.invoice, order.channel)}` : ""}</p>
+                : <p className="mt-1 text-xs text-muted-foreground">Série automática entra quando a planilha completar a plataforma (Mercado Livre 02 · Shopee 04).</p>}
+            </dd>
             <dt className="text-muted-foreground">Pedido G3</dt>
             <dd><Input disabled={locked} value={sale.g3Order} onChange={(e) => setSaleField({ g3Order: e.target.value })} placeholder="Nº Pedido G3" className={`h-8 ${fieldClass}`} /></dd>
             <dt className="text-muted-foreground">Publicidade</dt><dd>{order.is_ad_sale ? "Sim" : "Não"}</dd>
-            <dt className="text-muted-foreground">NF-e devolução</dt><dd className="font-mono">{order.cancel_invoice_number || "—"}</dd>
+            <dt className="text-muted-foreground">NF-e devolução</dt><dd className="font-mono">{formatInvoiceNumber(order.cancel_invoice_number, order.channel) || "—"}</dd>
             <dt className="text-muted-foreground">Estoque</dt><dd>{stockSourceLabel(order.stock_source) || "—"}</dd>
             <dt className="text-muted-foreground">Cliente</dt><dd>{order.is_repeat_customer ? "Recompra" : order.buyer_name?.trim() || order.document?.trim() ? "1º pedido" : "—"}</dd>
             {order.purpose && <><dt className="text-muted-foreground">Finalidade</dt><dd>{order.purpose}</dd></>}
