@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { countMissingG3Sales, isMissingG3, matchesExactSku, matchesOrderSearch, saleMatchesFilters } from "./order-filter";
+import { countMissingG3Sales, countNegativeSales, isMissingG3, isNegativeSale, matchesExactSku, matchesOrderSearch, saleMatchesFilters } from "./order-filter";
 import type { Order } from "./finance";
 
 const o = (p: Partial<Order>): Order => ({
@@ -70,5 +70,46 @@ describe("filtro Sem Custo G3 com preço do metro", () => {
     expect(saleMatchesFilters(semPreco, { missingG3: true, costs })).toBe(true);
     expect(saleMatchesFilters(semLance, { missingG3: true, costs })).toBe(true);
     expect(countMissingG3Sales([calculada, semPreco, semLance], costs)).toBe(2);
+  });
+});
+
+describe("filtro VENDA NEGATIVA", () => {
+  it("venda com gordura negativa entra; positiva e zerada ficam fora", () => {
+    // bruto 100 - taxas 10 - G3 120 = -30
+    const negativa = sale([o({ gross: 100, platform_fees: 10, g3_cost: 120 })]);
+    // bruto 100 - taxas 10 - G3 50 = 40
+    const positiva = sale([o({ gross: 100, platform_fees: 10, g3_cost: 50 })]);
+    // bruto 100 - taxas 10 - G3 90 = 0
+    const zerada = sale([o({ gross: 100, platform_fees: 10, g3_cost: 90 })]);
+    expect(isNegativeSale(negativa.packages)).toBe(true);
+    expect(isNegativeSale(positiva.packages)).toBe(false);
+    expect(isNegativeSale(zerada.packages)).toBe(false);
+    expect(countNegativeSales([negativa, positiva, zerada])).toBe(1);
+    expect(saleMatchesFilters(negativa, { negativeSale: true })).toBe(true);
+    expect(saleMatchesFilters(positiva, { negativeSale: true })).toBe(false);
+  });
+  it("cancelada limpa fecha em zero e nunca entra no filtro", () => {
+    const cancelada = sale([o({
+      gross: 100, platform_fees: 10, g3_cost: 120, is_cancelled: true,
+      status: "Cancelado", sale_date: "2025-12-10T10:00:00-03:00",
+    })], { isCancelled: true });
+    expect(isNegativeSale(cancelada.packages)).toBe(false);
+    expect(saleMatchesFilters(cancelada, { negativeSale: true })).toBe(false);
+  });
+  it("vários pacotes: vale o total da venda, não um pacote isolado", () => {
+    // pacote 1: -30; pacote 2: +50 => total +20, fora do filtro
+    const multiPositiva = sale([
+      o({ gross: 100, platform_fees: 10, g3_cost: 120 }),
+      o({ gross: 100, platform_fees: 10, g3_cost: 40 }),
+    ]);
+    // pacote 1: +40; pacote 2: -80 => total -40, entra
+    const multiNegativa = sale([
+      o({ gross: 100, platform_fees: 10, g3_cost: 50 }),
+      o({ gross: 100, platform_fees: 10, g3_cost: 170 }),
+    ]);
+    expect(isNegativeSale(multiPositiva.packages)).toBe(false);
+    expect(isNegativeSale(multiNegativa.packages)).toBe(true);
+    expect(saleMatchesFilters(multiNegativa, { negativeSale: true, year: "2025" })).toBe(true);
+    expect(saleMatchesFilters(multiNegativa, { negativeSale: true, year: "2024" })).toBe(false);
   });
 });

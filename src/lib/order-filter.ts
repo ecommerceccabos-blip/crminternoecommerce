@@ -1,4 +1,4 @@
-import { isMissingG3Cost, type CostMap, type Order } from "./finance";
+import { isMissingG3Cost, lineProfit, type CostMap, type Order } from "./finance";
 
 /**
  * Busca e filtros da lista de Pedidos.
@@ -47,6 +47,17 @@ export function isMissingG3(
   return isMissingG3Cost(o, costs);
 }
 
+/**
+ * Venda negativa: resultado (gordura) da venda consolidada abaixo de
+ * zero, somando o lucro de todos os pacotes pela mesma régua do DRE
+ * (lineProfit). Cancelada limpa fecha em R$ 0 e fica fora; venda de
+ * vários pacotes entra inteira só se o total da venda é negativo.
+ */
+export function isNegativeSale(packages: Order[], costs: CostMap = {}): boolean {
+  const profit = packages.reduce((s, p) => s + lineProfit(p, costs), 0);
+  return profit < -0.005;
+}
+
 export type OrderListFilters = {
   query?: string;
   sku?: string;
@@ -54,6 +65,7 @@ export type OrderListFilters = {
   status?: string;
   year?: string;
   missingG3?: boolean;
+  negativeSale?: boolean;
   /** Preços do metro por SKU, para o filtro sem Custo G3 saber quem
    *  já tem custo calculado (metro × LANCE). */
   costs?: CostMap;
@@ -73,6 +85,7 @@ export function saleMatchesFilters(g: FilterableSale, f: OrderListFilters): bool
   if (f.status && f.status !== "all" && (f.status === "cancelled") !== g.isCancelled) return false;
   if (f.year && f.year !== "all" && !g.packages.some((p) => String(p.sale_date ?? "").slice(0, 4) === f.year)) return false;
   if (f.missingG3 && !g.packages.some((p) => isMissingG3(p, f.costs ?? {}))) return false;
+  if (f.negativeSale && !isNegativeSale(g.packages, f.costs ?? {})) return false;
   if (f.sku && !g.packages.some((p) => matchesExactSku(p, f.sku!))) return false;
   if (f.query && !g.packages.some((p) => matchesOrderSearch(p, f.query!))) return false;
   return true;
@@ -81,4 +94,9 @@ export function saleMatchesFilters(g: FilterableSale, f: OrderListFilters): bool
 /** Quantas vendas têm algum pacote sem Custo G3 (contador do botão). */
 export function countMissingG3Sales(sales: FilterableSale[], costs: CostMap = {}): number {
   return sales.filter((g) => g.packages.some((p) => isMissingG3(p, costs))).length;
+}
+
+/** Quantas vendas estão negativas (contador do botão VENDA NEGATIVA). */
+export function countNegativeSales(sales: FilterableSale[], costs: CostMap = {}): number {
+  return sales.filter((g) => isNegativeSale(g.packages, costs)).length;
 }

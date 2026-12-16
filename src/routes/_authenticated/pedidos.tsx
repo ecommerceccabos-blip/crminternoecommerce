@@ -9,7 +9,7 @@ import { NewManualOrder } from "@/components/app/NewManualOrder";
 import { Button } from "@/components/ui/button";
 import { usePeriod } from "@/lib/hooks";
 import { channelLabel, computeDre, stockSourceLabel, presentChannelOptions, consolidateSales, fmtBRL, fmtDate, getWeekdayLabel, type ConsolidatedSale } from "@/lib/finance";
-import { countMissingG3Sales, saleMatchesFilters } from "@/lib/order-filter";
+import { countMissingG3Sales, countNegativeSales, saleMatchesFilters } from "@/lib/order-filter";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
   head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:title", content: "Pedidos — Ccabos Gestão" }, { property: "og:description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
@@ -37,6 +37,7 @@ function Pedidos() {
   const [status, setStatus] = useState("all");
   const [year, setYear] = useState("all");
   const [missingG3, setMissingG3] = useState(!!semCusto);
+  const [negativeSale, setNegativeSale] = useState(false);
   const [skuFilter, setSkuFilter] = useState(sku ?? "");
   const [open, setOpen] = useState<ConsolidatedSale | null>(null);
   const [newOrderOpen, setNewOrderOpen] = useState(false);
@@ -53,13 +54,14 @@ function Pedidos() {
   // partir das linhas individuais (filtered), não do agrupado.
   const allSales = useMemo(() => consolidateSales(orders, costs), [orders, costs]);
   const missingG3Count = useMemo(() => countMissingG3Sales(allSales, costs), [allSales, costs]);
+  const negativeSaleCount = useMemo(() => countNegativeSales(allSales, costs), [allSales, costs]);
   const yearOptions = useMemo(
     () => [...new Set(orders.map((o) => String(o.sale_date ?? "").slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))].sort().reverse(),
     [orders],
   );
   const grouped = useMemo(
-    () => allSales.filter((g) => saleMatchesFilters(g, { query: q, sku: skuFilter, channel, status, year, missingG3, costs })),
-    [allSales, q, skuFilter, channel, status, year, missingG3, costs],
+    () => allSales.filter((g) => saleMatchesFilters(g, { query: q, sku: skuFilter, channel, status, year, missingG3, negativeSale, costs })),
+    [allSales, q, skuFilter, channel, status, year, missingG3, negativeSale, costs],
   );
   const filtered = useMemo(() => grouped.flatMap((g) => g.packages), [grouped]);
   // Filtro de canal derivado dos pedidos presentes: só aparece
@@ -119,6 +121,9 @@ function Pedidos() {
         </Select>
         <Button size="sm" variant={missingG3 ? "default" : "outline"} onClick={() => setMissingG3((v) => !v)}>
           Sem Custo G3 ({missingG3Count})
+        </Button>
+        <Button size="sm" variant={negativeSale ? "default" : "outline"} onClick={() => setNegativeSale((v) => !v)}>
+          VENDA NEGATIVA ({negativeSaleCount})
         </Button>
         {skuFilter && (
           <Button size="sm" variant="secondary" onClick={() => setSkuFilter("")} title="Limpar filtro de SKU">
