@@ -1,4 +1,5 @@
 import { formatInvoiceNumber, isMissingG3Cost, lineProfit, type CostMap, type Order } from "./finance";
+import { saleYear } from "./locked-years";
 
 /**
  * Busca e filtros da lista de Pedidos.
@@ -58,6 +59,33 @@ export function isNegativeSale(packages: Order[], costs: CostMap = {}): boolean 
   return profit < -0.005;
 }
 
+/**
+ * Problemas da venda para ajuste manual (linha vermelha em Pedidos).
+ * Problema real em qualquer ano: sem Custo G3 efetivo e venda
+ * negativa. Falta de cadastro (SKU, LANCE/metragem, NF-e, Pedido G3)
+ * só conta de 2026 em diante — 2024/2025 blindados não pintam por
+ * falta antiga. Cancelada limpa fecha em R$ 0 e não é problema.
+ * Retorna os motivos curtos exibidos no selo da linha.
+ */
+export function saleProblems(packages: Order[], costs: CostMap = {}): string[] {
+  const active = packages.filter((p) => !p.is_cancelled);
+  const problems: string[] = [];
+  if (active.some((p) => isMissingG3(p, costs))) problems.push("Sem Custo G3");
+  if (isNegativeSale(packages, costs)) problems.push("Negativa");
+  const year = saleYear(packages[0]?.sale_date);
+  if (active.length > 0 && (year == null || year >= 2026)) {
+    if (active.some((p) => !String(p.sku ?? "").trim())) problems.push("Sem SKU");
+    if (active.some((p) => !(Number(p.total_meters) > 0))) problems.push("Sem LANCE");
+    if (!packages.some((p) => String(p.invoice_number ?? "").trim())) problems.push("Sem NF-e");
+    if (!packages.some((p) => String(p.internal_order_id ?? "").trim())) problems.push("Sem Pedido G3");
+  }
+  return problems;
+}
+
+export function hasProblem(packages: Order[], costs: CostMap = {}): boolean {
+  return saleProblems(packages, costs).length > 0;
+}
+
 export type OrderListFilters = {
   query?: string;
   sku?: string;
@@ -66,6 +94,7 @@ export type OrderListFilters = {
   year?: string;
   missingG3?: boolean;
   negativeSale?: boolean;
+  withProblem?: boolean;
   /** Preços do metro por SKU, para o filtro sem Custo G3 saber quem
    *  já tem custo calculado (metro × LANCE). */
   costs?: CostMap;
@@ -86,6 +115,7 @@ export function saleMatchesFilters(g: FilterableSale, f: OrderListFilters): bool
   if (f.year && f.year !== "all" && !g.packages.some((p) => String(p.sale_date ?? "").slice(0, 4) === f.year)) return false;
   if (f.missingG3 && !g.packages.some((p) => isMissingG3(p, f.costs ?? {}))) return false;
   if (f.negativeSale && !isNegativeSale(g.packages, f.costs ?? {})) return false;
+  if (f.withProblem && !hasProblem(g.packages, f.costs ?? {})) return false;
   if (f.sku && !g.packages.some((p) => matchesExactSku(p, f.sku!))) return false;
   if (f.query && !g.packages.some((p) => matchesOrderSearch(p, f.query!))) return false;
   return true;
@@ -99,4 +129,9 @@ export function countMissingG3Sales(sales: FilterableSale[], costs: CostMap = {}
 /** Quantas vendas estão negativas (contador do botão VENDA NEGATIVA). */
 export function countNegativeSales(sales: FilterableSale[], costs: CostMap = {}): number {
   return sales.filter((g) => isNegativeSale(g.packages, costs)).length;
+}
+
+/** Quantas vendas têm problema (contador do botão COM PROBLEMA). */
+export function countProblemSales(sales: FilterableSale[], costs: CostMap = {}): number {
+  return sales.filter((g) => hasProblem(g.packages, costs)).length;
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { countMissingG3Sales, countNegativeSales, isMissingG3, isNegativeSale, matchesExactSku, matchesOrderSearch, saleMatchesFilters } from "./order-filter";
+import { countMissingG3Sales, countNegativeSales, countProblemSales, hasProblem, isMissingG3, isNegativeSale, matchesExactSku, matchesOrderSearch, saleMatchesFilters, saleProblems } from "./order-filter";
 import type { Order } from "./finance";
 
 const o = (p: Partial<Order>): Order => ({
@@ -114,5 +114,38 @@ describe("filtro VENDA NEGATIVA", () => {
     expect(isNegativeSale(multiNegativa.packages)).toBe(true);
     expect(saleMatchesFilters(multiNegativa, { negativeSale: true, year: "2025" })).toBe(true);
     expect(saleMatchesFilters(multiNegativa, { negativeSale: true, year: "2024" })).toBe(false);
+  });
+});
+
+describe("venda com problema (linha vermelha)", () => {
+  const ok2026 = o({ sale_date: "2026-12-10T10:00:00-03:00", gross: 100, g3_cost: 50, total_meters: 30, invoice_number: "123", internal_order_id: "G3-1" });
+  it("venda completa e positiva não tem problema", () => {
+    expect(saleProblems([ok2026])).toEqual([]);
+    expect(hasProblem([ok2026])).toBe(false);
+  });
+  it("2026: falta de SKU, LANCE, NF-e e Pedido G3 são problema", () => {
+    const falta = o({ sale_date: "2026-12-10T10:00:00-03:00", gross: 100, g3_cost: 50, sku: "", total_meters: 0, invoice_number: "", internal_order_id: "" });
+    expect(saleProblems([falta])).toEqual(["Sem SKU", "Sem LANCE", "Sem NF-e", "Sem Pedido G3"]);
+  });
+  it("2024/2025 blindados: falta antiga não pinta, custo e negativa pintam", () => {
+    const antiga = o({ sale_date: "2025-12-10T10:00:00-03:00", gross: 100, g3_cost: 50, sku: "", total_meters: 0, invoice_number: "", internal_order_id: "" });
+    expect(saleProblems([antiga])).toEqual([]);
+    const semCusto = o({ sale_date: "2024-05-01T10:00:00-03:00", gross: 100, g3_cost: null });
+    expect(saleProblems([semCusto])).toEqual(["Sem Custo G3"]);
+    const negativa = o({ sale_date: "2025-12-10T10:00:00-03:00", gross: 100, g3_cost: 150 });
+    expect(saleProblems([negativa])).toEqual(["Negativa"]);
+  });
+  it("cancelada limpa R$ 0 e desova custo zero não são problema", () => {
+    const cancelada = o({ sale_date: "2026-12-10T10:00:00-03:00", gross: 100, refunds: 100, g3_cost: 0, is_cancelled: true, status: "Cancelado", sku: "", total_meters: 0 });
+    expect(saleProblems([cancelada])).toEqual([]);
+    const desova = o({ sale_date: "2026-12-10T10:00:00-03:00", gross: 100, g3_cost: 0, sku: "Desova", total_meters: 10, invoice_number: "1", internal_order_id: "2" });
+    expect(saleProblems([desova])).toEqual([]);
+  });
+  it("filtro COM PROBLEMA isola as vermelhas e contador bate", () => {
+    const problema = sale([o({ sale_date: "2026-12-10T10:00:00-03:00", gross: 100, g3_cost: null, total_meters: 30, invoice_number: "1", internal_order_id: "2" })]);
+    const ok = sale([ok2026]);
+    expect(saleMatchesFilters(problema, { withProblem: true })).toBe(true);
+    expect(saleMatchesFilters(ok, { withProblem: true })).toBe(false);
+    expect(countProblemSales([problema, ok])).toBe(1);
   });
 });

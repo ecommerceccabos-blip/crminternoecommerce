@@ -9,7 +9,7 @@ import { NewManualOrder } from "@/components/app/NewManualOrder";
 import { Button } from "@/components/ui/button";
 import { usePeriod } from "@/lib/hooks";
 import { channelLabel, computeDre, stockSourceLabel, presentChannelOptions, consolidateSales, formatInvoiceNumber, fmtBRL, fmtDate, getWeekdayLabel, type ConsolidatedSale } from "@/lib/finance";
-import { countMissingG3Sales, countNegativeSales, saleMatchesFilters } from "@/lib/order-filter";
+import { countMissingG3Sales, countNegativeSales, countProblemSales, saleMatchesFilters, saleProblems } from "@/lib/order-filter";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
   head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:title", content: "Pedidos — Ccabos Gestão" }, { property: "og:description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
@@ -38,6 +38,7 @@ function Pedidos() {
   const [year, setYear] = useState("all");
   const [missingG3, setMissingG3] = useState(!!semCusto);
   const [negativeSale, setNegativeSale] = useState(false);
+  const [withProblem, setWithProblem] = useState(false);
   const [skuFilter, setSkuFilter] = useState(sku ?? "");
   const [open, setOpen] = useState<ConsolidatedSale | null>(null);
   const [newOrderOpen, setNewOrderOpen] = useState(false);
@@ -55,13 +56,14 @@ function Pedidos() {
   const allSales = useMemo(() => consolidateSales(orders, costs), [orders, costs]);
   const missingG3Count = useMemo(() => countMissingG3Sales(allSales, costs), [allSales, costs]);
   const negativeSaleCount = useMemo(() => countNegativeSales(allSales, costs), [allSales, costs]);
+  const problemCount = useMemo(() => countProblemSales(allSales, costs), [allSales, costs]);
   const yearOptions = useMemo(
     () => [...new Set(orders.map((o) => String(o.sale_date ?? "").slice(0, 4)).filter((y) => /^\d{4}$/.test(y)))].sort().reverse(),
     [orders],
   );
   const grouped = useMemo(
-    () => allSales.filter((g) => saleMatchesFilters(g, { query: q, sku: skuFilter, channel, status, year, missingG3, negativeSale, costs })),
-    [allSales, q, skuFilter, channel, status, year, missingG3, negativeSale, costs],
+    () => allSales.filter((g) => saleMatchesFilters(g, { query: q, sku: skuFilter, channel, status, year, missingG3, negativeSale, withProblem, costs })),
+    [allSales, q, skuFilter, channel, status, year, missingG3, negativeSale, withProblem, costs],
   );
   const filtered = useMemo(() => grouped.flatMap((g) => g.packages), [grouped]);
   // Filtro de canal derivado dos pedidos presentes: só aparece
@@ -125,6 +127,9 @@ function Pedidos() {
         <Button size="sm" variant={negativeSale ? "default" : "outline"} onClick={() => setNegativeSale((v) => !v)}>
           VENDA NEGATIVA ({negativeSaleCount})
         </Button>
+        <Button size="sm" variant={withProblem ? "destructive" : "outline"} onClick={() => setWithProblem((v) => !v)} title="Mostrar só as vendas com problema (vermelhas); apertar de novo volta todas">
+          COM PROBLEMA ({problemCount})
+        </Button>
         {skuFilter && (
           <Button size="sm" variant="secondary" onClick={() => setSkuFilter("")} title="Limpar filtro de SKU">
             SKU {skuFilter} ✕
@@ -150,12 +155,15 @@ function Pedidos() {
               // linha (ex.: cupom da planilha interna) sempre aparece.
               const money = (v: number, applies = true) => (applies && v !== 0 ? fmtBRL(v) : "");
               const isShopee = g.channel === "shopee";
+              const problems = saleProblems(g.packages, costs);
               return (
-                <tr key={g.key} onClick={() => openSale(g)} className="cursor-pointer border-t hover:bg-muted/60">
+                <tr key={g.key} onClick={() => openSale(g)} className={`cursor-pointer border-t ${problems.length ? "bg-destructive/10 hover:bg-destructive/15" : "hover:bg-muted/60"}`}>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{formatInvoiceNumber(g.invoiceNumber, g.channel)}</td>
                   <td className="px-2 font-mono text-xs">{o.internal_order_id}</td>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{o.external_id}{g.packageCount > 1 && (
-                    <span className="ml-1.5 rounded bg-accent px-1.5 py-0.5 font-sans text-[10px] text-accent-foreground">{g.packageCount} pacotes</span>)}</td>
+                    <span className="ml-1.5 rounded bg-accent px-1.5 py-0.5 font-sans text-[10px] text-accent-foreground">{g.packageCount} pacotes</span>)}
+                    {problems.length > 0 && (
+                      <span className="ml-1.5 rounded bg-destructive px-1.5 py-0.5 font-sans text-[10px] font-medium text-destructive-foreground" title={`Ajustar manualmente: ${problems.join(", ")}`}>{problems.join(" · ")}</span>)}</td>
                   <td className="whitespace-nowrap px-2 py-1.5">{fmtDate(o.sale_date)}</td>
                   {/* Só o dia da semana, calculado da data — sem selo de fim de semana nem de feriado. */}
                   <td className="whitespace-nowrap px-2 py-1.5">{getWeekdayLabel(o.sale_date)}</td>
