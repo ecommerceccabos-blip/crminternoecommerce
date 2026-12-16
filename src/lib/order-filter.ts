@@ -59,21 +59,27 @@ export function isNegativeSale(packages: Order[], costs: CostMap = {}): boolean 
   return profit < -0.005;
 }
 
+/** Ano ajustável manualmente: 2026 em diante. 2024/2025 blindados
+ *  só falta nome dos cabos — nunca são problema, negativa nem sem
+ *  custo para ajuste, e aparecem normalmente no painel. */
+export function isAdjustableSale(packages: Order[]): boolean {
+  const year = saleYear(packages[0]?.sale_date);
+  return year == null || year >= 2026;
+}
+
 /**
- * Problemas da venda para ajuste manual (linha vermelha em Pedidos).
- * Problema real em qualquer ano: sem Custo G3 efetivo e venda
- * negativa. Falta de cadastro (SKU, LANCE/metragem, NF-e, Pedido G3)
- * só conta de 2026 em diante — 2024/2025 blindados não pintam por
- * falta antiga. Cancelada limpa fecha em R$ 0 e não é problema.
- * Retorna os motivos curtos exibidos no selo da linha.
+ * Problemas da venda para ajuste manual (linha vermelha em Pedidos),
+ * só de 2026 em diante: sem Custo G3 efetivo, venda negativa e falta
+ * de cadastro (SKU, LANCE/metragem, NF-e, Pedido G3). 2024/2025
+ * blindados retornam sem problema. Cancelada limpa fecha em R$ 0.
  */
 export function saleProblems(packages: Order[], costs: CostMap = {}): string[] {
+  if (!isAdjustableSale(packages)) return [];
   const active = packages.filter((p) => !p.is_cancelled);
   const problems: string[] = [];
   if (active.some((p) => isMissingG3(p, costs))) problems.push("Sem Custo G3");
   if (isNegativeSale(packages, costs)) problems.push("Negativa");
-  const year = saleYear(packages[0]?.sale_date);
-  if (active.length > 0 && (year == null || year >= 2026)) {
+  if (active.length > 0) {
     if (active.some((p) => !String(p.sku ?? "").trim())) problems.push("Sem SKU");
     if (active.some((p) => !(Number(p.total_meters) > 0))) problems.push("Sem LANCE");
     if (!packages.some((p) => String(p.invoice_number ?? "").trim())) problems.push("Sem NF-e");
@@ -115,8 +121,8 @@ export function saleMatchesFilters(g: FilterableSale, f: OrderListFilters): bool
   if (f.channel && f.channel !== "all" && g.channel !== f.channel) return false;
   if (f.status && f.status !== "all" && (f.status === "cancelled") !== g.isCancelled) return false;
   if (f.year && f.year !== "all" && !g.packages.some((p) => String(p.sale_date ?? "").slice(0, 4) === f.year)) return false;
-  if (f.missingG3 && !g.packages.some((p) => isMissingG3(p, f.costs ?? {}))) return false;
-  if (f.negativeSale && !isNegativeSale(g.packages, f.costs ?? {})) return false;
+  if (f.missingG3 && !(isAdjustableSale(g.packages) && g.packages.some((p) => isMissingG3(p, f.costs ?? {})))) return false;
+  if (f.negativeSale && !(isAdjustableSale(g.packages) && isNegativeSale(g.packages, f.costs ?? {}))) return false;
   // Painel normal mostra só venda sem problema; as com problema ficam
   // só dentro do botão vermelho COM PROBLEMA (withProblem). Os filtros
   // Sem Custo G3 / VENDA NEGATIVA continuam enxergando as suas, e o DRE
@@ -130,12 +136,12 @@ export function saleMatchesFilters(g: FilterableSale, f: OrderListFilters): bool
 
 /** Quantas vendas têm algum pacote sem Custo G3 (contador do botão). */
 export function countMissingG3Sales(sales: FilterableSale[], costs: CostMap = {}): number {
-  return sales.filter((g) => g.packages.some((p) => isMissingG3(p, costs))).length;
+  return sales.filter((g) => isAdjustableSale(g.packages) && g.packages.some((p) => isMissingG3(p, costs))).length;
 }
 
 /** Quantas vendas estão negativas (contador do botão VENDA NEGATIVA). */
 export function countNegativeSales(sales: FilterableSale[], costs: CostMap = {}): number {
-  return sales.filter((g) => isNegativeSale(g.packages, costs)).length;
+  return sales.filter((g) => isAdjustableSale(g.packages) && isNegativeSale(g.packages, costs)).length;
 }
 
 /** Quantas vendas têm problema (contador do botão COM PROBLEMA). */

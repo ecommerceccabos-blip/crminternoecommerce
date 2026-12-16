@@ -3,7 +3,7 @@ import { countMissingG3Sales, countNegativeSales, countProblemSales, hasProblem,
 import type { Order } from "./finance";
 
 const o = (p: Partial<Order>): Order => ({
-  id: "x", order_key: "k", channel: "mercadolivre", external_id: "2000010797153337", sale_date: "2025-12-10T10:00:00-03:00",
+  id: "x", order_key: "k", channel: "mercadolivre", external_id: "2000010797153337", sale_date: "2026-12-10T10:00:00-03:00",
   status: "Integrado", is_cancelled: false, sku: "104015", title: "", quantity: 1, gross: 100, platform_fees: 0,
   shipping_fees: 0, reverse_shipping: 0, other_fees: 0, bonuses: 0, refunds: 0, is_ad_sale: false, buyer_name: "Maria",
   document: "12345678901", doc_type: "CPF", city: "", state: "", cep: "", notes: "", created_at: "", updated_at: "",
@@ -50,10 +50,10 @@ describe("filtro Sem Custo G3", () => {
     const desova = sale([o({ sku: "104015", g3_cost: 0 })]);
     const shopee2024 = sale([o({ channel: "shopee", sku: "104015", g3_cost: null, sale_date: "2024-05-01T10:00:00-03:00" })]);
     const todas = [semCusto, comCusto, desova, shopee2024];
-    expect(todas.filter((g) => saleMatchesFilters(g, { missingG3: true }))).toEqual([semCusto, shopee2024]);
-    expect(todas.filter((g) => saleMatchesFilters(g, { missingG3: true, sku: "104015", year: "2025", channel: "mercadolivre" }))).toEqual([semCusto]);
-    expect(todas.filter((g) => saleMatchesFilters(g, { missingG3: true, query: "maria" }))).toEqual([semCusto, shopee2024]);
-    expect(countMissingG3Sales(todas)).toBe(2);
+    expect(todas.filter((g) => saleMatchesFilters(g, { missingG3: true }))).toEqual([semCusto]);
+    expect(todas.filter((g) => saleMatchesFilters(g, { missingG3: true, sku: "104015", year: "2026", channel: "mercadolivre" }))).toEqual([semCusto]);
+    expect(todas.filter((g) => saleMatchesFilters(g, { missingG3: true, query: "maria" }))).toEqual([semCusto]);
+    expect(countMissingG3Sales(todas)).toBe(1);
   });
   it("venda com vários pacotes entra inteira se um pacote está sem custo", () => {
     const multi = sale([o({ sku: "A", g3_cost: 10 }), o({ sku: "B", g3_cost: null })]);
@@ -112,7 +112,7 @@ describe("filtro VENDA NEGATIVA", () => {
     ]);
     expect(isNegativeSale(multiPositiva.packages)).toBe(false);
     expect(isNegativeSale(multiNegativa.packages)).toBe(true);
-    expect(saleMatchesFilters(multiNegativa, { negativeSale: true, year: "2025" })).toBe(true);
+    expect(saleMatchesFilters(multiNegativa, { negativeSale: true, year: "2026" })).toBe(true);
     expect(saleMatchesFilters(multiNegativa, { negativeSale: true, year: "2024" })).toBe(false);
   });
 });
@@ -127,13 +127,22 @@ describe("venda com problema (linha vermelha)", () => {
     const falta = o({ sale_date: "2026-12-10T10:00:00-03:00", gross: 100, g3_cost: 50, sku: "", total_meters: 0, invoice_number: "", internal_order_id: "" });
     expect(saleProblems([falta])).toEqual(["Sem SKU", "Sem LANCE", "Sem NF-e", "Sem Pedido G3"]);
   });
-  it("2024/2025 blindados: falta antiga não pinta, custo e negativa pintam", () => {
+  it("2024/2025 blindados nunca são problema (só falta nome do cabo)", () => {
     const antiga = o({ sale_date: "2025-12-10T10:00:00-03:00", gross: 100, g3_cost: 50, sku: "", total_meters: 0, invoice_number: "", internal_order_id: "" });
     expect(saleProblems([antiga])).toEqual([]);
-    const semCusto = o({ sale_date: "2024-05-01T10:00:00-03:00", gross: 100, g3_cost: null });
-    expect(saleProblems([semCusto])).toEqual(["Sem Custo G3"]);
-    const negativa = o({ sale_date: "2025-12-10T10:00:00-03:00", gross: 100, g3_cost: 150 });
-    expect(saleProblems([negativa])).toEqual(["Negativa"]);
+    const semCusto = sale([o({ sale_date: "2024-05-01T10:00:00-03:00", gross: 100, g3_cost: null })]);
+    expect(saleProblems(semCusto.packages)).toEqual([]);
+    const negativa = sale([o({ sale_date: "2025-12-10T10:00:00-03:00", gross: 100, g3_cost: 150 })]);
+    expect(saleProblems(negativa.packages)).toEqual([]);
+    // Fora dos contadores/filtros e dentro do painel normal.
+    expect(countProblemSales([semCusto, negativa])).toBe(0);
+    expect(countNegativeSales([negativa])).toBe(0);
+    expect(countMissingG3Sales([semCusto])).toBe(0);
+    expect(saleMatchesFilters(negativa, { withProblem: true })).toBe(false);
+    expect(saleMatchesFilters(negativa, { negativeSale: true })).toBe(false);
+    expect(saleMatchesFilters(semCusto, { missingG3: true })).toBe(false);
+    expect(saleMatchesFilters(negativa, {})).toBe(true);
+    expect(saleMatchesFilters(semCusto, {})).toBe(true);
   });
   it("cancelada limpa R$ 0 e desova custo zero não são problema", () => {
     const cancelada = o({ sale_date: "2026-12-10T10:00:00-03:00", gross: 100, refunds: 100, g3_cost: 0, is_cancelled: true, status: "Cancelado", sku: "", total_meters: 0 });
