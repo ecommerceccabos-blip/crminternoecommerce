@@ -37,7 +37,9 @@ export function planRepeatCustomerUpdates(orders: RepeatOrderRow[]): { id: strin
     const doc = digits(o.document);
     const first = doc ? firstSaleByDoc.get(doc) : undefined;
     const isRepeat = !!first && first.key !== `${o.channel}|${o.external_id}`;
-    if (isRepeat !== o.is_repeat_customer) updates.push({ id: o.id, is_repeat_customer: isRepeat });
+    // Padrão 2026/2027+: importação não altera dado cadastrado —
+    // a flag derivada só é ligada (informação nova), nunca desligada.
+    if (isRepeat && !o.is_repeat_customer) updates.push({ id: o.id, is_repeat_customer: true });
   }
   return updates;
 }

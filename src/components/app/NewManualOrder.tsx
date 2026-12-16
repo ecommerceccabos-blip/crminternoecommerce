@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { buildDateFromParts } from "@/lib/parsers";
-import { buildManualOrderRows, suggestedManualG3 } from "@/lib/manual-order";
+import { buildManualOrderRows, normalizeSaleNumber, suggestedManualG3 } from "@/lib/manual-order";
 import { fetchCosts } from "@/lib/data";
 import { fmtBRL, type CostMap } from "@/lib/finance";
 import { lockedDateReason } from "@/lib/locked-years";
@@ -81,7 +81,7 @@ const initialPackages = (): PackageFields[] => Array.from({ length: 9 }, emptyPa
 export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const qc = useQueryClient();
   // Preços do metro por SKU (aba Custo G3) para sugerir o total.
-  const costsQuery = useQuery({ queryKey: ["costs"], queryFn: fetchCosts, enabled: open });
+  const costsQuery = useQuery({ queryKey: ["costs"], queryFn: fetchCosts, enabled: open, staleTime: 5 * 60_000 });
   const costs: CostMap = costsQuery.data?.map ?? {};
   const [form, setForm] = useState(initialForm);
   const [pkgFields, setPkgFields] = useState<PackageFields[]>(initialPackages);
@@ -96,6 +96,8 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
       setError("");
     }
   }, [open]);
+  const numberRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (open) numberRef.current?.focus(); }, [open ]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
@@ -109,7 +111,7 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
   async function save() {
     setError("");
     // Único campo obrigatório: o número do pedido.
-    const externalId = form.orderNumber.trim();
+    const externalId = normalizeSaleNumber(form.orderNumber);
     if (!externalId) { const msg = "Informe o número do pedido."; setError(msg); toast.error(msg); return; }
     // Data montada matematicamente a partir de Dia/Mês/Ano/Hora — sem
     // fallback para a data do servidor: data inválida rejeita o pedido.
@@ -175,9 +177,9 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
       const msg = "Erro ao criar o pedido. Tente novamente.";
       setError(msg); toast.error(msg); return;
     }
-    toast.success(pkgCount > 1 ? `Pedido criado com ${pkgCount} pacotes` : "Pedido criado");
-    qc.invalidateQueries({ queryKey: ["orders"] });
+    toast.success(pkgCount > 1 ? `Pedido ${externalId} finalizado com ${pkgCount} pacotes` : `Pedido ${externalId} finalizado`);
     close();
+    void qc.invalidateQueries({ queryKey: ["orders"] });
   }
 
   const pkgCount = Math.min(9, Math.max(1, Math.trunc(Number(form.packages) || 1)));
@@ -189,10 +191,10 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
           <DialogTitle>Novo Pedido</DialogTitle>
           <DialogDescription>Só o número do pedido é obrigatório — registre a venda e os pacotes agora e complete depois com a planilha da plataforma.</DialogDescription>
         </DialogHeader>
-        <div className="grid grid-cols-2 gap-3 text-sm">
+        <form className="grid grid-cols-2 gap-3 text-sm" onSubmit={(e) => { e.preventDefault(); if (!saving) void save(); }}>
           <div className="col-span-2 space-y-1">
             <label className="font-medium">Nº do Pedido *</label>
-            <Input value={form.orderNumber} onChange={(e) => set({ orderNumber: e.target.value })} placeholder="Número da venda na plataforma" inputMode="numeric" />
+            <Input ref={numberRef} autoFocus value={form.orderNumber} onChange={(e) => set({ orderNumber: e.target.value })} placeholder="#200001... ou só o número" />
           </div>
           <div className="space-y-1">
             <label className="font-medium">Pacotes</label>
@@ -270,11 +272,11 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
             <label className="font-medium">Observação</label>
             <Textarea rows={3} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder="Observação (opcional)" />
           </div>
-        </div>
+        </form>
         {error && <p className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={close}>Cancelar</Button>
-          <Button onClick={save} disabled={saving}>{saving ? "Salvando…" : "Criar pedido"}</Button>
+          <Button onClick={save} disabled={saving}>{saving ? "Salvando…" : "Salvar e fechar"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

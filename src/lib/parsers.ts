@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import { cancelledCleanFields, cleanCancelledRow, docType, fmtBRL, orderKeyWithVolume, saleIdentitySegment, type OrderInput } from "./finance";
 import { existingLockedReason, existingLockedYearOf, isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
+import { ALREADY_REGISTERED_REASON, fillOnlyEmpty, isPreserveYear } from "./import-preserve";
 
 const CANCEL_RE = /cancelad|reembols|devolvid|devolu[cç][aã]o (conclu|finaliz|aprovad)|devolução$/i;
 
@@ -44,6 +45,7 @@ export function mercadoLivreShipping(receitaPorEnvio: unknown, tarifasDeEnvio: u
   const net = round2(num(receitaPorEnvio) + num(tarifasDeEnvio));
   return { shipping_fees: net < 0 ? -net : 0, shipping_excess: net > 0 ? net : 0 };
 }
+
 
 export function isCancelledStatus(...texts: string[]) {
   return texts.some((t) => CANCEL_RE.test(t));
@@ -698,6 +700,9 @@ export type PlaceholderRow = {
   sale_date?: string | null;
   total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null;
   invoice_number?: string | null; internal_order_id?: string | null; notes?: string | null;
+  quantity?: number | null; document?: string; doc_type?: string; city?: string;
+  state?: string; cep?: string; purpose?: string; stock_source?: string | null;
+  is_ad_sale?: boolean | null; cancel_invoice_number?: string | null;
 };
 
 type ExistingRow = {
@@ -708,6 +713,9 @@ type ExistingRow = {
   sale_date?: string | null; title?: string; buyer_name?: string; sku?: string;
   total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null;
   invoice_number?: string | null; internal_order_id?: string | null; notes?: string | null;
+  quantity?: number | null; document?: string; doc_type?: string; city?: string;
+  state?: string; cep?: string; purpose?: string; stock_source?: string | null;
+  is_ad_sale?: boolean | null; cancel_invoice_number?: string | null;
 };
 
 // Sem título/cliente informados (chamador antigo), não presume
@@ -775,6 +783,15 @@ export function planSync(
     // qualquer canal, como no casamento manual.
     const relevantRows = saleRows.filter((p) =>
       (p.channel ?? p.order_key.split("|")[0]) === o.channel || isAwaiting(p, true));
+    // Pacotes já cadastrados da mesma venda vindos só do mapa de
+    // existentes (sem placeholders): contam para o padrão 2026+
+    // não deixar pacote cancelado novo alterar venda registrada.
+    for (const [key, row] of existing) {
+      if (key === o.order_key || relevantRows.some((x) => x.order_key === key)) continue;
+      if ((key.split("|")[1] ?? "") !== saleIdentitySegment(o)) continue;
+      if (key.split("|")[0] !== o.channel) continue;
+      relevantRows.push({ ...row, order_key: key, channel: o.channel, external_id: o.external_id });
+    }
     const existingBlindYear = e || relevantRows.length
       ? existingLockedYearOf(o.sale_date) ?? existingLockedYearOf(e?.sale_date) ??
         relevantRows.map((p) => existingLockedYearOf(p.sale_date)).find((y) => y != null) ?? null
@@ -784,12 +801,89 @@ export function planSync(
       plan.details.push({ ...base, category: "ignorada", reason: existingLockedReason(existingBlindYear) });
       continue;
     }
+
+    // Padrão 2026/2027+: importação só inclui informação nova.
+    // Venda já cadastrada não é sobrescrita/alterada/excluída: só
+    // campo vazio/zero é completado. Cancelamento de venda existente
+    // não altera o cadastro (vai para Ignoradas); cancelada nova, de
+    // venda que ainda não existe, entra normal mais abaixo. Pacote
+    // novo de venda existente é informação nova e entra sem tocar
+    // nos pacotes cadastrados.
+    const preserve = isPreserveYear(o.sale_date, e?.sale_date, ...relevantRows.map((x) => x.sale_date));
+    if (preserve && (e || relevantRows.length)) {
+      const segmentNow = saleIdentitySegment(o);
+      const sameSale = relevantRows.filter((x) => !usedPlaceholders.has(x.order_key) &&
+        saleIdentitySegment({ external_id: x.external_id ?? o.external_id, order_key: x.order_key }) === segmentNow &&
+        ((x.channel ?? x.order_key.split("|")[0]) === o.channel || isAwaiting(x, true)));
+      const target: (PlaceholderRow & { order_key: string }) | undefined = e
+        ? { ...e, order_key: o.order_key, channel: o.channel, external_id: o.external_id }
+        : sameSale.find((x) => o.sku && x.sku === o.sku) ??
+          sameSale.find((x) => isAwaiting(x, true) && (!x.sku || x.sku === o.sku)) ??
+          // Pré-cadastro único aguardando a plataforma, linha única:
+          // completar ele (inclusive corrigir o SKU digitado no
+          // manual) em vez de duplicar a venda.
+          (sameSale.length === 1 && isAwaiting(sameSale[0]!, true) &&
+            (incomingBySale.get(o.external_id) ?? 1) === 1 ? sameSale[0] : undefined);
+      const saleAlreadyCancelled = !!target?.is_cancelled || sameSale.some((x) => x.is_cancelled);
+      if (o.is_cancelled && !saleAlreadyCancelled && (target || sameSale.length)) {
+        plan.skipped++;
+        plan.details.push({ ...base, category: "ignorada", reason: `Cancelamento não aplicado: ${ALREADY_REGISTERED_REASON}.` });
+        continue;
+      }
+      if (target) {
+        if (target.is_cancelled && !o.is_cancelled) {
+          plan.skipped++;
+          plan.details.push({ ...base, category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento." });
+          continue;
+        }
+        const { patch, filled } = fillOnlyEmpty(
+          target as unknown as Record<string, unknown>,
+          clean as unknown as Record<string, unknown>,
+          [["sku", "SKU"], ["title", "título"], ["quantity", "quantidade"], ["gross", "bruto"],
+           ["platform_fees", "tarifa"], ["shipping_fees", "frete"], ["reverse_shipping", "envio reverso"],
+           ["other_fees", "outras taxas"], ["discounts", "cupom"], ["bonuses", "bônus"], ["refunds", "estorno"],
+           ["buyer_name", "cliente"], ["document", "documento"], ["doc_type", "tipo de documento"],
+           ["city", "cidade"], ["state", "UF/região"], ["cep", "CEP"], ["total_meters", "LANCE"],
+           ["g3_cost", "Custo G3"], ["g3_unit_cost", "METRO G3"], ["invoice_number", "NF-e"],
+           ["cancel_invoice_number", "NF-e de devolução"], ["internal_order_id", "Pedido G3"],
+           ["notes", "observação"], ["purpose", "finalidade"], ["stock_source", "estoque"],
+           ["is_ad_sale", "publicidade"], ["status", "status"]],
+        );
+        // Pré-cadastro manual aguardando: o canal da plataforma é
+        // informação nova (manual não é plataforma exibida).
+        if (isAwaiting(target, true) && o.sku && target.sku && target.sku !== o.sku &&
+            sameSale.length === 1 && (incomingBySale.get(o.external_id) ?? 1) === 1) {
+          patch["sku"] = o.sku;
+          if (!filled.includes("SKU")) filled.push("SKU");
+        }
+        const targetChannel = target.channel ?? target.order_key.split("|")[0];
+        if (targetChannel !== o.channel && isAwaiting(target, true)) {
+          patch["channel"] = o.channel;
+          filled.push("plataforma");
+        }
+        if (!filled.length) {
+          plan.skipped++;
+          plan.details.push({ ...base, category: "ignorada", reason: `Sem campo vazio a completar: ${ALREADY_REGISTERED_REASON}.` });
+          continue;
+        }
+        usedPlaceholders.add(target.order_key);
+        plan.updated++;
+        plan.toWrite.push({
+          order_key: target.order_key,
+          channel: (patch["channel"] as string) ?? targetChannel,
+          external_id: o.external_id, ...patch,
+        } as unknown as PlatformOrderInput);
+        plan.details.push({ ...base, order_key: target.order_key, category: "atualizada", reason: `Completou só campo vazio (${filled.join(", ")}); dado já cadastrado preservado.${assumedSuffix}` });
+        continue;
+      }
+    }
+
     // Cancelamento vale para a venda inteira: os outros pacotes já
     // registrados da mesma identidade também limpam (bruto de cada
     // um mantido, estorno = bruto dele, resto zerado), mesmo que a
     // planilha traga uma linha só. Pacote com bruto 0 continua zero.
     // Writes repetidos são juntados pelo dedupeOrderWrites na tela.
-    if (o.is_cancelled) {
+    if (o.is_cancelled && !preserve) {
       const segment = saleIdentitySegment(o);
       for (const p of saleRows) {
         if (p.order_key === o.order_key) continue;
@@ -842,7 +936,9 @@ export function planSync(
         awaiting.find((p) => sameChannel(p) && !p.sku) ??
         awaiting.find((p) => o.sku && p.sku === o.sku) ??
         awaiting.find((p) => !p.sku) ??
-        (!o.sku || awaiting.length <= remainingLines ? awaiting[0] : undefined) ??
+        // Padrão 2026+: fallback não sobrescreve SKU já cadastrado;
+        // SKU novo entra como pacote novo.
+        (!preserve && (!o.sku || awaiting.length <= remainingLines) ? awaiting[0] : undefined) ??
         // Reimportação de venda já preenchida a partir do manual:
         // atualiza a mesma linha (order_key de outro canal).
         candidates.find((p) => !isAwaiting(p, true) && o.sku && p.sku === o.sku);

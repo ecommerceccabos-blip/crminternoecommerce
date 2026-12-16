@@ -7,6 +7,13 @@ export function suggestedManualG3(sku: string, totalMeters: number, costs: CostM
   return meterPriceTotal({ sku: sku.trim(), total_meters: totalMeters }, costs);
 }
 
+/** Número da venda como ele informa: "#200001..." ou só o número.
+ *  Normaliza removendo o # inicial e espaços, para o cadastro manual
+ *  casar com a planilha da plataforma pelo mesmo número. */
+export function normalizeSaleNumber(v: string): string {
+  return v.trim().replace(/^#+\s*/, "").replace(/\s+/g, "");
+}
+
 /** Um pacote do Novo Pedido manual. Cada pacote tem o SEU SKU,
  *  quantidade, LANCE e Custo G3 — é o que diferencia mais de 1 SKU
  *  no mesmo pedido. SKU vazio sobe igual (só o nº do pedido é
@@ -41,10 +48,11 @@ export type ManualOrderInput = {
  *  informações (bruto, taxas, cliente…) a planilha da plataforma
  *  completa depois, casando cada pacote pelo SKU. */
 export function buildManualOrderRows(input: ManualOrderInput) {
+  const externalId = normalizeSaleNumber(input.externalId);
   return input.packages.map((pkg, i) => ({
     channel: MANUAL_CHANNEL,
-    external_id: input.externalId,
-    order_key: orderKeyWithVolume(MANUAL_CHANNEL, input.externalId, pkg.sku, i + 1),
+    external_id: externalId,
+    order_key: orderKeyWithVolume(MANUAL_CHANNEL, externalId, pkg.sku, i + 1),
     sale_date: input.saleDateIso,
     status: "Concluída",
     is_cancelled: false,

@@ -86,9 +86,10 @@ describe("planSync — pré-cadastro manual", () => {
     expect(plan.created).toBe(0);
     expect(plan.updated).toBe(2);
     // Cada linha gravou no pacote manual do seu SKU, não na ordem.
-    expect(plan.toWrite.map((r) => [r.order_key, r.sku, r.gross])).toEqual([
-      ["mercadolivre|900|B|vol2", "B", 80],
-      ["mercadolivre|900|A|vol1", "A", 50],
+    // Update parcial: SKU já cadastrado não é reescrito, só o vazio completa.
+    expect(plan.toWrite.map((r) => [r.order_key, r.gross])).toEqual([
+      ["mercadolivre|900|B|vol2", 80],
+      ["mercadolivre|900|A|vol1", 50],
     ]);
   });
 
@@ -130,7 +131,8 @@ describe("planSync — pré-cadastro manual", () => {
     );
     expect(plan.skipped).toBe(0);
     expect(plan.updated).toBe(1);
-    expect(plan.toWrite[0]).toMatchObject({ order_key: "mercadolivre|900|A|vol1", title: "Cabo", buyer_name: "Flavio", gross: 120 });
+    expect(plan.toWrite[0]).toMatchObject({ order_key: "mercadolivre|900|A|vol1", title: "Cabo", buyer_name: "Flavio" });
+    expect(plan.toWrite[0]).not.toHaveProperty("gross");
   });
 
   it("SKU manual divergente do SKU da planilha preenche o pacote vazio, sem criar pacote novo", () => {
@@ -146,7 +148,7 @@ describe("planSync — pré-cadastro manual", () => {
     expect(plan.toWrite[0]).toMatchObject({ order_key: "mercadolivre|900|X|vol1", sku: "B", title: "Cabo" });
   });
 
-  it("multi-SKU: pacote do mesmo SKU tem prioridade sobre o fallback de SKU divergente", () => {
+  it("padrão 2026+: SKU novo entra como pacote novo, sem sobrescrever o SKU cadastrado", () => {
     const plan = planSync(
       [
         incomingRow("mercadolivre|900|B|vol1", "900", 80, "B"),
@@ -158,11 +160,11 @@ describe("planSync — pré-cadastro manual", () => {
         { order_key: "mercadolivre|900|B|vol2", channel: "mercadolivre", external_id: "900", sku: "B", title: "", buyer_name: "", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
       ]]]),
     );
-    expect(plan.created).toBe(0);
-    expect(plan.updated).toBe(2);
-    expect(plan.toWrite.map((r) => [r.order_key, r.sku])).toEqual([
-      ["mercadolivre|900|B|vol2", "B"],
-      ["mercadolivre|900|A|vol1", "C"],
+    expect(plan.created).toBe(1);
+    expect(plan.updated).toBe(1);
+    expect(plan.toWrite.map((r) => r.order_key)).toEqual([
+      "mercadolivre|900|B|vol2",
+      "mercadolivre|900|C|vol1",
     ]);
   });
 
@@ -175,10 +177,14 @@ describe("planSync — pré-cadastro manual", () => {
       ]]]),
     );
     expect(plan.updated).toBe(1);
+    // Update parcial só com campo vazio: LANCE/G3/NF-e/Pedido G3/
+    // observação cadastrados não são reescritos nem apagados.
     expect(plan.toWrite[0]).toMatchObject({
       order_key: "manual|900|A|vol1", title: "Cabo", buyer_name: "Flavio",
-      total_meters: 50, g3_cost: 65, invoice_number: "123", internal_order_id: "G3-9", notes: "conferir",
     });
+    for (const f of ["total_meters", "g3_cost", "invoice_number", "internal_order_id", "notes", "gross"]) {
+      expect(plan.toWrite[0]).not.toHaveProperty(f);
+    }
   });
 
   it("sem pré-cadastro, a venda é criada normalmente", () => {
@@ -462,7 +468,7 @@ describe("mapeamento Shopee confirmado pelo usuário (2026-12-15)", () => {
     expect(rows[0]).toMatchObject({ external_id: "S7", total_meters: 60 });
     expect(rows[1]).toMatchObject({ external_id: "S8", total_meters: 50 });
   });
-  it("re-subida corrige valores de venda existente (ano aberto)", () => {
+  it("padrão 2026+: re-subida só completa valor vazio, não corrige o cadastrado", () => {
     const incoming = parseShopeeRowsDetailed([header,
       row("S4", "Concluído", "20 Metros", 1, 70, 21, 9.31, 4.49, 14.48),
     ]).rows;
@@ -472,11 +478,11 @@ describe("mapeamento Shopee confirmado pelo usuário (2026-12-15)", () => {
       title: "Cabo", buyer_name: "Cliente", sku: "101131", total_meters: null,
     }]]));
     expect(plan.updated).toBe(1);
-    expect(plan.toWrite[0]).toMatchObject({ gross: 70, discounts: 21, shipping_fees: 13.8, platform_fees: 14.48, other_fees: 0, total_meters: 20 });
-    expect(plan.details[0]!.reason).toContain("Custo de envios");
-    expect(plan.details[0]!.reason).toContain("Tarifa plataforma");
+    expect(plan.toWrite[0]).toMatchObject({ discounts: 21, shipping_fees: 13.8, total_meters: 20 });
+    for (const f of ["gross", "platform_fees", "other_fees"]) expect(plan.toWrite[0]).not.toHaveProperty(f);
+    expect(plan.details[0]!.reason).toContain("campo vazio");
   });
-  it("cancelamento limpa também os outros pacotes da venda", () => {
+  it("padrão 2026+: cancelamento de venda cadastrada não altera nenhum pacote", () => {
     const incoming = [{ ...incomingRow("mercadolivre|900|A|vol1", "900", 100, "A"),
       status: "Cancelada", is_cancelled: true, platform_fees: 20, shipping_fees: 10, refunds: 80 }];
     const existing = new Map([["mercadolivre|900|A|vol1",
@@ -487,12 +493,9 @@ describe("mapeamento Shopee confirmado pelo usuário (2026-12-15)", () => {
       { order_key: "mercadolivre|900#2|C|vol1", channel: "mercadolivre", external_id: "900", sku: "C", title: "Outro", buyer_name: "Outra", is_cancelled: false, status: "Concluída", gross: 50, refunds: 0 },
     ]]]);
     const plan = planSync(incoming as never, existing as never, saleRows as never);
-    expect(plan.cancelled).toBe(1);
-    const vol1 = plan.toWrite.find((w) => w.order_key.endsWith("A|vol1"))!;
-    const vol2 = plan.toWrite.find((w) => w.order_key.endsWith("B|vol2"))!;
-    expect(vol1).toMatchObject({ is_cancelled: true, gross: 100, refunds: 100, platform_fees: 0, shipping_fees: 0, g3_cost: 0 });
-    // Pacote sem bruto continua zero; venda #2 de outro cliente intacta.
-    expect(vol2).toMatchObject({ is_cancelled: true, gross: 0, refunds: 0, g3_cost: 0 });
-    expect(plan.toWrite.some((w) => w.order_key.includes("#2"))).toBe(false);
+    expect(plan.cancelled).toBe(0);
+    expect(plan.toWrite).toHaveLength(0);
+    expect(plan.details[0]).toMatchObject({ category: "ignorada" });
+    expect(plan.details[0]!.reason).toContain("já cadastrada — importação não altera");
   });
 });

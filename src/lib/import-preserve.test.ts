@@ -1,0 +1,29 @@
+import { describe, it, expect } from "vitest";
+import { fillOnlyEmpty, isEmptyValue, isPreserveYear } from "./import-preserve";
+
+describe("padrão 2026/2027+ — importação só completa vazio", () => {
+  it("vale de 2026 em diante, não em 2024/2025", () => {
+    expect(isPreserveYear("2026-01-01T10:00:00-03:00")).toBe(true);
+    expect(isPreserveYear("2027-05-01T10:00:00-03:00")).toBe(true);
+    expect(isPreserveYear("2025-12-31T10:00:00-03:00")).toBe(false);
+    expect(isPreserveYear(null, "2026-02-01T00:00:00-03:00")).toBe(true);
+  });
+  it("vazio é null, branco, zero e false; preenchido fica", () => {
+    expect(isEmptyValue(null)).toBe(true);
+    expect(isEmptyValue("  ")).toBe(true);
+    expect(isEmptyValue(0)).toBe(true);
+    expect(isEmptyValue(false)).toBe(true);
+    expect(isEmptyValue("104026")).toBe(false);
+    expect(isEmptyValue(0.01)).toBe(false);
+    expect(isEmptyValue(true)).toBe(false);
+  });
+  it("completa só campo vazio, nunca sobrescreve o cadastrado", () => {
+    const { patch, filled } = fillOnlyEmpty(
+      { gross: 100, title: "", invoice_number: "123", total_meters: 0 },
+      { gross: 999, title: "Cabo", invoice_number: "456", total_meters: 30 },
+      [["gross", "bruto"], ["title", "título"], ["invoice_number", "NF-e"], ["total_meters", "LANCE"]],
+    );
+    expect(patch).toEqual({ title: "Cabo", total_meters: 30 });
+    expect(filled).toEqual(["título", "LANCE"]);
+  });
+});

@@ -1,0 +1,53 @@
+import { saleYear } from "./locked-years";
+
+/**
+ * Padrão 2026/2027+ (pedido do usuário em 2026-12-16): importação de
+ * planilha (marketplace ou manual/interna) só INCLUI informação nova.
+ * Dado já cadastrado nunca é sobrescrito, alterado ou excluído pela
+ * importação: campo já preenchido fica como está; campo vazio/zero
+ * pode ser completado. Venda nova entra normal (inclusive cancelada
+ * nova). Cancelamento de venda que já existe NÃO altera o cadastro —
+ * a linha vai para Ignoradas com o motivo abaixo; para cancelar uma
+ * venda já registrada, a correção é manual no Drawer.
+ */
+export const PRESERVE_FROM_YEAR = 2026;
+export const ALREADY_REGISTERED_REASON = "já cadastrada — importação não altera";
+
+export function isPreserveYear(...dates: (string | null | undefined)[]): boolean {
+  return dates.some((d) => {
+    const y = saleYear(d);
+    return y != null && y >= PRESERVE_FROM_YEAR;
+  });
+}
+
+/** Vazio para fins de completar: null/undefined, texto em branco,
+ *  número 0 e false (flag desligada pode ser ligada pela planilha,
+ *  nunca desligada). */
+export function isEmptyValue(v: unknown): boolean {
+  if (v == null || v === false) return true;
+  if (typeof v === "string") return v.trim() === "";
+  if (typeof v === "number") return v === 0 || Number.isNaN(v);
+  return false;
+}
+
+/**
+ * Monta o update parcial só com os campos que estão vazios no
+ * cadastro e preenchidos na linha importada. Retorna também os
+ * rótulos do que foi completado, para o relatório.
+ */
+export function fillOnlyEmpty(
+  existing: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+  fields: readonly (readonly [field: string, label: string])[],
+): { patch: Record<string, unknown>; filled: string[] } {
+  const patch: Record<string, unknown> = {};
+  const filled: string[] = [];
+  for (const [field, label] of fields) {
+    const next = incoming[field];
+    if (next === undefined || isEmptyValue(next)) continue;
+    if (!isEmptyValue(existing[field])) continue;
+    patch[field] = next;
+    filled.push(label);
+  }
+  return { patch, filled };
+}

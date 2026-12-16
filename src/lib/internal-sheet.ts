@@ -3,6 +3,7 @@ import { cancelledCleanFields, cleanCancelledRow, dedupeOrderWrites, docType, fm
 import { assumedSaleDate, buildDateFromParts, currentYearSaoPaulo, isCancelledStatus, num, parseDate, parseMonth, parsePtDate, predominantYear, toUF } from "./parsers";
 import { regionStates } from "./sales-geography";
 import { existingLockedReason, existingLockedYearOf, lockedYearOf, lockedYearReason } from "./locked-years";
+import { ALREADY_REGISTERED_REASON, fillOnlyEmpty, isPreserveYear } from "./import-preserve";
 
 /** One line of the Ccabos internal control sheet (complemento). */
 export type InternalRow = {
@@ -255,7 +256,14 @@ export function parseInternalWithRejections(buf: ArrayBuffer): { rows: InternalR
   return { rows: [], rejected: [] };
 }
 
-export type Existing = { order_key: string; external_id: string; sku: string; channel: string; is_cancelled: boolean; status: string; refunds: number; gross: number; buyer_name?: string; document?: string; sale_date?: string | null };
+export type Existing = { order_key: string; external_id: string; sku: string; channel: string; is_cancelled: boolean; status: string; refunds: number; gross: number; buyer_name?: string; document?: string; sale_date?: string | null;
+  title?: string; quantity?: number | null; city?: string; state?: string; cep?: string;
+  platform_fees?: number | null; shipping_fees?: number | null; reverse_shipping?: number | null;
+  other_fees?: number | null; discounts?: number | null; bonuses?: number | null;
+  total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null;
+  invoice_number?: string | null; cancel_invoice_number?: string | null;
+  internal_order_id?: string | null; notes?: string | null; purpose?: string;
+  stock_source?: string | null; is_ad_sale?: boolean | null; doc_type?: string };
 
 /** Categoria de UMA linha da planilha interna no relatório de importação.
  *  As categorias são disjuntas e somam o total de linhas da planilha:
@@ -470,6 +478,61 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       insertedBySale.set(identity.key, [...(insertedBySale.get(identity.key) ?? []), ins]);
       return key;
     };
+
+    // Padrão 2026/2027+: importação só inclui informação nova.
+    // Venda já cadastrada: só campo vazio/zero é completado, nada é
+    // sobrescrito/alterado/excluído. Cancelamento de venda existente
+    // não altera o cadastro (Ignoradas); cancelada nova entra normal.
+    // Pacote adicional (linha além dos pacotes cadastrados) é
+    // informação nova e entra sem tocar nos cadastrados.
+    const preserve = isPreserveYear(r.sale_date, ...cands.map((x) => x.sale_date));
+    if (preserve && identity.existing.length && r.is_cancelled && cands.some((x) => !x.is_cancelled)) {
+      details.push({ ...base(r, e?.order_key ?? cands[0]?.order_key ?? ""), category: "ignorada", reason: `Cancelamento não aplicado: ${ALREADY_REGISTERED_REASON}.`, row: r });
+      continue;
+    }
+    if (preserve && identity.existing.length && e) {
+      // Linha repetida do mesmo pacote nesta leva com dado diferente
+      // é pacote adicional: cai no fluxo normal de pacote extra.
+      if (!seen.has(e.order_key)) {
+        seen.add(e.order_key);
+        touchedRow.set(e.order_key, r);
+        const baseKey = `${identity.key}|${r.sku}`;
+        processedByBase.set(baseKey, (processedByBase.get(baseKey) ?? 0) + 1);
+        if (e.is_cancelled && !r.is_cancelled) {
+          details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento.", row: r });
+          continue;
+        }
+        const incoming: Record<string, unknown> = {
+          sku: r.sku, quantity: r.quantity, gross: r.gross,
+          platform_fees: r.platform_fees, shipping_fees: r.shipping_fees,
+          discounts: r.discounts, bonuses: r.bonuses, refunds: r.refunds,
+          buyer_name: r.buyer_name, document: r.document, city: r.city, state: r.state,
+          total_meters: r.total_meters, g3_cost: r.g3_cost, g3_unit_cost: r.g3_unit_cost,
+          invoice_number: r.invoice_number, cancel_invoice_number: r.cancel_invoice_number,
+          internal_order_id: r.internal_order_id, purpose: r.purpose,
+          stock_source: r.stock_source ?? undefined,
+          is_ad_sale: r.is_ad_sale ?? undefined, status: r.status,
+        };
+        // Cancelada já cadastrada não recebe custo/taxa de volta.
+        if (e.is_cancelled) { delete incoming["g3_cost"]; delete incoming["g3_unit_cost"]; }
+        const { patch, filled } = fillOnlyEmpty(e as unknown as Record<string, unknown>, incoming,
+          [["sku", "SKU"], ["quantity", "quantidade"], ["gross", "bruto"], ["platform_fees", "tarifa"],
+           ["shipping_fees", "frete"], ["discounts", "cupom"], ["bonuses", "bônus"], ["refunds", "estorno"],
+           ["buyer_name", "cliente"], ["document", "documento"], ["city", "cidade"], ["state", "UF/região"],
+           ["total_meters", "LANCE"], ["g3_cost", "Custo G3"], ["g3_unit_cost", "METRO G3"],
+           ["invoice_number", "NF-e"], ["cancel_invoice_number", "NF-e de devolução"],
+           ["internal_order_id", "Pedido G3"], ["purpose", "finalidade"], ["stock_source", "estoque"],
+           ["is_ad_sale", "publicidade"], ["status", "status"]]);
+        if (!filled.length) {
+          details.push({ ...base(r, e.order_key), category: "ignorada", reason: `Sem campo vazio a completar: ${ALREADY_REGISTERED_REASON}.`, row: r });
+          continue;
+        }
+        updates.push({ order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...patch });
+        details.push({ ...base(r, e.order_key), category: "complementada", reason: `Completou só campo vazio (${filled.join(", ")}); dado já cadastrado preservado.` });
+        continue;
+      }
+    }
+
     // Sem linha extra de cancelamento: na regra da cancelada limpa o
     // bruto conta uma vez só, com estorno igual — a 2ª linha da
     // planilha não vira pacote novo (inflaria o bruto).
@@ -581,6 +644,20 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
           continue;
         }
         e = pkgList[idx]!;
+        if (preserve) {
+          // Linha com SKU diferente do pacote cadastrado é pacote
+          // adicional (informação nova), não complemento dele.
+          if (r.sku && e.sku && r.sku !== e.sku) {
+            const vol = extraVol(r.channel ?? e.channel, identity.segment, r.sku);
+            const key = pushExtraPackage(r.channel ?? e.channel, vol, e.sale_date);
+            if (key) {
+              details.push({ ...base(r, key), category: "inserida", reason: `Pacote ${vol} adicional da mesma venda — SKU ${r.sku} não estava cadastrado.` });
+              continue;
+            }
+          }
+          details.push({ ...base(r, e.order_key), category: "ignorada", reason: `Sem campo vazio a completar: ${ALREADY_REGISTERED_REASON}.`, row: r });
+          continue;
+        }
       }
       if (seen.has(e.order_key)) {
         const prev = touchedRow.get(e.order_key);

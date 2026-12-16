@@ -624,7 +624,7 @@ function Importar() {
       const keys = [...new Set(rows.map((r) => r.order_key))];
       const existing = new Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number; discounts?: number | null; shipping_fees?: number | null; platform_fees?: number | null; bonuses?: number | null; other_fees?: number | null; reverse_shipping?: number | null; sale_date?: string | null; title?: string; buyer_name?: string; sku?: string; total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null; invoice_number?: string | null; internal_order_id?: string | null; notes?: string | null }>();
       for (let i = 0; i < keys.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,is_cancelled,status,gross,refunds,discounts,shipping_fees,platform_fees,bonuses,other_fees,reverse_shipping,sale_date,title,buyer_name,sku,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes").in("order_key", keys.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,is_cancelled,status,gross,refunds,discounts,shipping_fees,platform_fees,bonuses,other_fees,reverse_shipping,sale_date,title,buyer_name,sku,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes,quantity,document,doc_type,city,state,cep,purpose,stock_source,is_ad_sale,cancel_invoice_number").in("order_key", keys.slice(i, i + 200));
         if (error) throw error;
         for (const d of data) existing.set(d.order_key, d);
       }
@@ -642,7 +642,7 @@ function Importar() {
       const saleIds = [...new Set(rows.map((r) => r.external_id))];
       const placeholders = new Map<string, PlaceholderRow[]>();
       for (let i = 0; i < saleIds.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,channel,external_id,sku,title,buyer_name,gross,is_cancelled,status,refunds,discounts,shipping_fees,platform_fees,bonuses,other_fees,reverse_shipping,sale_date,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes").in("external_id", saleIds.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,channel,external_id,sku,title,buyer_name,gross,is_cancelled,status,refunds,discounts,shipping_fees,platform_fees,bonuses,other_fees,reverse_shipping,sale_date,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes,quantity,document,doc_type,city,state,cep,purpose,stock_source,is_ad_sale,cancel_invoice_number").in("external_id", saleIds.slice(i, i + 200));
         if (error) throw error;
         for (const d of data) {
           const awaiting = !d.title && !d.buyer_name;
@@ -692,7 +692,7 @@ function Importar() {
       const ids = [...new Set(rows.map((r) => r.external_id))];
       const existing: Existing[] = [];
       for (let i = 0; i < ids.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,external_id,sku,channel,is_cancelled,status,refunds,gross,buyer_name,document,sale_date").in("external_id", ids.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,external_id,sku,channel,is_cancelled,status,refunds,gross,buyer_name,document,sale_date,title,quantity,city,state,cep,platform_fees,shipping_fees,reverse_shipping,other_fees,discounts,bonuses,total_meters,g3_cost,g3_unit_cost,invoice_number,cancel_invoice_number,internal_order_id,notes,purpose,stock_source,is_ad_sale,doc_type").in("external_id", ids.slice(i, i + 200));
         if (error) throw error;
         existing.push(...data);
       }
