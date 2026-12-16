@@ -3,7 +3,7 @@ import { cancelledCleanFields, cleanCancelledRow, dedupeOrderWrites, docType, fm
 import { assumedSaleDate, buildDateFromParts, currentYearSaoPaulo, isCancelledStatus, num, parseDate, parseMonth, parsePtDate, predominantYear, toUF } from "./parsers";
 import { regionStates } from "./sales-geography";
 import { existingLockedReason, existingLockedYearOf, lockedYearOf, lockedYearReason } from "./locked-years";
-import { ALREADY_REGISTERED_REASON, fillOnlyEmpty, isPreserveYear } from "./import-preserve";
+import { ALREADY_REGISTERED_REASON, fillOnlyEmpty, isPreserveYear, sheetDateOverride } from "./import-preserve";
 
 /** One line of the Ccabos internal control sheet (complemento). */
 export type InternalRow = {
@@ -463,7 +463,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     // Pacote adicional desta venda: registra em insertedBySale para a
     // linha de cancelamento cancelar o que foi criado nesta leva.
     const pushExtraPackage = (channel: string, vol: number, fallbackDate?: string | null): string | null => {
-      const saleDate = r.sale_date ?? fallbackDate ?? null;
+      const saleDate = (r.date_assumed_note ? fallbackDate ?? r.sale_date : r.sale_date ?? fallbackDate) ?? null;
       if (!saleDate) return null;
       const key = orderKeyWithVolume(channel, identity.segment, r.sku, vol);
       const pkgCancelled = r.is_cancelled || cancelledSales.has(identity.key) || cands.some((x) => x.is_cancelled);
@@ -487,7 +487,14 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     // informação nova e entra sem tocar nos cadastrados.
     const preserve = isPreserveYear(r.sale_date, ...cands.map((x) => x.sale_date));
     if (preserve && identity.existing.length && r.is_cancelled && cands.some((x) => !x.is_cancelled)) {
-      details.push({ ...base(r, e?.order_key ?? cands[0]?.order_key ?? ""), category: "ignorada", reason: `Cancelamento não aplicado: ${ALREADY_REGISTERED_REASON}.`, row: r });
+      // Exceção: data/hora da planilha prevalece mesmo com o
+      // cancelamento ignorado (data assumida não sobrescreve).
+      let dateApplied = false;
+      for (const cand of cands) {
+        const d = sheetDateOverride(cand.sale_date, r.sale_date, r.date_assumed_note);
+        if (d) { updates.push({ order_key: cand.order_key, channel: cand.channel, external_id: cand.external_id, sale_date: d }); dateApplied = true; }
+      }
+      details.push({ ...base(r, e?.order_key ?? cands[0]?.order_key ?? ""), category: "ignorada", reason: `Cancelamento não aplicado: ${ALREADY_REGISTERED_REASON}.${dateApplied ? " Data/hora da planilha aplicada." : ""}`, row: r });
       continue;
     }
     if (preserve && identity.existing.length && e) {
@@ -499,7 +506,12 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         const baseKey = `${identity.key}|${r.sku}`;
         processedByBase.set(baseKey, (processedByBase.get(baseKey) ?? 0) + 1);
         if (e.is_cancelled && !r.is_cancelled) {
-          details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento.", row: r });
+          let dateApplied = false;
+          for (const cand of cands) {
+            const d = sheetDateOverride(cand.sale_date, r.sale_date, r.date_assumed_note);
+            if (d) { updates.push({ order_key: cand.order_key, channel: cand.channel, external_id: cand.external_id, sale_date: d }); dateApplied = true; }
+          }
+          details.push({ ...base(r, e.order_key), category: "ignorada", reason: `Já cancelada — a planilha antiga não desfaz o cancelamento.${dateApplied ? " Data/hora da planilha aplicada." : ""}`, row: r });
           continue;
         }
         const incoming: Record<string, unknown> = {
@@ -523,12 +535,19 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
            ["invoice_number", "NF-e"], ["cancel_invoice_number", "NF-e de devolução"],
            ["internal_order_id", "Pedido G3"], ["purpose", "finalidade"], ["stock_source", "estoque"],
            ["is_ad_sale", "publicidade"], ["status", "status"]]);
+        const dateOverride = sheetDateOverride(e.sale_date, r.sale_date, r.date_assumed_note);
+        if (dateOverride) { patch["sale_date"] = dateOverride; filled.push("data/hora"); }
         if (!filled.length) {
           details.push({ ...base(r, e.order_key), category: "ignorada", reason: `Sem campo vazio a completar: ${ALREADY_REGISTERED_REASON}.`, row: r });
           continue;
         }
         updates.push({ order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...patch });
-        details.push({ ...base(r, e.order_key), category: "complementada", reason: `Completou só campo vazio (${filled.join(", ")}); dado já cadastrado preservado.` });
+        for (const cand of cands) {
+          if (cand.order_key === e.order_key) continue;
+          const d = sheetDateOverride(cand.sale_date, r.sale_date, r.date_assumed_note);
+          if (d) updates.push({ order_key: cand.order_key, channel: cand.channel, external_id: cand.external_id, sale_date: d });
+        }
+        details.push({ ...base(r, e.order_key), category: "complementada", reason: `Completou só campo vazio (${filled.join(", ")}); dado já cadastrado preservado${dateOverride ? ", exceto data/hora da planilha" : ""}.` });
         continue;
       }
     }
@@ -592,6 +611,8 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       touchedRow.set(e.order_key, r);
       const add: Record<string, unknown> = { order_key: e.order_key, channel: e.channel, external_id: e.external_id };
       const received: string[] = [];
+      const compactDate = sheetDateOverride(e.sale_date, r.sale_date, r.date_assumed_note);
+      if (compactDate) { add["sale_date"] = compactDate; received.push(`data/hora ${compactDate.slice(0, 16).replace("T", " ")}`); }
       if (r.internal_order_id) { add["internal_order_id"] = r.internal_order_id; received.push(`Pedido G3 ${r.internal_order_id}`); }
       if (r.total_meters) { add["total_meters"] = r.total_meters; received.push(`metragem ${r.total_meters} m`); }
       if (r.invoice_number) { add["invoice_number"] = r.invoice_number; received.push(`NF-e ${r.invoice_number}`); }
@@ -601,7 +622,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       if (!e.is_cancelled && r.g3_unit_cost != null) { add["g3_unit_cost"] = r.g3_unit_cost; received.push(`METRO G3 ${fmtBRL(r.g3_unit_cost)}`); }
       if (e.is_cancelled) Object.assign(add, { is_cancelled: true, gross: Number(e.gross) || 0, ...cancelledCleanFields(Number(e.gross) || 0) });
       if (!received.length) {
-        details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Nada a complementar — sem Pedido G3, metragem, NF-e nem Custo G3.", row: r });
+        details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Nada a complementar — sem Pedido G3, metragem, NF-e, Custo G3 nem data/hora nova.", row: r });
         continue;
       }
       updates.push(add);
@@ -655,7 +676,9 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
               continue;
             }
           }
-          details.push({ ...base(r, e.order_key), category: "ignorada", reason: `Sem campo vazio a completar: ${ALREADY_REGISTERED_REASON}.`, row: r });
+          const d = sheetDateOverride(e.sale_date, r.sale_date, r.date_assumed_note);
+          if (d) updates.push({ order_key: e.order_key, channel: e.channel, external_id: e.external_id, sale_date: d });
+          details.push({ ...base(r, e.order_key), category: "ignorada", reason: `Sem campo vazio a completar: ${ALREADY_REGISTERED_REASON}.${d ? " Data/hora da planilha aplicada." : ""}`, row: r });
           continue;
         }
       }

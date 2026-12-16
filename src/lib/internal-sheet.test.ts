@@ -22,7 +22,7 @@ describe("planilha interna", () => {
   });
   it("padrão 2026+: cancelamento de venda existente não altera o cadastro (Ignoradas)", () => {
     const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
-    const plan = planInternal(rows, [{ order_key: "mercadolivre|100|A", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 }]);
+    const plan = planInternal(rows, [{ order_key: "mercadolivre|100|A", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" }]);
     // Sem linha extra: bruto conta uma vez, estorno = bruto (50, não
     // os 30 da planilha), taxas/frete/cupons/bônus/G3 zerados.
     // LANCE não é tocado pelo update parcial.
@@ -32,11 +32,17 @@ describe("planilha interna", () => {
     expect(plan.details[0]).toMatchObject({ category: "ignorada" });
     expect(plan.details[0]!.reason).toContain("já cadastrada — importação não altera");
   });
-  it("padrão 2026+: data cadastrada não é sobrescrita pela planilha", () => {
+  it("padrão 2026+: data/hora da planilha prevalece sobre a cadastrada (exceção)", () => {
     const rows = parseInternalRows([["VENDA", "SKU", "PLATAFORMA"], ["100001 30 jan 2026 20h58.", "A", "Mercado Livre"]]);
-    const plan = planInternal(rows, [{ order_key: "mercadolivre|100001|A", external_id: "100001", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 }]);
-    expect(plan.updates[0]).toMatchObject({ order_key: "mercadolivre|100001|A" });
-    expect(plan.updates[0]).not.toHaveProperty("sale_date");
+    const plan = planInternal(rows, [{ order_key: "mercadolivre|100001|A", external_id: "100001", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-12-16T09:00:00-03:00" }]);
+    expect(plan.updates[0]).toMatchObject({ order_key: "mercadolivre|100001|A", sale_date: "2026-01-30T20:58:00-03:00" });
+    expect(plan.details[0]!.reason).toContain("data/hora");
+  });
+  it("data assumida da planilha interna não sobrescreve a cadastrada", () => {
+    const rows = parseInternalRows([["VENDA", "SKU", "PLATAFORMA", "DATA"], ["100001", "A", "Mercado Livre", "02/11/2026"], ["100002", "A", "Mercado Livre", ""]]);
+    expect(rows[1]!.date_assumed_note).toBeTruthy();
+    const plan = planInternal([rows[1]!], [{ order_key: "mercadolivre|100002|A", external_id: "100002", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-10-01T08:00:00-03:00" }]);
+    for (const u of plan.updates) expect(u).not.toHaveProperty("sale_date");
   });
   it("linha Amazon vira channel amazon na order_key, por plataforma ou origem", () => {
     const rows = parseInternalRows([H, ["1", "", "G1", "", "", "7021234567", "15/11/2025", "", "Amazon", "", "SP", "A", 1, 120, 0, 10, 5, 0, 105, 10, 60, 0, "", ""]]);
@@ -251,8 +257,8 @@ describe("pacotes múltiplos do mesmo SKU na planilha manual", () => {
   it("padrão 2026+: cancelamento não cancela pacotes já cadastrados", () => {
     const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
     const existing = [
-      { order_key: "mercadolivre|100|A|vol1", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 },
-      { order_key: "mercadolivre|100|A|vol2", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 },
+      { order_key: "mercadolivre|100|A|vol1", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
+      { order_key: "mercadolivre|100|A|vol2", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
     ];
     const plan = planInternal(rows, existing);
     expect(plan.updates).toHaveLength(0);
@@ -353,8 +359,8 @@ describe("pacotes múltiplos do mesmo SKU na planilha manual", () => {
   it("padrão 2026+: cancelamento de venda com 2 pacotes cadastrados não altera nenhum", () => {
     const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
     const existing = [
-      { order_key: "mercadolivre|100|A|vol1", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 },
-      { order_key: "mercadolivre|100|A|vol2", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 },
+      { order_key: "mercadolivre|100|A|vol1", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
+      { order_key: "mercadolivre|100|A|vol2", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
     ];
     const plan = planInternal(rows, existing);
     expect(plan.updates).toHaveLength(0);
@@ -371,9 +377,9 @@ describe("relatório de importação interna: motivo por linha", () => {
       ["1", "99", "G1", "", "30", "200", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""],
       ["", "", "", "", "", "300", "02/11/2026", "", "Mercado Livre", "", "", "A", 0, 0, 0, 0, 0, 0, "", "", "", "", ""]]);
     const existing = [
-      { order_key: "mercadolivre|100|A", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 },
-      { order_key: "mercadolivre|200|A", external_id: "200", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50 },
-      { order_key: "mercadolivre|300|A", external_id: "300", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 0 },
+      { order_key: "mercadolivre|100|A", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
+      { order_key: "mercadolivre|200|A", external_id: "200", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
+      { order_key: "mercadolivre|300|A", external_id: "300", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 0, sale_date: "2026-11-02T00:00:00-03:00" },
     ];
     const plan = planInternal(rows, existing);
     expect(plan.details.map((d) => d.category)).toEqual(["inserida", "complementada", "ignorada", "complementada"]);

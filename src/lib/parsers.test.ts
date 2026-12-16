@@ -79,8 +79,8 @@ describe("planSync — pré-cadastro manual", () => {
       ],
       new Map(),
       new Map([["mercadolivre|900", [
-        { order_key: "mercadolivre|900|A|vol1", sku: "A", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
-        { order_key: "mercadolivre|900|B|vol2", sku: "B", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+        { order_key: "mercadolivre|900|A|vol1", sku: "A", sale_date: "2026-10-10T23:45:00-03:00", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+        { order_key: "mercadolivre|900|B|vol2", sku: "B", sale_date: "2026-10-10T23:45:00-03:00", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
       ]]]),
     );
     expect(plan.created).toBe(0);
@@ -98,8 +98,8 @@ describe("planSync — pré-cadastro manual", () => {
       [incomingRow("mercadolivre|900|C|vol1", "900", 70, "C")],
       new Map(),
       new Map([["mercadolivre|900", [
-        { order_key: "mercadolivre|900|A|vol1", sku: "A", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
-        { order_key: "mercadolivre|900|B|vol2", sku: "B", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+        { order_key: "mercadolivre|900|A|vol1", sku: "A", sale_date: "2026-10-10T23:45:00-03:00", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+        { order_key: "mercadolivre|900|B|vol2", sku: "B", sale_date: "2026-10-10T23:45:00-03:00", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
       ]]]),
     );
     expect(plan.created).toBe(1);
@@ -156,8 +156,8 @@ describe("planSync — pré-cadastro manual", () => {
       ],
       new Map(),
       new Map([["900", [
-        { order_key: "mercadolivre|900|A|vol1", channel: "mercadolivre", external_id: "900", sku: "A", title: "", buyer_name: "", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
-        { order_key: "mercadolivre|900|B|vol2", channel: "mercadolivre", external_id: "900", sku: "B", title: "", buyer_name: "", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+        { order_key: "mercadolivre|900|A|vol1", channel: "mercadolivre", external_id: "900", sku: "A", title: "", buyer_name: "", sale_date: "2026-10-10T23:45:00-03:00", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+        { order_key: "mercadolivre|900|B|vol2", channel: "mercadolivre", external_id: "900", sku: "B", title: "", buyer_name: "", sale_date: "2026-10-10T23:45:00-03:00", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
       ]]]),
     );
     expect(plan.created).toBe(1);
@@ -482,20 +482,46 @@ describe("mapeamento Shopee confirmado pelo usuário (2026-12-15)", () => {
     for (const f of ["gross", "platform_fees", "other_fees"]) expect(plan.toWrite[0]).not.toHaveProperty(f);
     expect(plan.details[0]!.reason).toContain("campo vazio");
   });
-  it("padrão 2026+: cancelamento de venda cadastrada não altera nenhum pacote", () => {
+  it("padrão 2026+: cancelamento de venda cadastrada não cancela; só a data/hora da planilha prevalece", () => {
     const incoming = [{ ...incomingRow("mercadolivre|900|A|vol1", "900", 100, "A"),
       status: "Cancelada", is_cancelled: true, platform_fees: 20, shipping_fees: 10, refunds: 80 }];
     const existing = new Map([["mercadolivre|900|A|vol1",
-      { is_cancelled: false, status: "Concluída", gross: 100, refunds: 0, title: "Cabo", buyer_name: "Flavio", sku: "A" }]]);
+      { is_cancelled: false, status: "Concluída", gross: 100, refunds: 0, title: "Cabo", buyer_name: "Flavio", sku: "A", sale_date: "2026-10-01T08:00:00-03:00" }]]);
     const saleRows = new Map([["900", [
-      { order_key: "mercadolivre|900|A|vol1", channel: "mercadolivre", external_id: "900", sku: "A", title: "Cabo", buyer_name: "Flavio", is_cancelled: false, status: "Concluída", gross: 100, refunds: 0 },
-      { order_key: "mercadolivre|900|B|vol2", channel: "mercadolivre", external_id: "900", sku: "B", title: "Cabo", buyer_name: "Flavio", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+      { order_key: "mercadolivre|900|A|vol1", channel: "mercadolivre", external_id: "900", sku: "A", title: "Cabo", buyer_name: "Flavio", sale_date: "2026-10-01T08:00:00-03:00", is_cancelled: false, status: "Concluída", gross: 100, refunds: 0 },
+      { order_key: "mercadolivre|900|B|vol2", channel: "mercadolivre", external_id: "900", sku: "B", title: "Cabo", buyer_name: "Flavio", sale_date: "2026-10-01T08:00:00-03:00", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
       { order_key: "mercadolivre|900#2|C|vol1", channel: "mercadolivre", external_id: "900", sku: "C", title: "Outro", buyer_name: "Outra", is_cancelled: false, status: "Concluída", gross: 50, refunds: 0 },
     ]]]);
     const plan = planSync(incoming as never, existing as never, saleRows as never);
     expect(plan.cancelled).toBe(0);
-    expect(plan.toWrite).toHaveLength(0);
+    // Só data/hora nos 2 pacotes da venda (a #2 de outro cliente não).
+    expect(plan.toWrite).toEqual([
+      { order_key: "mercadolivre|900|A|vol1", channel: "mercadolivre", external_id: "900", sale_date: "2026-10-10T23:45:00-03:00" },
+      { order_key: "mercadolivre|900|B|vol2", channel: "mercadolivre", external_id: "900", sale_date: "2026-10-10T23:45:00-03:00" },
+    ]);
     expect(plan.details[0]).toMatchObject({ category: "ignorada" });
     expect(plan.details[0]!.reason).toContain("já cadastrada — importação não altera");
+  });
+});
+
+describe("data/hora da planilha prevalece (exceção ao preservar)", () => {
+  it("venda cadastrada: data/hora sobrescreve, resto preservado", () => {
+    const plan = planSync([incomingRow("mercadolivre|900|A|vol1", "900", 999, "A")],
+      new Map([["mercadolivre|900|A|vol1", { is_cancelled: false, status: "Concluída", gross: 100, refunds: 0, title: "Cabo", buyer_name: "Flavio", sku: "A", sale_date: "2026-10-01T08:00:00-03:00" }]]));
+    expect(plan.updated).toBe(1);
+    expect(plan.toWrite[0]).toMatchObject({ sale_date: "2026-10-10T23:45:00-03:00" });
+    expect(plan.toWrite[0]).not.toHaveProperty("gross");
+    expect(plan.details[0]!.reason).toContain("data/hora");
+  });
+  it("data assumida não sobrescreve a cadastrada", () => {
+    const row = { ...incomingRow("mercadolivre|900|A|vol1", "900", 100, "A"), date_assumed_note: "data assumida" };
+    const plan = planSync([row as never],
+      new Map([["mercadolivre|900|A|vol1", { is_cancelled: false, status: "Concluída", gross: 100, refunds: 0, title: "Cabo", buyer_name: "Flavio", sku: "A", sale_date: "2026-10-01T08:00:00-03:00" }]]));
+    for (const w of plan.toWrite) expect(w).not.toHaveProperty("sale_date");
+  });
+  it("pré-cadastro manual recebe a data/hora da planilha", () => {
+    const plan = planSync([incomingRow("mercadolivre|900|A|vol1", "900", 120, "A")], new Map(),
+      new Map([["900", [{ order_key: "manual|900|A|vol1", channel: "manual", external_id: "900", sku: "A", title: "", buyer_name: "", sale_date: "2026-12-16T09:00:00-03:00", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 }]]]));
+    expect(plan.toWrite[0]).toMatchObject({ order_key: "manual|900|A|vol1", sale_date: "2026-10-10T23:45:00-03:00" });
   });
 });

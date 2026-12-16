@@ -127,7 +127,11 @@ function Pedidos() {
         <Button size="sm" variant={negativeSale ? "default" : "outline"} onClick={() => setNegativeSale((v) => !v)}>
           VENDA NEGATIVA ({negativeSaleCount})
         </Button>
-        <Button size="sm" variant={withProblem ? "destructive" : "outline"} onClick={() => setWithProblem((v) => !v)} title="Mostrar só as vendas com problema (vermelhas); apertar de novo volta todas">
+        {/* Botão sempre vermelho; o painel normal nunca pinta linha.
+            Apertando, entra na visão só das com problema (aí sim
+            vermelhas com o motivo); corrigiu, sai da lista sozinha
+            porque o filtro recalcula; apertar de novo volta ao normal. */}
+        <Button size="sm" variant="destructive" className={withProblem ? "ring-2 ring-destructive/50 ring-offset-1" : "opacity-90"} onClick={() => setWithProblem((v) => !v)} title={withProblem ? "Voltar ao painel normal (todas as vendas, cor normal)" : "Entrar nas vendas com problema, uma por uma"}>
           COM PROBLEMA ({problemCount})
         </Button>
         {skuFilter && (
@@ -155,7 +159,7 @@ function Pedidos() {
               // linha (ex.: cupom da planilha interna) sempre aparece.
               const money = (v: number, applies = true) => (applies && v !== 0 ? fmtBRL(v) : "");
               const isShopee = g.channel === "shopee";
-              const problems = saleProblems(g.packages, costs);
+              const problems = withProblem ? saleProblems(g.packages, costs) : [];
               return (
                 <tr key={g.key} onClick={() => openSale(g)} className={`cursor-pointer border-t ${problems.length ? "bg-destructive/10 hover:bg-destructive/15" : "hover:bg-muted/60"}`}>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{formatInvoiceNumber(g.invoiceNumber, g.channel)}</td>

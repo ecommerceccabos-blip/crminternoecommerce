@@ -137,8 +137,8 @@ describe("parsers", () => {
     // duplicatas: vol1 vira cancelamento, vol2 é criado.
     const base = parseShopeeRows([["ID do pedido","Data de criação do pedido","Status do pedido","Número de referência SKU","Preço original"],["S1","2026-11-02 18:13","Cancelado","A",10],["S1","2026-11-02 18:13","Cancelado","A",10],["S2","2026-11-02 18:13","Concluído","A",5],["S3","2026-11-02 18:13","Concluído","A",5]]);
     const existing = new Map([
-      ["shopee|S1|A|vol1", { is_cancelled: false, status: "Concluído", gross: 10, refunds: 0 }],
-      ["shopee|S2|A|vol1", { is_cancelled: true, status: "Cancelado", gross: 5, refunds: 5 }],
+      ["shopee|S1|A|vol1", { is_cancelled: false, status: "Concluído", gross: 10, refunds: 0, sale_date: "2026-11-02T18:13:00-03:00" }],
+      ["shopee|S2|A|vol1", { is_cancelled: true, status: "Cancelado", gross: 5, refunds: 5, sale_date: "2026-11-02T18:13:00-03:00" }],
     ]);
     const p = planSync(base, existing);
     expect(p.cancelled).toBe(0);

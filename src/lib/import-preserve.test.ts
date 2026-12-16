@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fillOnlyEmpty, isEmptyValue, isPreserveYear } from "./import-preserve";
+import { fillOnlyEmpty, isEmptyValue, isPreserveYear, sheetDateOverride } from "./import-preserve";
 
 describe("padrão 2026/2027+ — importação só completa vazio", () => {
   it("vale de 2026 em diante, não em 2024/2025", () => {
@@ -25,5 +25,12 @@ describe("padrão 2026/2027+ — importação só completa vazio", () => {
     );
     expect(patch).toEqual({ title: "Cabo", total_meters: 30 });
     expect(filled).toEqual(["título", "LANCE"]);
+  });
+  it("exceção: data/hora da planilha prevalece; assumida/igual não", () => {
+    expect(sheetDateOverride("2026-10-01T08:00:00-03:00", "2026-10-10T23:45:00-03:00")).toBe("2026-10-10T23:45:00-03:00");
+    expect(sheetDateOverride(null, "2026-10-10T23:45:00-03:00")).toBe("2026-10-10T23:45:00-03:00");
+    expect(sheetDateOverride("2026-10-01T08:00:00-03:00", "2026-10-10T23:45:00-03:00", "data assumida")).toBeNull();
+    expect(sheetDateOverride("2026-10-10T23:45:00-03:00", "2026-10-11T02:45:00+00:00")).toBeNull();
+    expect(sheetDateOverride("2026-10-01T08:00:00-03:00", null)).toBeNull();
   });
 });

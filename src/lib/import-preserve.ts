@@ -9,6 +9,10 @@ import { saleYear } from "./locked-years";
  * nova). Cancelamento de venda que já existe NÃO altera o cadastro —
  * a linha vai para Ignoradas com o motivo abaixo; para cancelar uma
  * venda já registrada, a correção é manual no Drawer.
+ * EXCEÇÃO (2026-12-16): DATA E HORA sempre prevalecem da planilha —
+ * a importação atualiza sale_date da venda já cadastrada (inclusive
+ * pré-cadastro manual) mesmo já preenchida. Data assumida/inválida
+ * da planilha não sobrescreve; 2024/2025 blindados não são tocados.
  */
 export const PRESERVE_FROM_YEAR = 2026;
 export const ALREADY_REGISTERED_REASON = "já cadastrada — importação não altera";
@@ -50,4 +54,21 @@ export function fillOnlyEmpty(
     filled.push(label);
   }
   return { patch, filled };
+}
+
+/** Data/hora real da planilha (não assumida) que difere da cadastrada:
+ *  retorna a data da planilha para gravar; senão null. Compara o
+ *  instante, não o texto (fuso/formato diferente, mesmo momento, não
+ *  gera update). */
+export function sheetDateOverride(
+  existingDate: string | null | undefined,
+  incomingDate: string | null | undefined,
+  incomingAssumed?: string | null,
+): string | null {
+  if (!incomingDate || incomingAssumed) return null;
+  if (!existingDate) return incomingDate;
+  const a = Date.parse(existingDate);
+  const b = Date.parse(incomingDate);
+  if (!Number.isNaN(a) && !Number.isNaN(b)) return a === b ? null : incomingDate;
+  return existingDate === incomingDate ? null : incomingDate;
 }

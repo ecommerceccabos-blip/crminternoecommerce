@@ -1,7 +1,7 @@
 import * as XLSX from "xlsx";
-import { cancelledCleanFields, cleanCancelledRow, docType, fmtBRL, orderKeyWithVolume, saleIdentitySegment, type OrderInput } from "./finance";
+import { cancelledCleanFields, cleanCancelledRow, dedupeOrderWrites, docType, fmtBRL, orderKeyWithVolume, saleIdentitySegment, type OrderInput } from "./finance";
 import { existingLockedReason, existingLockedYearOf, isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
-import { ALREADY_REGISTERED_REASON, fillOnlyEmpty, isPreserveYear } from "./import-preserve";
+import { ALREADY_REGISTERED_REASON, fillOnlyEmpty, isPreserveYear, sheetDateOverride } from "./import-preserve";
 
 const CANCEL_RE = /cancelad|reembols|devolvid|devolu[cç][aã]o (conclu|finaliz|aprovad)|devolução$/i;
 
@@ -45,7 +45,6 @@ export function mercadoLivreShipping(receitaPorEnvio: unknown, tarifasDeEnvio: u
   const net = round2(num(receitaPorEnvio) + num(tarifasDeEnvio));
   return { shipping_fees: net < 0 ? -net : 0, shipping_excess: net > 0 ? net : 0 };
 }
-
 
 export function isCancelledStatus(...texts: string[]) {
   return texts.some((t) => CANCEL_RE.test(t));
@@ -825,15 +824,30 @@ export function planSync(
           (sameSale.length === 1 && isAwaiting(sameSale[0]!, true) &&
             (incomingBySale.get(o.external_id) ?? 1) === 1 ? sameSale[0] : undefined);
       const saleAlreadyCancelled = !!target?.is_cancelled || sameSale.some((x) => x.is_cancelled);
+      // Exceção ao preservar: data/hora da planilha sempre prevalece
+      // (todos os pacotes da venda), mesmo quando o resto da linha é
+      // ignorado. Data assumida não sobrescreve.
+      const pushDateOnly = (rows: { order_key: string; channel?: string; sale_date?: string | null }[]) => {
+        let applied = false;
+        for (const x of rows) {
+          const d = sheetDateOverride(x.sale_date, o.sale_date, o.date_assumed_note);
+          if (!d) continue;
+          plan.toWrite.push({ order_key: x.order_key, channel: x.channel ?? x.order_key.split("|")[0], external_id: o.external_id, sale_date: d } as unknown as PlatformOrderInput);
+          applied = true;
+        }
+        return applied;
+      };
       if (o.is_cancelled && !saleAlreadyCancelled && (target || sameSale.length)) {
+        const dateApplied = pushDateOnly(sameSale.length ? sameSale : [target!]);
         plan.skipped++;
-        plan.details.push({ ...base, category: "ignorada", reason: `Cancelamento não aplicado: ${ALREADY_REGISTERED_REASON}.` });
+        plan.details.push({ ...base, category: "ignorada", reason: `Cancelamento não aplicado: ${ALREADY_REGISTERED_REASON}.${dateApplied ? " Data/hora da planilha aplicada." : ""}` });
         continue;
       }
       if (target) {
         if (target.is_cancelled && !o.is_cancelled) {
+          const dateApplied = pushDateOnly(sameSale.length ? sameSale : [target]);
           plan.skipped++;
-          plan.details.push({ ...base, category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento." });
+          plan.details.push({ ...base, category: "ignorada", reason: `Já cancelada — a planilha antiga não desfaz o cancelamento.${dateApplied ? " Data/hora da planilha aplicada." : ""}` });
           continue;
         }
         const { patch, filled } = fillOnlyEmpty(
@@ -856,6 +870,8 @@ export function planSync(
           patch["sku"] = o.sku;
           if (!filled.includes("SKU")) filled.push("SKU");
         }
+        const dateOverride = sheetDateOverride(target.sale_date, o.sale_date, o.date_assumed_note);
+        if (dateOverride) { patch["sale_date"] = dateOverride; filled.push("data/hora"); }
         const targetChannel = target.channel ?? target.order_key.split("|")[0];
         if (targetChannel !== o.channel && isAwaiting(target, true)) {
           patch["channel"] = o.channel;
@@ -873,11 +889,23 @@ export function planSync(
           channel: (patch["channel"] as string) ?? targetChannel,
           external_id: o.external_id, ...patch,
         } as unknown as PlatformOrderInput);
-        plan.details.push({ ...base, order_key: target.order_key, category: "atualizada", reason: `Completou só campo vazio (${filled.join(", ")}); dado já cadastrado preservado.${assumedSuffix}` });
+        // Os outros pacotes da mesma venda acompanham a data/hora.
+        pushDateOnly(sameSale.filter((x) => x.order_key !== target.order_key));
+        plan.details.push({ ...base, order_key: target.order_key, category: "atualizada", reason: `Completou só campo vazio (${filled.join(", ")}); dado já cadastrado preservado${dateOverride ? ", exceto data/hora da planilha" : ""}.${assumedSuffix}` });
         continue;
       }
     }
 
+    // Pacote novo de venda já cadastrada (preserve, sem target): os
+    // pacotes cadastrados acompanham a data/hora da planilha.
+    if (preserve && relevantRows.length && !o.date_assumed_note) {
+      const segmentNow = saleIdentitySegment(o);
+      for (const x of relevantRows) {
+        if (saleIdentitySegment({ external_id: x.external_id ?? o.external_id, order_key: x.order_key }) !== segmentNow) continue;
+        const d = sheetDateOverride(x.sale_date, o.sale_date, o.date_assumed_note);
+        if (d) plan.toWrite.push({ order_key: x.order_key, channel: x.channel ?? x.order_key.split("|")[0], external_id: o.external_id, sale_date: d } as unknown as PlatformOrderInput);
+      }
+    }
     // Cancelamento vale para a venda inteira: os outros pacotes já
     // registrados da mesma identidade também limpam (bruto de cada
     // um mantido, estorno = bruto dele, resto zerado), mesmo que a
@@ -956,6 +984,9 @@ export function planSync(
         // nunca são apagados pela planilha da plataforma.
         const written: PlatformOrderInput = {
           ...clean,
+          // Data/hora da planilha prevalece; assumida não sobrescreve
+          // a data do pré-cadastro.
+          ...(o.date_assumed_note && ph.sale_date ? { sale_date: ph.sale_date } : {}),
           order_key: ph.order_key,
           ...(Number(clean.gross) === 0 && Number(ph.gross) > 0 ? { gross: Number(ph.gross) } : {}),
           ...(ph.total_meters ? { total_meters: ph.total_meters } : {}),
@@ -975,7 +1006,7 @@ export function planSync(
           plan.cancelled++;
           plan.toWrite.push(writtenClean);
           plan.details.push({ ...base, category: "cancelamento", reason: `Pré-cadastro manual atualizado — status "${ph.status || "Concluída"}" → "Cancelado"; estorno ${fmtBRL(Number(o.refunds) || 0)}.` });
-        } else if (!isAwaiting(ph, true) && ph.status === o.status && Number(ph.gross) === Number(o.gross) && Number(ph.refunds) === Number(o.refunds) &&
+        } else if (!isAwaiting(ph, true) && !sheetDateOverride(ph.sale_date, o.sale_date, o.date_assumed_note) && ph.status === o.status && Number(ph.gross) === Number(o.gross) && Number(ph.refunds) === Number(o.refunds) &&
           (o.discounts === undefined || Number(ph.discounts ?? 0) === Number(o.discounts)) &&
           (ph.shipping_fees === undefined || Number(ph.shipping_fees ?? 0) === Number(o.shipping_fees ?? 0)) &&
           (ph.platform_fees === undefined || Number(ph.platform_fees ?? 0) === Number(o.platform_fees ?? 0)) &&
@@ -1000,10 +1031,14 @@ export function planSync(
       }
     }
     if (e.is_cancelled && !o.is_cancelled) {
+      const d = sheetDateOverride(e.sale_date, o.sale_date, o.date_assumed_note);
+      if (d) plan.toWrite.push({ order_key: o.order_key, channel: o.channel, external_id: o.external_id, sale_date: d } as unknown as PlatformOrderInput);
       plan.skipped++;
-      plan.details.push({ ...base, category: "ignorada", reason: "Já cancelada — a planilha antiga não desfaz o cancelamento." });
+      plan.details.push({ ...base, category: "ignorada", reason: `Já cancelada — a planilha antiga não desfaz o cancelamento.${d ? " Data/hora da planilha aplicada." : ""}` });
       continue;
     }
+    // Data assumida nunca sobrescreve a cadastrada nas escritas abaixo.
+    if (o.date_assumed_note && e.sale_date) clean.sale_date = e.sale_date;
     if (!e.is_cancelled && o.is_cancelled) {
       plan.cancelled++;
       plan.toWrite.push(clean);
@@ -1011,13 +1046,14 @@ export function planSync(
       continue;
     }
     const changes: string[] = [];
+    if (sheetDateOverride(e.sale_date, o.sale_date, o.date_assumed_note)) changes.push(`Data/hora ${e.sale_date ?? "—"} → ${o.sale_date}`);
     if (e.status !== o.status) changes.push(`Status "${e.status || "—"}" → "${o.status || "—"}"`);
     if (Number(e.gross) !== Number(o.gross)) changes.push(`Bruto ${fmtBRL(Number(e.gross))} → ${fmtBRL(Number(o.gross))}`);
     if (Number(e.refunds) !== Number(o.refunds)) changes.push(`Estorno ${fmtBRL(Number(e.refunds))} → ${fmtBRL(Number(o.refunds))}`);
     // Cupom só compara quando a planilha traz Total/cupom (discounts
     // definido); sem isso, re-subida não apaga cupom já gravado.
     if (o.discounts !== undefined && Number(e.discounts ?? 0) !== Number(o.discounts)) changes.push(`Cupom ${fmtBRL(Number(e.discounts ?? 0))} → ${fmtBRL(Number(o.discounts))}`);
-    // LANCE vindo da metragem no título: re-subida completa venda já
+    // LANCE vindo da planilha: re-subida completa venda já
     // importada sem metragem (só compara quando a planilha traz).
     if (o.total_meters != null && Number(e.total_meters ?? 0) !== Number(o.total_meters)) changes.push(`LANCE ${Number(e.total_meters ?? 0)} m → ${Number(o.total_meters)} m`);
     // Valores da plataforma (ex.: mapeamento Shopee corrigido):
@@ -1047,5 +1083,8 @@ export function planSync(
     plan.skipped++;
     plan.details.push({ ...base, category: "ignorada", reason: "Já importada, sem mudança." });
   }
+  // Writes da mesma order_key (ex.: data/hora dos outros pacotes +
+  // complemento do pacote) juntam num só.
+  plan.toWrite = dedupeOrderWrites(plan.toWrite);
   return plan;
 }
