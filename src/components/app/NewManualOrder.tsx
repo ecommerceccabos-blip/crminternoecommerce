@@ -260,14 +260,16 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
               ))}
             </div>
           )}
-          <div className="space-y-1">
-            <label className="font-medium">NF-e</label>
-            <Input value={form.invoice} onChange={(e) => set({ invoice: e.target.value })} placeholder="Nº da NF-e (opcional)" />
-            <p className="text-xs text-muted-foreground">Série automática quando a planilha completar: Mercado Livre série 02 · Shopee série 04.</p>
-          </div>
+          {/* Ao lado do Custo G3 fica o Nº Pedido G3; embaixo, a NF-e
+              (pedido dele pelo print em 2026-12-16). */}
           <div className="space-y-1">
             <label className="font-medium">Nº Pedido G3</label>
             <Input value={form.g3Order} onChange={(e) => set({ g3Order: e.target.value })} placeholder="Pedido G3 (opcional)" />
+          </div>
+          <div className="col-span-2 space-y-1">
+            <label className="font-medium">NF-e</label>
+            <Input value={form.invoice} onChange={(e) => set({ invoice: e.target.value })} placeholder="Nº da NF-e (opcional)" />
+            <p className="text-xs text-muted-foreground">Série automática quando a planilha completar: Mercado Livre série 02 · Shopee série 04.</p>
           </div>
           <div className="col-span-2 space-y-1">
             <label className="font-medium">Observação</label>
