@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -539,11 +539,19 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     toast.success(isPendencia ? "Alterações salvas — venda marcada como pendência" : "Alterações salvas");
     qc.invalidateQueries({ queryKey: ["orders"] });
   }
+  const g3OrderNumber = sale.g3Order.trim() || order.internal_order_id?.trim() ||
+    packages.map((x) => x.internal_order_id?.trim()).find(Boolean) || "";
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent className="flex w-full flex-col gap-0 overflow-y-auto p-0 sm:max-w-lg">
-        <SheetHeader className="px-6 pt-6"><SheetTitle className="font-mono text-base">{channelLabel(order.channel) ? `${channelLabel(order.channel)} · ` : ""}{order.external_id}{totalPackages > 1 ? ` · ${totalPackages} pacotes` : ""}</SheetTitle></SheetHeader>
-        <div className="flex-1 space-y-4 px-6 pb-4 pt-4 text-sm">
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="flex max-h-[92vh] w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+        <DialogHeader className="px-6 pt-6">
+          <DialogTitle className="pr-8 font-mono text-base">{channelLabel(order.channel) ? `${channelLabel(order.channel)} · ` : ""}{order.external_id}{totalPackages > 1 ? ` · ${totalPackages} pacotes` : ""}</DialogTitle>
+          <p className="text-left text-sm">
+            <span className="text-muted-foreground">Pedido G3: </span>
+            <strong className="font-mono text-base">{g3OrderNumber || "—"}</strong>
+          </p>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-4 pt-4 text-sm">
           {!locked && (
             <p className="rounded-md border border-orange-300 bg-orange-50 px-3 py-2 text-orange-900 dark:border-orange-500/50 dark:bg-orange-950/30 dark:text-orange-100">
               Campos destacados são editáveis — altere e clique em Salvar alterações.
@@ -739,7 +747,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
           {locked && <p className="text-center text-sm font-medium text-amber-700 dark:text-amber-300">{lockedYear} blindado — somente leitura</p>}
           <Button size="lg" onClick={save} className="w-full bg-orange-600 text-base text-white hover:bg-orange-700">Salvar alterações</Button>
         </div>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }
