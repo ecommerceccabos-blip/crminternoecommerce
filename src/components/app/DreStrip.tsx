@@ -4,10 +4,10 @@ import { fmtBRL, fmtNum, fmtPct, isCleanCancelled, type Dre, type Order } from "
 
 function Cell({ label, value, sub, tone }: { label: string; value: string; sub?: string | undefined; tone?: string | undefined }) {
   return (
-    <div className="bg-card px-3 py-2.5">
-      <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
-      <div className={`tabular mt-0.5 text-base font-semibold ${tone ?? ""}`}>{value}</div>
-      {sub && <div className="tabular text-xs text-muted-foreground">{sub}</div>}
+    <div className="min-w-0 bg-card px-2.5 py-1.5">
+      <div className="truncate text-[10px] uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className={`tabular truncate text-sm font-semibold leading-tight ${tone ?? ""}`}>{value}</div>
+      {sub && <div className="tabular truncate text-[11px] leading-tight text-muted-foreground">{sub}</div>}
     </div>
   );
 }
@@ -19,19 +19,19 @@ function Goal({ gross, goalKey }: { gross: number; goalKey: string }) {
   const pct = goal > 0 ? gross / goal : 0;
   const left = Math.max(goal - gross, 0);
   return (
-    <div className="bg-accent px-3 py-2.5">
-      <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Meta Mensal</div>
+    <div className="min-w-0 bg-accent px-2.5 py-1.5">
+      <div className="truncate text-[10px] uppercase tracking-wide text-muted-foreground">Meta Mensal</div>
       <input aria-label="Meta Mensal" defaultValue={goal || ""} key={`${goalKey}-${goal}`} onBlur={(e) => save(e.target.value)} placeholder="Definir meta (R$)"
-        className="tabular mt-0.5 w-full rounded border bg-card px-1.5 py-0.5 text-sm" />
+        className="tabular w-full rounded border bg-card px-1.5 py-0 text-sm leading-tight" />
       {goal > 0 && <>
-        <div className="mt-1 h-1.5 overflow-hidden rounded bg-border"><div className="h-full bg-primary" style={{ width: `${Math.min(pct * 100, 100)}%` }} /></div>
-        <div className="tabular mt-1 text-xs">{fmtPct(pct)} atingido · {left > 0 ? `faltam ${fmtBRL(left)}` : "meta batida"}</div>
+        <div className="mt-0.5 h-1 overflow-hidden rounded bg-border"><div className="h-full bg-primary" style={{ width: `${Math.min(pct * 100, 100)}%` }} /></div>
+        <div className="tabular truncate text-[11px] leading-tight">{fmtPct(pct)} atingido · {left > 0 ? `faltam ${fmtBRL(left)}` : "meta batida"}</div>
       </>}
     </div>
   );
 }
 
-export function DreStrip({ dre, orders, goalKey }: { dre: Dre; orders: Order[]; goalKey?: string | undefined }) {
+export function DreStrip({ dre, orders, goalKey, onNewOrder }: { dre: Dre; orders: Order[]; goalKey?: string | undefined; onNewOrder?: (() => void) | undefined }) {
   let taxas = 0, fretes = 0, cupons = 0;
   for (const o of orders) {
     if (isCleanCancelled(o)) continue; // cancelada limpa: só bruto/estorno
@@ -50,12 +50,24 @@ export function DreStrip({ dre, orders, goalKey }: { dre: Dre; orders: Order[]; 
     ["Gordura", fmtBRL(dre.profit), `Margem ${fmtPct(dre.margin)}`, dre.profit < 0 ? "text-destructive" : "text-positive"],
   ];
   return (
-    <div className="space-y-2">
-      <div className={`grid grid-cols-2 gap-px overflow-hidden rounded-md border bg-border ${goalKey ? "lg:grid-cols-4" : "lg:grid-cols-3"}`}>
+    <div className="space-y-1.5">
+      {/* Topo compacto: blocos estreitos e o botão Novo Pedido grande ao
+          lado da Meta (pedido dele no print de 2026-12-16), sem espaço
+          branco excessivo. Só exibição — valores/somas do DRE intactos. */}
+      <div className={`grid grid-cols-2 gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-3 ${onNewOrder ? "lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1.15fr)_minmax(150px,0.9fr)]" : goalKey ? "lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1.15fr)]" : "lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,0.85fr)]"}`}>
         <Cell label="Faturamento Bruto" value={fmtBRL(dre.gross)} />
         <Cell label="Ticket Médio Bruto" value={fmtBRL(dre.ticket)} />
         <Cell label="Nº de Vendas Bruto" value={fmtNum(dre.salesCount)} />
         {goalKey && <Goal gross={dre.gross} goalKey={goalKey} />}
+        {onNewOrder && (
+          <button
+            type="button"
+            onClick={onNewOrder}
+            className="col-span-2 flex min-h-[52px] items-center justify-center gap-1.5 bg-orange-500 px-3 py-2 text-base font-bold text-white transition-colors hover:bg-orange-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-700 sm:col-span-1"
+          >
+            + Novo Pedido
+          </button>
+        )}
       </div>
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-4 lg:grid-cols-8">
         {second.map(([l, v, s, t]) => <Cell key={l} label={l} value={v} sub={s} tone={t} />)}
