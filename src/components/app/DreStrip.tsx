@@ -12,11 +12,13 @@ function Cell({ label, value, sub, tone }: { label: string; value: string; sub?:
   );
 }
 
-function Goal({ gross, goalKey }: { gross: number; goalKey: string }) {
+function Goal({ gross, profit, goalKey }: { gross: number; profit: number; goalKey: string }) {
   const [goal, setGoal] = useState(0);
   useEffect(() => { setGoal(Number(localStorage.getItem(`meta:${goalKey}`) ?? 0)); }, [goalKey]);
   const save = (v: string) => { const n = Number(v.replace(/\./g, "").replace(",", ".")) || 0; setGoal(n); localStorage.setItem(`meta:${goalKey}`, String(n)); };
-  const pct = goal > 0 ? gross / goal : 0;
+  // Meta negativa: gordura < 0 (ex. ADS com bruto ainda 0) mostra %
+  // negativo = gordura/meta, nunca 0,0% neutro. Faltam segue meta-bruto.
+  const pct = goal > 0 ? (profit < 0 ? profit / goal : gross / goal) : 0;
   const left = Math.max(goal - gross, 0);
   return (
     <div className="min-w-0 bg-accent px-2.5 py-1.5">
@@ -24,14 +26,14 @@ function Goal({ gross, goalKey }: { gross: number; goalKey: string }) {
       <input aria-label="Meta Mensal" defaultValue={goal || ""} key={`${goalKey}-${goal}`} onBlur={(e) => save(e.target.value)} placeholder="Definir meta (R$)"
         className="tabular w-full rounded border bg-card px-1.5 py-0 text-sm leading-tight" />
       {goal > 0 && <>
-        <div className="mt-0.5 h-1 overflow-hidden rounded bg-border"><div className="h-full bg-primary" style={{ width: `${Math.min(pct * 100, 100)}%` }} /></div>
-        <div className="tabular truncate text-[11px] leading-tight">{fmtPct(pct)} atingido · {left > 0 ? `faltam ${fmtBRL(left)}` : "meta batida"}</div>
+        <div className="mt-0.5 h-1 overflow-hidden rounded bg-border"><div className={`h-full ${pct < 0 ? "bg-destructive" : "bg-primary"}`} style={{ width: `${Math.min(Math.abs(pct) * 100, 100)}%` }} /></div>
+        <div className={`tabular truncate text-[11px] leading-tight ${pct < 0 ? "font-semibold text-destructive" : ""}`}>{fmtPct(pct)} atingido · {left > 0 ? `faltam ${fmtBRL(left)}` : "meta batida"}</div>
       </>}
     </div>
   );
 }
 
-export function DreStrip({ dre, orders, goalKey, onNewOrder }: { dre: Dre; orders: Order[]; goalKey?: string | undefined; onNewOrder?: (() => void) | undefined }) {
+export function DreStrip({ dre, orders, goalKey, onNewOrder, showMissingCostWarning = true }: { dre: Dre; orders: Order[]; goalKey?: string | undefined; onNewOrder?: (() => void) | undefined; showMissingCostWarning?: boolean | undefined }) {
   let taxas = 0, fretes = 0, cupons = 0;
   for (const o of orders) {
     if (isCleanCancelled(o)) continue; // cancelada limpa: só bruto/estorno
@@ -58,7 +60,7 @@ export function DreStrip({ dre, orders, goalKey, onNewOrder }: { dre: Dre; order
         <Cell label="Faturamento Bruto" value={fmtBRL(dre.gross)} />
         <Cell label="Ticket Médio Bruto" value={fmtBRL(dre.ticket)} />
         <Cell label="Nº de Vendas Bruto" value={fmtNum(dre.salesCount)} />
-        {goalKey && <Goal gross={dre.gross} goalKey={goalKey} />}
+        {goalKey && <Goal gross={dre.gross} profit={dre.profit} goalKey={goalKey} />}
         {onNewOrder && (
           <button
             type="button"
@@ -72,7 +74,9 @@ export function DreStrip({ dre, orders, goalKey, onNewOrder }: { dre: Dre; order
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-4 lg:grid-cols-8">
         {second.map(([l, v, s, t]) => <Cell key={l} label={l} value={v} sub={s} tone={t} />)}
       </div>
-      {dre.missingCostSkus.length > 0 && (
+      {/* Aviso sem Custo G3: fora da Prévia do Mês (pedido dele em
+          2026-12-16); continua em Pedidos/Fechamento Anual. */}
+      {showMissingCostWarning && dre.missingCostSkus.length > 0 && (
         <p className="text-xs text-destructive">
           <Link to="/pedidos" search={{ semCusto: true }} className="font-medium underline underline-offset-2">
             {dre.missingCostSkus.length} SKU(s) sem Custo G3 cadastrado — o lucro está superestimado

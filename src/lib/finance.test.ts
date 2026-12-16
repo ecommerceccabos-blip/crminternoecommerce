@@ -107,6 +107,17 @@ describe("ADS por ano", () => {
     const d = computeDre([adSale("2024-06-10T10:00:00-03:00")], {}, [{ month: "2024-06-01", amount: 900 }]);
     expect(d.ads).toBe(100);
   });
+  it("margem negativa: bruto 0 e gordura negativa (só ADS) mostra -100%, nunca 0,0%", () => {
+    const d = computeDre([], {}, [{ month: "2026-12-01", amount: 16451.61 }]);
+    expect(d.gross).toBe(0);
+    expect(d.profit).toBeCloseTo(-16451.61);
+    expect(d.margin).toBe(-1);
+  });
+  it("margem negativa com venda: gordura negativa sobre o líquido", () => {
+    const d = computeDre([o({ sale_date: "2026-12-10T10:00:00-03:00", gross: 100, g3_cost: 150 })], {}, []);
+    expect(d.profit).toBe(-50);
+    expect(d.margin).toBe(-0.5);
+  });
 });
 
 describe("parsers", () => {

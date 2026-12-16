@@ -360,7 +360,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
 
       {/* Painel DRE fixo no topo, sempre com o resultado geral do período. */}
       <div className="sticky top-0 z-30 bg-background pb-2">
-        <DreStrip dre={dre} orders={orders} goalKey={yearly ? undefined : month} onNewOrder={yearly ? undefined : () => setNewOrderOpen(true)} />
+        <DreStrip dre={dre} orders={orders} goalKey={yearly ? undefined : month} onNewOrder={yearly ? undefined : () => setNewOrderOpen(true)} showMissingCostWarning={yearly} />
       </div>
 
       {!loading && orders.length === 0 && (

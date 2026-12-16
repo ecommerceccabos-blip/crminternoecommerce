@@ -456,7 +456,10 @@ export function computeDre(orders: Order[], costs: CostMap, adExpenses: AdExpens
     gross, refunds, net, salesCount: sales.size,
     ticket: sales.size ? gross / sales.size : 0,
     deductions, bonuses, cmv, ads, profit,
-    margin: net > 0 ? profit / net : 0,
+    // Margem negativa quando a gordura é negativa: com líquido > 0 é
+    // gordura/líquido; sem líquido (bruto 0, ex. só ADS no mês) e
+    // gordura < 0 mostra -100%, nunca 0,0% neutro.
+    margin: net > 0 ? profit / net : profit < 0 ? -1 : profit > 0 ? 1 : 0,
     missingCostSkus: [...missing],
   };
 }
