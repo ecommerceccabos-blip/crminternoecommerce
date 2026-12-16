@@ -147,5 +147,12 @@ describe("venda com problema (linha vermelha)", () => {
     expect(saleMatchesFilters(problema, { withProblem: true })).toBe(true);
     expect(saleMatchesFilters(ok, { withProblem: true })).toBe(false);
     expect(countProblemSales([problema, ok])).toBe(1);
+    // Painel normal: problema fora, ok dentro; corrigida volta.
+    expect(saleMatchesFilters(problema, {})).toBe(false);
+    expect(saleMatchesFilters(ok, {})).toBe(true);
+    // DRE soma tudo (normal + problema).
+    expect(saleMatchesFilters(problema, { includeProblems: true })).toBe(true);
+    // Sem Custo G3 / VENDA NEGATIVA continuam enxergando as suas.
+    expect(saleMatchesFilters(problema, { missingG3: true })).toBe(true);
   });
 });

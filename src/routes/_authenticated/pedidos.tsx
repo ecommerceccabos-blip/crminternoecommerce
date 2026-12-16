@@ -66,13 +66,19 @@ function Pedidos() {
     [allSales, q, skuFilter, channel, status, year, missingG3, negativeSale, withProblem, costs],
   );
   const filtered = useMemo(() => grouped.flatMap((g) => g.packages), [grouped]);
+  // DRE do topo soma TUDO (normal + com problema): a separação do
+  // painel não muda número nenhum.
+  const dreOrders = useMemo(
+    () => allSales.filter((g) => saleMatchesFilters(g, { query: q, sku: skuFilter, channel, status, year, missingG3, negativeSale, includeProblems: true, costs })).flatMap((g) => g.packages),
+    [allSales, q, skuFilter, channel, status, year, missingG3, negativeSale, costs],
+  );
   // Filtro de canal derivado dos pedidos presentes: só aparece
   // plataforma com dado cadastrado; manual/balcão/WhatsApp fora.
   const channelOptions = useMemo(() => presentChannelOptions(orders), [orders]);
   useEffect(() => {
     if (!loading && channel !== "all" && !channelOptions.some((c) => c.value === channel)) setChannel("all");
   }, [loading, channel, channelOptions]);
-  const fdre = useMemo(() => (filtered.length === orders.length ? dre : computeDre(filtered, costs, adExpenses)), [filtered, orders, costs, adExpenses, dre]);
+  const fdre = useMemo(() => (dreOrders.length === orders.length ? dre : computeDre(dreOrders, costs, adExpenses)), [dreOrders, orders, costs, adExpenses, dre]);
 
   const openSale = (g: ConsolidatedSale) => {
     setOpen(g);
@@ -104,7 +110,7 @@ function Pedidos() {
   return (
     <div className="space-y-4">
       <h1 className="text-lg font-semibold">Pedidos</h1>
-      <DreStrip dre={fdre} orders={filtered} />
+      <DreStrip dre={fdre} orders={dreOrders} />
       <div className="flex flex-wrap items-center gap-2">
         <Input placeholder="Buscar ID, cliente, CPF/CNPJ, SKU, NF-e ou Pedido G3" value={q} onChange={(e) => setQ(e.target.value)} className="w-72" />
         <Select value={channel} onValueChange={setChannel}>
@@ -127,11 +133,11 @@ function Pedidos() {
         <Button size="sm" variant={negativeSale ? "default" : "outline"} onClick={() => setNegativeSale((v) => !v)}>
           VENDA NEGATIVA ({negativeSaleCount})
         </Button>
-        {/* Botão sempre vermelho; o painel normal nunca pinta linha.
-            Apertando, entra na visão só das com problema (aí sim
-            vermelhas com o motivo); corrigiu, sai da lista sozinha
-            porque o filtro recalcula; apertar de novo volta ao normal. */}
-        <Button size="sm" variant="destructive" className={withProblem ? "ring-2 ring-destructive/50 ring-offset-1" : "opacity-90"} onClick={() => setWithProblem((v) => !v)} title={withProblem ? "Voltar ao painel normal (todas as vendas, cor normal)" : "Entrar nas vendas com problema, uma por uma"}>
+        {/* Botão sempre vermelho com o contador das que estão dentro.
+            Venda com problema sai do painel normal e fica só aqui
+            dentro (vermelha, com o motivo); corrigiu, volta ao painel
+            normal sozinha porque o filtro recalcula. DRE soma tudo. */}
+        <Button size="sm" variant="destructive" className={withProblem ? "ring-2 ring-destructive/50 ring-offset-1" : "opacity-90"} onClick={() => setWithProblem((v) => !v)} title={withProblem ? "Voltar ao painel normal (só vendas sem problema)" : "Entrar nas vendas com problema, uma por uma"}>
           COM PROBLEMA ({problemCount})
         </Button>
         {skuFilter && (

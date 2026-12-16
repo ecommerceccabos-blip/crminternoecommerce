@@ -95,6 +95,8 @@ export type OrderListFilters = {
   missingG3?: boolean;
   negativeSale?: boolean;
   withProblem?: boolean;
+  /** Só para o DRE do topo: soma normal + com problema (tudo). */
+  includeProblems?: boolean;
   /** Preços do metro por SKU, para o filtro sem Custo G3 saber quem
    *  já tem custo calculado (metro × LANCE). */
   costs?: CostMap;
@@ -115,7 +117,12 @@ export function saleMatchesFilters(g: FilterableSale, f: OrderListFilters): bool
   if (f.year && f.year !== "all" && !g.packages.some((p) => String(p.sale_date ?? "").slice(0, 4) === f.year)) return false;
   if (f.missingG3 && !g.packages.some((p) => isMissingG3(p, f.costs ?? {}))) return false;
   if (f.negativeSale && !isNegativeSale(g.packages, f.costs ?? {})) return false;
-  if (f.withProblem && !hasProblem(g.packages, f.costs ?? {})) return false;
+  // Painel normal mostra só venda sem problema; as com problema ficam
+  // só dentro do botão vermelho COM PROBLEMA (withProblem). Os filtros
+  // Sem Custo G3 / VENDA NEGATIVA continuam enxergando as suas, e o DRE
+  // (includeProblems) soma tudo, sem mudar número.
+  if (f.withProblem) { if (!hasProblem(g.packages, f.costs ?? {})) return false; }
+  else if (!f.includeProblems && !f.missingG3 && !f.negativeSale && hasProblem(g.packages, f.costs ?? {})) return false;
   if (f.sku && !g.packages.some((p) => matchesExactSku(p, f.sku!))) return false;
   if (f.query && !g.packages.some((p) => matchesOrderSearch(p, f.query!))) return false;
   return true;

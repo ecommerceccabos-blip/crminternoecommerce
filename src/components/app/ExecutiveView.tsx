@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { DreStrip } from "@/components/app/DreStrip";
 import { NewManualOrder } from "@/components/app/NewManualOrder";
@@ -350,6 +351,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
             className="w-44"
           />
         )}
+        {!yearly && <Button size="sm" onClick={() => setNewOrderOpen(true)}>Novo Pedido</Button>}
         {loading && <span className="text-sm text-muted-foreground">Carregando…</span>}
         {selectedRegion && (
           <span className="text-sm text-muted-foreground">
@@ -360,7 +362,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
 
       {/* Painel DRE fixo no topo, sempre com o resultado geral do período. */}
       <div className="sticky top-0 z-30 bg-background pb-2">
-        <DreStrip dre={dre} orders={orders} goalKey={yearly ? undefined : month} onNewOrder={yearly ? undefined : () => setNewOrderOpen(true)} showMissingCostWarning={yearly} />
+        <DreStrip dre={dre} orders={orders} goalKey={yearly ? undefined : month} showMissingCostWarning={yearly} />
       </div>
 
       {!loading && orders.length === 0 && (
