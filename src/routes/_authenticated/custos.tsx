@@ -6,7 +6,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fetchCosts } from "@/lib/data";
-import { downloadCostSheet, readCostFile } from "@/lib/cost-sheet";
+import { downloadCostSheet, parseCostNumber, readCostFile } from "@/lib/cost-sheet";
+import { mergeSkuCostRows, skuCostWrite, type SkuCostDisplayRow } from "@/lib/sku-costs";
 import { errorMessage } from "@/lib/error-message";
 
 export const Route = createFileRoute("/_authenticated/custos")({
@@ -34,23 +35,59 @@ function Custos() {
   const [newSku, setNewSku] = useState({ sku: "", description: "", unit_cost: "" });
 
   const rows = useMemo(() => {
-    const saved = new Map((costs.data?.rows ?? []).map((r) => [r.sku, r]));
-    const all = new Map<string, { sku: string; description: string; unit_cost: number | null }>();
-    for (const [sku, title] of sold.data ?? []) all.set(sku, { sku, description: saved.get(sku)?.description || title, unit_cost: saved.get(sku)?.unit_cost ?? null });
-    for (const r of saved.values()) if (!all.has(r.sku)) all.set(r.sku, { ...r, unit_cost: Number(r.unit_cost) });
+    const all = mergeSkuCostRows(costs.data?.rows ?? [], sold.data ?? new Map());
     const f = filter.toLowerCase();
-    return [...all.values()].filter((r) => !f || r.sku.toLowerCase().includes(f) || r.description.toLowerCase().includes(f))
-      .sort((a, b) => (a.unit_cost === null ? -1 : 0) - (b.unit_cost === null ? -1 : 0) || a.sku.localeCompare(b.sku));
+    return all.filter((r) => !f || r.sku.toLowerCase().includes(f) || r.description.toLowerCase().includes(f) || r.soldTitle.toLowerCase().includes(f));
   }, [costs.data, sold.data, filter]);
+  const savedCount = costs.data?.rows.length ?? 0;
 
-  async function saveCost(sku: string, description: string, value: string) {
-    if (value.trim() === "") return;
-    const unit_cost = Number(value.replace(",", "."));
-    if (!isFinite(unit_cost) || unit_cost < 0) { toast.error("Preço do metro inválido"); return; }
-    const { error } = await supabase.from("sku_costs").upsert({ sku, description, unit_cost, updated_at: new Date().toISOString() });
-    if (error) { toast.error("Erro ao salvar preço do metro"); return; }
-    toast.success(`Preço do metro de ${sku} salvo`);
+  /** Grava título/preço do SKU; sem título e sem preço apaga a linha. */
+  async function writeSku(sku: string, description: string, unitCost: number | null, okMessage: string) {
+    const write = skuCostWrite(sku, description, unitCost);
+    const { error } = write.action === "delete"
+      ? await supabase.from("sku_costs").delete().eq("sku", sku)
+      : await supabase.from("sku_costs").upsert({ ...write.row, updated_at: new Date().toISOString() });
+    if (error) { toast.error(errorMessage(error, "Erro ao salvar SKU")); return false; }
+    toast.success(okMessage);
     qc.invalidateQueries({ queryKey: ["costs"] });
+    return true;
+  }
+
+  async function saveTitle(row: SkuCostDisplayRow, value: string) {
+    if (value.trim() === row.description) return;
+    await writeSku(row.sku, value, row.unit_cost, value.trim() ? `Título de ${row.sku} salvo` : `Título de ${row.sku} limpo`);
+  }
+
+  async function saveCost(row: SkuCostDisplayRow, value: string) {
+    if (value.trim() === "") {
+      if (row.unit_cost === null) return;
+      await writeSku(row.sku, row.description, null, `Preço do metro de ${row.sku} limpo`);
+      return;
+    }
+    const unit_cost = parseCostNumber(value);
+    if (unit_cost === null || unit_cost <= 0) { toast.error("Preço do metro inválido — para limpar, deixe o campo vazio"); return; }
+    await writeSku(row.sku, row.description, unit_cost, `Preço do metro de ${row.sku} salvo`);
+  }
+
+  async function clearSku(row: SkuCostDisplayRow) {
+    if (!window.confirm(`Limpar preço e título do SKU ${row.sku}? As vendas não mudam.`)) return;
+    await writeSku(row.sku, "", null, `SKU ${row.sku} limpo`);
+  }
+
+  const [clearAllText, setClearAllText] = useState("");
+  const [clearingAll, setClearingAll] = useState(false);
+  async function clearAllSkus() {
+    if (clearAllText.trim().toUpperCase() !== "LIMPAR" || clearingAll) return;
+    setClearingAll(true);
+    try {
+      const { error } = await supabase.from("sku_costs").delete().neq("sku", "");
+      if (error) throw error;
+      toast.success("Todos os preços e títulos de SKU foram limpos");
+      setClearAllText("");
+      qc.invalidateQueries({ queryKey: ["costs"] });
+    } catch (e) {
+      toast.error(errorMessage(e, "Erro ao limpar os SKUs"));
+    } finally { setClearingAll(false); }
   }
 
   const [busy, setBusy] = useState(false);
@@ -75,25 +112,33 @@ function Custos() {
     <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
       <section className="space-y-3">
         <h1 className="text-lg font-semibold">Custo G3 — preço do metro por SKU</h1>
-        <p className="text-sm text-muted-foreground">Aqui tu cadastra o valor REAL DO METRO de cada SKU (R$/m). É a base do cálculo: venda sem Custo G3 gravado desconta preço do metro × LANCE. Venda com Custo G3 gravado continua valendo o gravado. 2024 está blindado: mudar o preço aqui não altera 2024, que usa só o custo gravado em cada venda. SKUs vendidos sem preço aparecem primeiro. Edite o valor e saia do campo para salvar.</p>
+        <p className="text-sm text-muted-foreground">Aqui tu cadastra o TÍTULO do cabo e o valor REAL DO METRO de cada SKU (R$/m). É a base do cálculo: venda sem Custo G3 gravado desconta preço do metro × LANCE. Venda com Custo G3 gravado continua valendo o gravado. 2024 e 2025 estão blindados: mudar título ou preço aqui não altera os números fechados, que usam só o custo gravado em cada venda. SKUs vendidos sem preço aparecem primeiro. Edite o título ou o valor e saia do campo para salvar; campo de preço vazio limpa o preço.</p>
         <div className="flex flex-wrap gap-2">
-          <Input placeholder="Filtrar SKU ou descrição" value={filter} onChange={(e) => setFilter(e.target.value)} className="w-64" />
+          <Input placeholder="Filtrar SKU ou título" value={filter} onChange={(e) => setFilter(e.target.value)} className="w-64" />
           <Input placeholder="Novo SKU" value={newSku.sku} onChange={(e) => setNewSku({ ...newSku, sku: e.target.value })} className="w-32" />
-          <Input placeholder="Descrição" value={newSku.description} onChange={(e) => setNewSku({ ...newSku, description: e.target.value })} className="w-48" />
+          <Input placeholder="Título do cabo" value={newSku.description} onChange={(e) => setNewSku({ ...newSku, description: e.target.value })} className="w-48" />
           <Input placeholder="R$/m" value={newSku.unit_cost} onChange={(e) => setNewSku({ ...newSku, unit_cost: e.target.value })} className="w-24" />
-          <Button size="sm" onClick={async () => { if (!newSku.sku) return; await saveCost(newSku.sku.trim(), newSku.description, newSku.unit_cost || "0"); setNewSku({ sku: "", description: "", unit_cost: "" }); }}>Adicionar</Button>
+          <Button size="sm" onClick={async () => { const sku = newSku.sku.trim(); if (!sku) return; const price = newSku.unit_cost.trim() ? parseCostNumber(newSku.unit_cost) : null; if (newSku.unit_cost.trim() && (price === null || price <= 0)) { toast.error("Preço do metro inválido"); return; } if (await writeSku(sku, newSku.description, price, `SKU ${sku} salvo`)) setNewSku({ sku: "", description: "", unit_cost: "" }); }}>Adicionar</Button>
         </div>
         <div className="overflow-x-auto rounded-md border bg-card">
           <table className="tabular w-full text-sm">
-            <thead className="bg-muted text-left text-xs text-muted-foreground"><tr><th className="p-2">SKU</th><th>Descrição</th><th className="w-44">Preço do metro (R$/m)</th></tr></thead>
+            <thead className="bg-muted text-left text-xs text-muted-foreground"><tr><th className="p-2">SKU</th><th>Título do cabo (editável)</th><th className="w-44">Preço do metro (R$/m)</th><th className="w-24"></th></tr></thead>
             <tbody>{rows.map((r) => (
               <tr key={r.sku} className="border-t">
                 <td className="p-2 font-mono text-xs">{r.sku}</td>
-                <td className="max-w-md truncate" title={r.description}>{r.description}</td>
+                <td className="py-1 pr-2">
+                  <Input key={`${r.sku}-titulo-${r.description}`} defaultValue={r.description}
+                    placeholder={r.soldTitle ? `sem título — vendido como: ${r.soldTitle}` : "sem título"}
+                    title={r.soldTitle || undefined} className="h-8"
+                    onBlur={(e) => void saveTitle(r, e.target.value)} />
+                </td>
                 <td className="py-1 pr-2">
                   <Input key={`${r.sku}-${r.unit_cost}`} defaultValue={r.unit_cost ?? ""} placeholder="sem preço do metro"
                     className={`h-8 text-right ${r.unit_cost === null ? "border-destructive" : ""}`}
-                    onBlur={(e) => e.target.value !== String(r.unit_cost ?? "") && saveCost(r.sku, r.description, e.target.value)} />
+                    onBlur={(e) => e.target.value !== String(r.unit_cost ?? "") && void saveCost(r, e.target.value)} />
+                </td>
+                <td className="py-1 pr-2">
+                  {r.hasSaved && <Button size="sm" variant="outline" className="h-8" onClick={() => void clearSku(r)}>Limpar</Button>}
                 </td>
               </tr>
             ))}</tbody>
@@ -110,6 +155,14 @@ function Custos() {
           <Input type="file" accept=".xlsx,.xls,.csv" disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) void importSheet(f); e.target.value = ""; }} />
         </label>
         {busy && <p className="text-xs text-muted-foreground">Importando...</p>}
+        <div className="space-y-2 border-t pt-3">
+          <h2 className="text-sm font-semibold">Limpar todos os SKUs</h2>
+          <p className="text-xs text-muted-foreground">Apaga preço e título de todos os {savedCount} SKUs cadastrados, para recadastrar do zero. Não mexe em nenhuma venda: 2024/2025 blindados não mudam, e venda de ano aberto sem Custo G3 gravado volta para o aviso "sem Custo G3" até cadastrar o preço de novo. Digite LIMPAR para confirmar.</p>
+          <Input placeholder="Digite LIMPAR" value={clearAllText} onChange={(e) => setClearAllText(e.target.value)} />
+          <Button size="sm" variant="destructive" className="w-full" disabled={clearAllText.trim().toUpperCase() !== "LIMPAR" || clearingAll || savedCount === 0} onClick={() => void clearAllSkus()}>
+            {clearingAll ? "Limpando..." : "Limpar todos os preços e títulos"}
+          </Button>
+        </div>
       </aside>
     </div>
   );
