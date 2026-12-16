@@ -194,6 +194,20 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
   }
 
   const pkgCount = Math.min(9, Math.max(1, Math.trunc(Number(form.packages) || 1)));
+  const removePackage = (i: number) => {
+    if (pkgCount <= 1) {
+      if (!window.confirm("Excluir o único pacote? Os campos dele serão limpos.")) return;
+      setPkgFields((prev) => prev.map((p, j) => (j === 0 ? emptyPackage() : p)));
+      return;
+    }
+    if (!window.confirm(`Excluir o Pacote ${i + 1}?`)) return;
+    setPkgFields((prev) => {
+      const next = prev.filter((_, j) => j !== i);
+      while (next.length < 9) next.push(emptyPackage());
+      return next;
+    });
+    set({ packages: String(pkgCount - 1) });
+  };
 
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
@@ -237,12 +251,18 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
                   <p className="text-xs text-muted-foreground">Sugerido: {fmtBRL(costs[pkgFields[0]!.sku.trim()]!)}/m × {pkgFields[0]!.meters} m × {pkgFields[0]!.quantity || 1} — pode editar.</p>
                 )}
               </div>
+              <div className="col-span-2 flex justify-end">
+                <Button type="button" size="sm" variant="ghost" className="text-destructive" onClick={() => removePackage(0)}>Excluir pacote</Button>
+              </div>
             </>
           ) : (
             <div className="col-span-2 space-y-3">
               {Array.from({ length: pkgCount }, (_, i) => (
                 <fieldset key={i} className="space-y-2 rounded-md border p-3">
                   <legend className="px-1 font-medium">Pacote {i + 1}</legend>
+                  <div className="flex justify-end">
+                    <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-destructive" onClick={() => removePackage(i)}>Excluir pacote</Button>
+                  </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
                       <label className="font-medium">SKU</label>

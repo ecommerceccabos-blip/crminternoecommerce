@@ -97,6 +97,10 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   const [grossEdited, setGrossEdited] = useState(false);
   // Pacotes novos incluídos nesta edição (ainda não salvos).
   const [newPkgs, setNewPkgs] = useState<NewPkg[]>([]);
+  // Pacotes gravados marcados para excluir nesta edição (errou e não
+  // consegue retornar): só saem do banco ao salvar; antes disso dá
+  // para desfazer. Blindados nunca excluem.
+  const [removedIds, setRemovedIds] = useState<Set<string>>(new Set());
   // Pendência desta venda: caixa + o que precisa resolver. Salva em
   // localStorage junto com "Salvar alterações" e aparece na aba Pendências.
   const [isPendencia, setIsPendencia] = useState(false);
@@ -121,11 +125,13 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     setGeneral(generalEditFrom(pkgs));
     setGrossEdited(false);
     setNewPkgs([]);
+    setRemovedIds(new Set());
   }, [order, packagesProp]); // eslint-disable-line react-hooks/exhaustive-deps -- costs só pré-preenche o METRO ao abrir
   if (!order) return null;
   // Pacotes da venda, na ordem de importação (vol1, vol2, …). Sem a prop,
   // cai para a venda de pacote único (o próprio pedido representativo).
-  const packages = sortPackages(packagesProp?.length ? packagesProp : [order]);
+  const allPackages = sortPackages(packagesProp?.length ? packagesProp : [order]);
+  const packages = allPackages.filter((p) => !removedIds.has(p.id));
   // Ano blindado (2024) e vendas existentes blindadas (2025): venda
   // registrada somente leitura — nenhum campo salva. Pendência
   // (localStorage) continua liberada.
@@ -280,6 +286,14 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     setNewPkgs((prev) => [...prev, { tempId: `novo-${Date.now()}-${prev.length}`, edit: emptyPkgEdit(), meterAuto: true }]);
   const removeNewPackage = (tempId: string) =>
     setNewPkgs((prev) => prev.filter((np) => np.tempId !== tempId));
+  const removePackage = (p: Order, index: number) => {
+    const isLast = packages.length + newPkgs.length <= 1;
+    const msg = isLast
+      ? `Excluir o Pacote ${index + 1}? É o último pacote — ao salvar, a venda inteira será excluída.`
+      : `Excluir o Pacote ${index + 1} (SKU ${p.sku || "sem SKU"})? Ao salvar, ele sai do banco. Antes de salvar dá para desfazer.`;
+    if (!window.confirm(msg)) return;
+    setRemovedIds((prev) => new Set(prev).add(p.id));
+  };
   const setSaleField = (patch: Partial<SaleEdit>) => {
     setSale((prev) => ({ ...prev, ...patch }));
     // Marcar Cancelada limpa os campos financeiros na hora: bruto
@@ -543,7 +557,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     });
     };
     let newRows = buildNewRows(dbRows.map((r) => r.order_key));
-    if (patches.size === 0 && newRows.length === 0 && !pendChanged) {
+    if (patches.size === 0 && newRows.length === 0 && !pendChanged && removedIds.size === 0) {
       if (!blocked.size) toast("Nenhuma alteração para salvar");
       return;
     }
@@ -568,8 +582,16 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
         newRows = buildNewRows(dbRows.map((r) => r.order_key));
       }
     }
-    toast.success(isPendencia ? "Alterações salvas — venda marcada como pendência" : "Alterações salvas");
+    if (removedIds.size) {
+      const { error } = await supabase.from("orders").delete().in("id", [...removedIds]);
+      if (error) {
+        toast.error(errorMessage(error, "Erro ao excluir o pacote"));
+        return;
+      }
+    }
+    toast.success(removedIds.size ? "Pacote excluído e alterações salvas" : isPendencia ? "Alterações salvas — venda marcada como pendência" : "Alterações salvas");
     qc.invalidateQueries({ queryKey: ["orders"] });
+    if (packages.length === 0 && newPkgs.length === 0) onClose();
   }
   const g3OrderNumber = sale.g3Order.trim() || order.internal_order_id?.trim() ||
     packages.map((x) => x.internal_order_id?.trim()).find(Boolean) || "";
@@ -664,7 +686,10 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
                 <div key={p.id} className="space-y-2 rounded-md border p-3">
                   <div className="flex items-baseline justify-between">
                     <span className="font-medium">Pacote {i + 1}</span>
-                    <span className="text-xs text-muted-foreground">{fmtNum(packageMeters(eff))} m · Custo G3 efetivo: {fmtBRL(lineCmv(eff, costs))}</span>
+                    <span className="flex items-center gap-2">
+                      <span className="text-xs text-muted-foreground">{fmtNum(packageMeters(eff))} m · Custo G3 efetivo: {fmtBRL(lineCmv(eff, costs))}</span>
+                      {!locked && <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-destructive" onClick={() => removePackage(p, i)}>Excluir pacote</Button>}
+                    </span>
                   </div>
                   <div className="grid grid-cols-[110px_1fr] gap-2">
                     <div className="space-y-1">
@@ -712,7 +737,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
                     <span className="font-medium">Pacote {i + 1} <span className="text-xs font-normal text-orange-700 dark:text-orange-300">(novo, ainda não salvo)</span></span>
                     <span className="flex items-center gap-2">
                       <span className="text-xs text-muted-foreground">{fmtNum(packageMeters(eff))} m · Custo G3 efetivo: {fmtBRL(lineCmv(eff, costs))}</span>
-                      <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-destructive" onClick={() => removeNewPackage(np.tempId)}>Remover</Button>
+                      <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-destructive" onClick={() => { if (window.confirm(`Excluir o Pacote ${i + 1} (novo, ainda não salvo)?`)) removeNewPackage(np.tempId); }}>Excluir pacote</Button>
                     </span>
                   </div>
                   <div className="grid grid-cols-[110px_1fr] gap-2">
@@ -752,6 +777,12 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
                 </div>
               );
             })}
+            {!locked && removedIds.size > 0 && (
+              <div className="flex items-center justify-between rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm">
+                <span>{removedIds.size} pacote(s) marcado(s) para excluir — sai do banco ao salvar.</span>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setRemovedIds(new Set())}>Desfazer</Button>
+              </div>
+            )}
             {!locked && (
               <Button type="button" variant="outline" className="w-full border-orange-400 text-orange-700 hover:bg-orange-50 dark:border-orange-500/60 dark:text-orange-300 dark:hover:bg-orange-950/30" onClick={addPackage}>
                 + Adicionar pacote
