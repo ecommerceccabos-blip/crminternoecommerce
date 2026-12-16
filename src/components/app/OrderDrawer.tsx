@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { channelLabel, docType, formatInvoiceNumber, invoiceSeries, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, packageMeters, fmtNum, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { existingLockedBanner, existingLockedYearOf, immutableSaleYearOf, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
-import { buildNewPackageRow, buildSaleDate, distributeGeneralMoney, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts, sumGeneralMoney, type GeneralMoney } from "@/lib/order-edit";
+import { buildNewPackageRow, buildSaleDate, distributeGeneralMoney, g3TotalFromMeter, grossTotalFromPerPackage, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, perPackageGrossFromTotal, saleDateParts, sumGeneralMoney, totalPackageQuantity, type GeneralMoney } from "@/lib/order-edit";
 import { errorMessage } from "@/lib/error-message";
 
 /** Destaque dos campos editáveis do Drawer: borda laranja + fundo leve. */
@@ -40,6 +40,12 @@ const emptyGeneral: GeneralEdit = { gross: "0,00", platformFees: "0,00", shippin
 function generalEditFrom(pkgs: Order[]): GeneralEdit {
   const rows = pkgs.map((p) => Object.fromEntries(MONEY_FIELDS.map((f) => [f.key, Number(p[f.column]) || 0])) as Partial<GeneralMoney>);
   const total = sumGeneralMoney(rows);
+  // Venda manual: o campo Bruto é o bruto de 1 pacote — abre com o
+  // total gravado dividido pela quantidade total de pacotes, para
+  // salvar de novo não multiplicar duas vezes. Venda de plataforma
+  // abre com o bruto TOTAL da planilha, sem dividir nem multiplicar.
+  const isManual = pkgs.some((p) => p.channel === "manual");
+  if (isManual) total.gross = perPackageGrossFromTotal(total.gross, pkgs.map((p) => Number(p.quantity) || 0));
   return Object.fromEntries(MONEY_FIELDS.map((f) => [f.key, moneyInputValue(total[f.key])])) as GeneralEdit;
 }
 
@@ -85,6 +91,10 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   // Campos por pacote, por id do pacote.
   const [pkgEdits, setPkgEdits] = useState<Record<string, PkgEdit>>({});
   const [general, setGeneral] = useState<GeneralEdit>(emptyGeneral);
+  // Bruto mexido na mão nesta edição: passa a ser bruto de 1 pacote
+  // (multiplica pela quantidade total de pacotes ao salvar). Sem
+  // mexer, venda de plataforma mantém o bruto total da planilha.
+  const [grossEdited, setGrossEdited] = useState(false);
   // Pacotes novos incluídos nesta edição (ainda não salvos).
   const [newPkgs, setNewPkgs] = useState<NewPkg[]>([]);
   // Pendência desta venda: caixa + o que precisa resolver. Salva em
@@ -109,6 +119,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     for (const p of pkgs) next[p.id] = pkgEditFrom(p, costs);
     setPkgEdits(next);
     setGeneral(generalEditFrom(pkgs));
+    setGrossEdited(false);
     setNewPkgs([]);
   }, [order, packagesProp]); // eslint-disable-line react-hooks/exhaustive-deps -- costs só pré-preenche o METRO ao abrir
   if (!order) return null;
@@ -127,6 +138,22 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
   // na tela enquanto o usuário digita (o valor salvo só muda ao clicar em
   // "Salvar alterações"). Valor inválido mantém o gravado na prévia.
   const generalValues = Object.fromEntries(MONEY_FIELDS.map((f) => { const n = parseMoneyInput(general[f.key]); return [f.key, n == null || Number.isNaN(n) ? 0 : n]; })) as GeneralMoney;
+  // Bruto de 1 pacote × quantidade total de pacotes = bruto total lá
+  // em cima (668,85 × 2 = 1.337,70), independente do LANCE de cada
+  // rolo — rolos do mesmo SKU com LANCE diferente multiplicam igual;
+  // só o Custo G3 soma metro × LANCE × qtd de cada pacote. Vale para
+  // venda manual ou bruto editado na mão nesta tela; bruto de
+  // planilha de plataforma sem edição NÃO multiplica (já é o total).
+  // Taxas/frete/cupom/bônus continuam uma vez só.
+  const isManualSale = packages.some((p) => p.channel === "manual");
+  const grossPerPackage = !locked && (isManualSale || grossEdited);
+  const packageQuantities = [
+    ...packages.map((p) => { const q = parseDecimalInput(pkgEdits[p.id]?.quantity ?? ""); return q == null || Number.isNaN(q) ? Number(p.quantity) || 0 : q; }),
+    ...(locked ? [] : newPkgs.map((np) => { const q = parseDecimalInput(np.edit.quantity); return q == null || Number.isNaN(q) ? 0 : q; })),
+  ];
+  const totalQty = totalPackageQuantity(packageQuantities);
+  const grossTotal = grossPerPackage ? grossTotalFromPerPackage(generalValues.gross, packageQuantities) : generalValues.gross;
+  const effectiveGeneral: GeneralMoney = { ...generalValues, gross: grossTotal, refunds: sale.cancelled ? grossTotal : generalValues.refunds };
   const effectiveExisting = packages.map((p, idx) => {
     if (locked) return p;
     const e = pkgEdits[p.id];
@@ -149,7 +176,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       is_cancelled: sale.cancelled,
     };
     // Geral mora no primeiro pacote na prévia; demais zerados.
-    for (const f of MONEY_FIELDS) eff[f.column] = idx === 0 ? generalValues[f.key] : 0;
+    for (const f of MONEY_FIELDS) eff[f.column] = idx === 0 ? effectiveGeneral[f.key] : 0;
     return eff;
   });
   // Pacotes novos entram na prévia do resultado unificado enquanto
@@ -438,8 +465,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
       // Valores gerais: tudo no primeiro pacote, zero nos demais.
       const target = distributeGeneralMoney(
         sale.cancelled
-          ? { gross: generalValues.gross, platformFees: 0, shippingFees: 0, reverseShipping: 0, otherFees: 0, discounts: 0, bonuses: 0, refunds: generalValues.gross }
-          : generalValues,
+          ? { gross: grossTotal, platformFees: 0, shippingFees: 0, reverseShipping: 0, otherFees: 0, discounts: 0, bonuses: 0, refunds: grossTotal }
+          : effectiveGeneral,
         packages.length,
       )[i]!;
       for (const f of MONEY_FIELDS) {
@@ -611,15 +638,22 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
           </dl>
           <div className="space-y-2 rounded-md border p-3">
             <h3 className="font-medium">Venda (geral)</h3>
-            <p className="text-xs text-muted-foreground">Bruto e taxas são únicos para a venda inteira, mesmo com vários produtos. Nos pacotes fica só o básico de cada produto e o Custo G3.</p>
+            <p className="text-xs text-muted-foreground">{grossPerPackage
+              ? "Bruto digitado é de 1 pacote: o total lá em cima é bruto × quantidade total de pacotes, independente do LANCE de cada rolo. Taxas são uma vez só; Custo G3 soma cada pacote."
+              : "Bruto e taxas são únicos para a venda inteira, mesmo com vários produtos. Se editar o bruto, ele passa a ser o bruto de 1 pacote e multiplica pela quantidade total de pacotes. Nos pacotes fica só o básico de cada produto e o Custo G3."}</p>
             <div className="grid grid-cols-2 gap-2">
               {MONEY_FIELDS.map((f) => (
                 <div key={f.key} className="space-y-1">
-                  <label className="text-xs font-medium text-muted-foreground">{f.label}</label>
-                  <Input inputMode="decimal" disabled={locked} value={general[f.key]} onChange={(ev) => setGeneral((prev) => ({ ...prev, [f.key]: ev.target.value }))} placeholder="0,00" className={`h-8 ${fieldClass}`} />
+                  <label className="text-xs font-medium text-muted-foreground">{f.key === "gross" && grossPerPackage ? "Bruto por pacote (R$)" : f.label}</label>
+                  <Input inputMode="decimal" disabled={locked} value={general[f.key]} onChange={(ev) => { if (f.key === "gross") setGrossEdited(true); setGeneral((prev) => ({ ...prev, [f.key]: ev.target.value })); }} placeholder="0,00" className={`h-8 ${fieldClass}`} />
                 </div>
               ))}
             </div>
+            {grossPerPackage && (
+              <p className="text-xs font-medium">
+                Conta do bruto: {fmtBRL(generalValues.gross)} × {fmtNum(totalQty)} pacote(s) = {fmtBRL(grossTotal)} no total lá em cima (taxas uma vez só)
+              </p>
+            )}
           </div>
           <div className="space-y-2">
             <h3 className="font-medium">Pacotes ({totalPackages})</h3>

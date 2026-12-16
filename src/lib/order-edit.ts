@@ -277,3 +277,33 @@ export function sumGeneralMoney(rows: Partial<Record<keyof GeneralMoney, number 
 export function distributeGeneralMoney(general: GeneralMoney, packageCount: number): GeneralMoney[] {
   return Array.from({ length: Math.max(0, packageCount) }, (_, i) => i === 0 ? { ...general } : { ...ZERO_GENERAL_MONEY });
 }
+
+/**
+ * Quantidade total de pacotes da venda: soma da quantidade de cada
+ * pacote (qtd 2 num pacote só = 2; dois rolos do mesmo SKU com
+ * LANCE diferente, qtd 1 cada = 2). Quantidade ausente/zero conta 1,
+ * igual à metragem do pacote. O LANCE de cada rolo NÃO entra aqui:
+ * ele só pesa no Custo G3 de cada pacote.
+ */
+export function totalPackageQuantity(quantities: (number | null | undefined)[]): number {
+  return quantities.reduce<number>((s, q) => s + ((Number(q) || 0) > 0 ? Number(q) : 1), 0);
+}
+
+/**
+ * Bruto digitado na correção manual é o bruto de 1 pacote: o bruto
+ * TOTAL da venda (o que grava e aparece lá em cima/DRE) é o bruto de
+ * 1 pacote × quantidade total de pacotes, independente do LANCE de
+ * cada rolo (668,85 × 2 = 1.337,70). Taxas/frete/cupom/bônus/
+ * estorno continuam uma vez só na venda geral — só o bruto
+ * multiplica; o Custo G3 soma metro × LANCE × qtd de cada pacote.
+ */
+export function grossTotalFromPerPackage(perPackageGross: number, quantities: (number | null | undefined)[]): number {
+  return Math.round((Number(perPackageGross) || 0) * totalPackageQuantity(quantities) * 100) / 100;
+}
+
+/** Inverso para reabrir venda manual: bruto de 1 pacote a partir do
+ *  total gravado, para salvar de novo não multiplicar duas vezes. */
+export function perPackageGrossFromTotal(totalGross: number, quantities: (number | null | undefined)[]): number {
+  const qty = totalPackageQuantity(quantities);
+  return qty > 0 ? Math.round(((Number(totalGross) || 0) / qty) * 100) / 100 : Number(totalGross) || 0;
+}

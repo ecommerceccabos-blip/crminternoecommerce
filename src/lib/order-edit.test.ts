@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildNewPackageRow, buildSaleDate, distributeGeneralMoney, sumGeneralMoney, g3TotalFromMeter, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "./order-edit";
+import { buildNewPackageRow, buildSaleDate, distributeGeneralMoney, sumGeneralMoney, g3TotalFromMeter, grossTotalFromPerPackage, meterFromG3Total, perPackageGrossFromTotal, totalPackageQuantity, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "./order-edit";
 
 describe("parseMoneyInput", () => {
   it("aceita vírgula, ponto, milhar e R$", () => {
@@ -196,5 +196,22 @@ describe("valores gerais da venda (taxas únicas)", () => {
     expect(dist[0]).toEqual(general);
     expect(dist[1]).toEqual({ gross: 0, platformFees: 0, shippingFees: 0, reverseShipping: 0, otherFees: 0, discounts: 0, bonuses: 0, refunds: 0 });
     expect(distributeGeneralMoney(general, 1)).toEqual([general]);
+  });
+});
+
+describe("bruto de 1 pacote × quantidade total de pacotes", () => {
+  it("668,85 × 2 = 1.337,70 (qtd 2 num pacote só)", () => {
+    expect(totalPackageQuantity([2])).toBe(2);
+    expect(grossTotalFromPerPackage(668.85, [2])).toBe(1337.7);
+  });
+  it("rolos do mesmo SKU com LANCE diferente: bruto multiplica pelos pacotes, independente do LANCE", () => {
+    // Dois pacotes qtd 1 (lances 100 m e 50 m não entram na conta do bruto).
+    expect(grossTotalFromPerPackage(668.85, [1, 1])).toBe(1337.7);
+    expect(grossTotalFromPerPackage(100, [2, 3])).toBe(500);
+    expect(totalPackageQuantity([0, null, undefined])).toBe(3);
+  });
+  it("reabrir venda manual divide o total gravado (salvar de novo não multiplica duas vezes)", () => {
+    expect(perPackageGrossFromTotal(1337.7, [2])).toBe(668.85);
+    expect(grossTotalFromPerPackage(perPackageGrossFromTotal(1337.7, [1, 1]), [1, 1])).toBe(1337.7);
   });
 });
