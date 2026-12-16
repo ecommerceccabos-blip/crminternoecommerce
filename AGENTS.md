@@ -43,3 +43,4 @@ use the editor.
 - Prévia do Mês sem o aviso "SKU(s) sem Custo G3 cadastrado — o lucro está superestimado" (pedido dele em 2026-12-16); aviso continua em Pedidos e no Fechamento Anual.
 - Novo Pedido layout (print dele em 2026-12-16): ao lado do Custo G3 fica o Nº Pedido G3; embaixo fica a NF-e (com o aviso da série automática ML 02/Shopee 04), depois Observação.
 - Margem/meta negativas: gordura < 0 nunca mostra 0,0% — margem = gordura/líquido (bruto/líquido 0 e gordura < 0 = -100,0%); Meta Mensal com gordura < 0 mostra % atingido = gordura/meta (ex. -16.466/150.000 = -11,0%), faltam = meta - bruto; gordura >= 0, % normal bruto/meta.
+- Fundo geral do painel (print dele em 2026-12-16): quadriculado pontilhado leve com linhas laranja bem claras sobre fundo claro (classe .app-bg em styles.css, aplicada no layout autenticado); cards/tabelas continuam sólidos (bg-card) para não prejudicar a leitura.

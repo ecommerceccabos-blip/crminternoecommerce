@@ -24,7 +24,7 @@ const NAV = [
 function Layout() {
   const navigate = useNavigate();
   return (
-    <div className="min-h-screen bg-background">
+    <div className="app-bg min-h-screen">
       <header className="border-b-4 border-primary bg-sidebar text-sidebar-foreground">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center gap-1 px-4 py-2">
           <span className="mr-4 text-sm font-bold uppercase tracking-wider"><span className="text-primary">■</span> Ccabos Gestão</span>
