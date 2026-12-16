@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { DreStrip } from "@/components/app/DreStrip";
 import { NewManualOrder } from "@/components/app/NewManualOrder";
 import { OrderDrawer } from "@/components/app/OrderDrawer";
-import { pickSaleToOpen, saleSearchTerm } from "@/lib/sale-search";
+import { pickSaleToOpen, saleSearchOrFilter, saleSearchTerm } from "@/lib/sale-search";
 import type { ConsolidatedSale } from "@/lib/finance";
 import { BrazilMap } from "@/components/app/BrazilMap";
 import { usePeriod } from "@/lib/hooks";
@@ -304,13 +304,23 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
     if (!term || searchingSale) return;
     setSearchingSale(true);
     try {
-      const { data, error } = await supabase
+      // Acha por Nº da venda, Pedido G3 ou NF-e, exato ou trecho final.
+      const { data: candidates, error } = await supabase
         .from("orders")
         .select("*")
-        .eq("external_id", term)
-        .order("import_position", { ascending: true });
+        .or(saleSearchOrFilter(term))
+        .order("import_position", { ascending: true })
+        .limit(200);
       if (error) throw error;
-      const picked = pickSaleToOpen(data ?? [], costs);
+      // Traz todos os pacotes das vendas candidatas (o Pedido G3/NF-e
+      // pode estar só num pacote) para o Drawer abrir completo.
+      const externalIds = [...new Set((candidates ?? []).map((r) => r.external_id))];
+      const { data, error: pkgError } = externalIds.length
+        ? await supabase.from("orders").select("*").in("external_id", externalIds)
+            .order("import_position", { ascending: true })
+        : { data: [], error: null };
+      if (pkgError) throw pkgError;
+      const picked = pickSaleToOpen(data ?? [], costs, term);
       if (!picked) {
         toast.error(`Pedido ${term} não encontrado — confira o número ou cadastre pelo Novo Pedido.`);
         return;
@@ -395,7 +405,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
               value={saleSearch}
               onChange={(e) => setSaleSearch(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") void searchSale(); }}
-              placeholder="Nº do pedido"
+              placeholder="Nº venda, G3 ou NF-e"
               aria-label="Buscar pedido pelo número"
               className="h-9 w-44 bg-card"
             />
