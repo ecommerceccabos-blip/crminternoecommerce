@@ -162,11 +162,11 @@
      leve, linhas laranja bem claras sobre fundo claro. Cards/tabelas seguem
      sólidos (bg-card), então a leitura não é prejudicada. */
   .app-bg {
-    background-color: oklch(0.975 0.008 75);
+    background-color: oklch(0.986 0.004 75);
     background-image:
-      radial-gradient(circle, oklch(0.646 0.205 41 / 0.22) 1px, transparent 1.1px),
-      linear-gradient(to right, oklch(0.646 0.205 41 / 0.07) 1px, transparent 1px),
-      linear-gradient(to bottom, oklch(0.646 0.205 41 / 0.07) 1px, transparent 1px);
+      radial-gradient(circle, oklch(0.646 0.205 41 / 0.08) 1px, transparent 1.1px),
+      linear-gradient(to right, oklch(0.646 0.205 41 / 0.03) 1px, transparent 1px),
+      linear-gradient(to bottom, oklch(0.646 0.205 41 / 0.03) 1px, transparent 1px);
     background-size: 22px 22px, 22px 22px, 22px 22px;
   }
   .tabular { font-variant-numeric: tabular-nums; }
