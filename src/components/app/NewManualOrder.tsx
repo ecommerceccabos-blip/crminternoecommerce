@@ -78,6 +78,35 @@ function withG3Suggestion(pkg: PackageFields, patch: Partial<PackageFields>, cos
 }
 const initialPackages = (): PackageFields[] => Array.from({ length: 9 }, emptyPackage);
 
+/** Lances mais usados (pedido dele em 2026-12-16): botõezinhos de um
+ *  clique embaixo do campo LANCE — 10, 50 e 100 m preenchem na hora,
+ *  sem digitar. Clicar de novo no mesmo valor não limpa; digitar por
+ *  cima continua valendo para qualquer outra metragem. */
+const QUICK_LANCES = [10, 50, 100] as const;
+
+function LanceField({ value, onChange }: { value: string; onChange: (meters: string) => void }) {
+  return (
+    <div className="space-y-1">
+      <label className="font-medium">LANCE (m)</label>
+      <Input inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)} placeholder="Metragem (opcional)" />
+      <div className="flex gap-1.5 pt-0.5">
+        {QUICK_LANCES.map((m) => (
+          <Button
+            key={m}
+            type="button"
+            size="sm"
+            variant={value.trim() === String(m) ? "default" : "outline"}
+            className="h-7 flex-1 px-0 text-xs"
+            onClick={() => onChange(String(m))}
+          >
+            {m} m
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const qc = useQueryClient();
   // Preços do metro por SKU (aba Custo G3) para sugerir o total.
@@ -218,10 +247,7 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
                 <label className="font-medium">Quantidade</label>
                 <Input type="number" min={1} step={1} value={pkgFields[0]!.quantity} onChange={(e) => setPackage(0, { quantity: e.target.value })} />
               </div>
-              <div className="space-y-1">
-                <label className="font-medium">LANCE (m)</label>
-                <Input inputMode="decimal" value={pkgFields[0]!.meters} onChange={(e) => setPackage(0, { meters: e.target.value })} placeholder="Metragem (opcional)" />
-              </div>
+              <LanceField value={pkgFields[0]!.meters} onChange={(meters) => setPackage(0, { meters })} />
               <div className="space-y-1">
                 <label className="font-medium">Custo G3 (R$)</label>
                 <Input inputMode="decimal" value={pkgFields[0]!.g3} onChange={(e) => setPackage(0, { g3: e.target.value })} placeholder="vazio = preço do metro × LANCE" />
@@ -244,10 +270,7 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
                       <label className="font-medium">Quantidade</label>
                       <Input type="number" min={1} step={1} value={pkgFields[i]!.quantity} onChange={(e) => setPackage(i, { quantity: e.target.value })} />
                     </div>
-                    <div className="space-y-1">
-                      <label className="font-medium">LANCE (m)</label>
-                      <Input inputMode="decimal" value={pkgFields[i]!.meters} onChange={(e) => setPackage(i, { meters: e.target.value })} placeholder="Metragem (opcional)" />
-                    </div>
+                    <LanceField value={pkgFields[i]!.meters} onChange={(meters) => setPackage(i, { meters })} />
                     <div className="space-y-1">
                       <label className="font-medium">Custo G3 (R$)</label>
                       <Input inputMode="decimal" value={pkgFields[i]!.g3} onChange={(e) => setPackage(i, { g3: e.target.value })} placeholder="vazio = preço do metro × LANCE" />
