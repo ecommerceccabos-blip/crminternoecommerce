@@ -1,10 +1,11 @@
 import { meterPriceTotal, orderKeyWithVolume, type CostMap } from "./finance";
 
 /** Sugestão de Custo G3 do pacote manual: preço do metro do SKU
- *  (aba Custo G3) × LANCE. Sem preço cadastrado ou sem LANCE, null
- *  (campo fica vazio para preencher manual ou pela planilha). */
-export function suggestedManualG3(sku: string, totalMeters: number, costs: CostMap): number | null {
-  return meterPriceTotal({ sku: sku.trim(), total_meters: totalMeters }, costs);
+ *  (aba Custo G3) × LANCE × quantidade do pacote. Sem preço
+ *  cadastrado ou sem LANCE, null (campo fica vazio para preencher
+ *  manual ou pela planilha). */
+export function suggestedManualG3(sku: string, totalMeters: number, costs: CostMap, quantity?: number | null): number | null {
+  return meterPriceTotal({ sku: sku.trim(), total_meters: totalMeters, quantity }, costs);
 }
 
 /** Número da venda como ele informa: "#200001..." ou só o número.

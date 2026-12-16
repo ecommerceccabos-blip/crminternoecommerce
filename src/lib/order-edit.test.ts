@@ -76,10 +76,13 @@ describe("orderKeyWithSku", () => {
   });
 });
 
-describe("METRO G3 x LANCE = Custo G3 total (Drawer)", () => {
+describe("METRO G3 x LANCE x quantidade = Custo G3 do pacote (Drawer)", () => {
   it("alterar o metro recalcula o total; alterar o total recalcula o metro", () => {
     expect(g3TotalFromMeter(2.5, 30)).toBe(75);
     expect(meterFromG3Total(75, 30)).toBe(2.5);
+    // quantidade 2 de lance 100 m = 200 m
+    expect(g3TotalFromMeter(2.5, 100, 2)).toBe(500);
+    expect(meterFromG3Total(500, 100, 2)).toBe(2.5);
     // exemplo errado: total 2,42 em 30 m mostra metro 0,0807 para corrigir
     expect(meterFromG3Total(2.42, 30)).toBe(0.0807);
     expect(g3TotalFromMeter(0.0807, 30)).toBe(2.42);

@@ -61,17 +61,19 @@ const initialForm = () => ({
 type PackageFields = { sku: string; quantity: string; meters: string; g3: string; g3Auto: boolean };
 const emptyPackage = (): PackageFields => ({ sku: "", quantity: "1", meters: "", g3: "", g3Auto: false });
 
-/** Ao mexer em SKU/LANCE: se o Custo G3 está vazio ou foi sugerido
- *  antes, sugere preço do metro do SKU × LANCE (editável — digitar
- *  por cima desliga a sugestão). Sem preço/LANCE, limpa a sugestão. */
+/** Ao mexer em SKU/LANCE/quantidade: se o Custo G3 está vazio ou
+ *  foi sugerido antes, sugere preço do metro do SKU × LANCE ×
+ *  quantidade do pacote (editável — digitar por cima desliga a
+ *  sugestão). Sem preço/LANCE, limpa a sugestão. */
 function withG3Suggestion(pkg: PackageFields, patch: Partial<PackageFields>, costs: CostMap): PackageFields {
   const next = { ...pkg, ...patch };
   if ("g3" in patch) return { ...next, g3Auto: false };
-  if (!("sku" in patch) && !("meters" in patch)) return next;
+  if (!("sku" in patch) && !("meters" in patch) && !("quantity" in patch)) return next;
   if (next.g3.trim() && !next.g3Auto) return next;
   const meters = parseDecimal(next.meters);
+  const qty = parseDecimal(next.quantity);
   const suggested = meters != null && !Number.isNaN(meters)
-    ? suggestedManualG3(next.sku, meters, costs)
+    ? suggestedManualG3(next.sku, meters, costs, qty)
     : null;
   if (suggested == null) return next.g3Auto ? { ...next, g3: "", g3Auto: false } : next;
   return { ...next, g3: suggested.toFixed(2).replace(".", ","), g3Auto: true };
@@ -230,9 +232,9 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
               <LanceField value={pkgFields[0]!.meters} onChange={(meters) => setPackage(0, { meters })} />
               <div className="space-y-1">
                 <label className="font-medium">Custo G3 (R$)</label>
-                <Input inputMode="decimal" value={pkgFields[0]!.g3} onChange={(e) => setPackage(0, { g3: e.target.value })} placeholder="vazio = preço do metro × LANCE" />
+                <Input inputMode="decimal" value={pkgFields[0]!.g3} onChange={(e) => setPackage(0, { g3: e.target.value })} placeholder="vazio = preço do metro × LANCE × qtd" />
                 {pkgFields[0]!.g3Auto && costs[pkgFields[0]!.sku.trim()] !== undefined && (
-                  <p className="text-xs text-muted-foreground">Sugerido: {fmtBRL(costs[pkgFields[0]!.sku.trim()]!)}/m × {pkgFields[0]!.meters} m — pode editar.</p>
+                  <p className="text-xs text-muted-foreground">Sugerido: {fmtBRL(costs[pkgFields[0]!.sku.trim()]!)}/m × {pkgFields[0]!.meters} m × {pkgFields[0]!.quantity || 1} — pode editar.</p>
                 )}
               </div>
             </>
@@ -253,9 +255,9 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
                     <LanceField value={pkgFields[i]!.meters} onChange={(meters) => setPackage(i, { meters })} />
                     <div className="space-y-1">
                       <label className="font-medium">Custo G3 (R$)</label>
-                      <Input inputMode="decimal" value={pkgFields[i]!.g3} onChange={(e) => setPackage(i, { g3: e.target.value })} placeholder="vazio = preço do metro × LANCE" />
+                      <Input inputMode="decimal" value={pkgFields[i]!.g3} onChange={(e) => setPackage(i, { g3: e.target.value })} placeholder="vazio = preço do metro × LANCE × qtd" />
                       {pkgFields[i]!.g3Auto && costs[pkgFields[i]!.sku.trim()] !== undefined && (
-                        <p className="text-xs text-muted-foreground">Sugerido: {fmtBRL(costs[pkgFields[i]!.sku.trim()]!)}/m × {pkgFields[i]!.meters} m — pode editar.</p>
+                        <p className="text-xs text-muted-foreground">Sugerido: {fmtBRL(costs[pkgFields[i]!.sku.trim()]!)}/m × {pkgFields[i]!.meters} m × {pkgFields[i]!.quantity || 1} — pode editar.</p>
                       )}
                     </div>
                   </div>

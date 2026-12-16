@@ -80,7 +80,7 @@ describe("blindagem de 2024", () => {
     expect(dre2025Gravado.cmv).toBe(33);
 
     const dre2026 = computeDre([o({ sale_date: "2026-11-02T18:13:00-03:00", total_meters: 2 })], { A: 20 });
-    expect(dre2026.cmv).toBe(40); // preço do metro R$ 20/m x LANCE 2 m, ano aberto
+    expect(dre2026.cmv).toBe(80); // R$ 20/m x LANCE 2 m x qtd 2, ano aberto
   });
 
   it("recálculo de recompra nunca escreve em 2024/2025, mas usa os dois como referência", () => {

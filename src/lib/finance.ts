@@ -133,17 +133,30 @@ export function lineDeductions(o: Pick<Order, "platform_fees" | "shipping_fees" 
 }
 
 /**
+ * Metragem efetiva de UM pacote: LANCE × quantidade do pacote
+ * (quantidade 2 de lance 100 m = 200 m). Quantidade ausente/zero
+ * conta 1. O total da venda é a soma dos pacotes — cada pacote
+ * calcula o seu, sem duplicar nem perder pacote.
+ */
+export function packageMeters(o: { total_meters?: number | null; quantity?: number | null }): number {
+  const lance = Number(o.total_meters) || 0;
+  const qty = Number(o.quantity) || 0;
+  return lance * (qty > 0 ? qty : 1);
+}
+
+/**
  * Preço do metro cadastrado na aba Custo G3 (sku_costs.unit_cost é
- * R$/m, NÃO custo por unidade): total = preço do metro × LANCE.
- * Sem preço cadastrado ou sem LANCE não há conta — retorna null e a
- * venda continua no aviso "sem Custo G3".
+ * R$/m, NÃO custo por unidade): custo do pacote = preço do metro ×
+ * LANCE × quantidade do pacote. Sem preço cadastrado ou sem LANCE
+ * não há conta — retorna null e a venda continua no aviso
+ * "sem Custo G3".
  */
 export function meterPriceTotal(
-  o: Pick<Order, "sku"> & { total_meters?: number | null },
+  o: Pick<Order, "sku"> & { total_meters?: number | null; quantity?: number | null },
   costs: CostMap,
 ): number | null {
   const meterPrice = costs[o.sku];
-  const meters = Number(o.total_meters) || 0;
+  const meters = packageMeters(o);
   if (meterPrice === undefined || meters <= 0) return null;
   return Math.round(meterPrice * meters * 100) / 100;
 }
@@ -152,7 +165,7 @@ export function meterPriceTotal(
  *  calcular pelo preço do metro (sem preço cadastrado ou sem LANCE).
  *  Zero gravado NÃO é problema — desova/estoque velho de propósito. */
 export function isMissingG3Cost(
-  o: Pick<Order, "sku"> & { g3_cost?: number | null; total_meters?: number | null },
+  o: Pick<Order, "sku"> & { g3_cost?: number | null; total_meters?: number | null; quantity?: number | null },
   costs: CostMap,
 ): boolean {
   return o.g3_cost == null && meterPriceTotal(o, costs) == null;
@@ -162,7 +175,8 @@ export function isMissingG3Cost(
  * 2026-12-15 — bruto e estorno se anulam, resto zerado, resultado
  * R$ 0), mesmo com TOTAL G3 gravado de antes da regra. Ano blindado
  * (2024) intocado: usa só o custo gravado. Sem custo gravado, ano
- * aberto calcula pelo preço do metro do SKU × LANCE; sem preço do
+ * aberto calcula pelo preço do metro do SKU × LANCE × quantidade
+ * do pacote; sem preço do
  * metro ou sem LANCE, vale 0 e fica no aviso. Ano de vendas
  * existentes blindadas (2025): só o custo gravado, sem fallback. */
 export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { g3_cost?: number | null; total_meters?: number | null; sale_date?: string | null }, costs: CostMap) {
@@ -187,9 +201,10 @@ export function lineAdCost(o: Pick<Order, "gross" | "is_cancelled"> & { is_ad_sa
   return o.is_ad_sale && !o.is_cancelled ? Math.round(Number(o.gross) * AD_SALE_RATE * 100) / 100 : 0;
 }
 
-export function lineMeterCost(o: Pick<Order, "g3_unit_cost" | "g3_cost" | "total_meters">): number | null {
+export function lineMeterCost(o: Pick<Order, "g3_unit_cost" | "g3_cost" | "total_meters" | "quantity">): number | null {
   if (o.g3_unit_cost != null) return Number(o.g3_unit_cost);
-  return o.g3_cost != null && Number(o.total_meters) > 0 ? Number(o.g3_cost) / Number(o.total_meters) : null;
+  const meters = packageMeters(o);
+  return o.g3_cost != null && meters > 0 ? Number(o.g3_cost) / meters : null;
 }
 
 export function lineNetSale(o: Order) {
@@ -368,7 +383,8 @@ export function consolidateSale(packages: Order[], costs: CostMap): Consolidated
   const sorted = sortPackages(packages);
   const first = sorted[0]!;
   const sum = (f: (o: Order) => number) => sorted.reduce((s, o) => s + f(o), 0);
-  const totalMeters = sum((o) => Number(o.total_meters) || 0);
+  // Metragem da venda = soma dos pacotes (LANCE × quantidade de cada um).
+  const totalMeters = sum((o) => packageMeters(o));
   const totalG3 = sum((o) => lineCmv(o, costs));
   const cancelled = sorted.find((o) => o.is_cancelled);
   const distinctSkus = [...new Set(sorted.map((o) => o.sku).filter(Boolean))];

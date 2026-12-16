@@ -40,17 +40,21 @@ export function meterInputValue(n: number | null | undefined): string {
   return `${int},${frac.padEnd(2, "0")}`;
 }
 
-/** Conta do Drawer/Novo Pedido: Custo G3 total = METRO G3 × LANCE.
- *  Sem metro ou sem LANCE não há conta (null). */
-export function g3TotalFromMeter(meter: number | null, meters: number | null): number | null {
+/** Conta do Drawer/Novo Pedido, por pacote: Custo G3 do pacote =
+ *  METRO G3 × LANCE × quantidade do pacote (qtd 2 × 100 m = 200 m).
+ *  Quantidade ausente/zero conta 1. Sem metro ou sem LANCE não há
+ *  conta (null). */
+export function g3TotalFromMeter(meter: number | null, meters: number | null, quantity?: number | null): number | null {
   if (meter == null || meters == null || Number.isNaN(meter) || Number.isNaN(meters) || meters <= 0) return null;
-  return Math.round(meter * meters * 100) / 100;
+  const qty = Number(quantity) || 0;
+  return Math.round(meter * meters * (qty > 0 ? qty : 1) * 100) / 100;
 }
 
-/** Inverso: METRO G3 = Custo G3 total / LANCE (4 casas). */
-export function meterFromG3Total(total: number | null, meters: number | null): number | null {
+/** Inverso: METRO G3 = Custo G3 do pacote / (LANCE × quantidade) (4 casas). */
+export function meterFromG3Total(total: number | null, meters: number | null, quantity?: number | null): number | null {
   if (total == null || meters == null || Number.isNaN(total) || Number.isNaN(meters) || meters <= 0) return null;
-  return Math.round((total / meters) * 10000) / 10000;
+  const qty = Number(quantity) || 0;
+  return Math.round((total / (meters * (qty > 0 ? qty : 1))) * 10000) / 10000;
 }
 
 export const EDIT_TZ = "America/Sao_Paulo";

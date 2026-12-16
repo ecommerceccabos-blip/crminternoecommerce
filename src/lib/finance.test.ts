@@ -42,8 +42,8 @@ describe("DRE", () => {
     expect(d.gross).toBe(150);
     expect(d.net).toBe(100);
     expect(d.deductions).toBe(25); // cancelada limpa: envio reverso zerado
-    expect(d.cmv).toBe(40); // 2 m x R$ 20/m; cancelled line without recorded cost has no CMV
-    expect(d.profit).toBe(100 - 25 + 5 - 40);
+    expect(d.cmv).toBe(80); // qtd 2 x lance 2 m x R$ 20/m; cancelada sem custo gravado não tem CMV
+    expect(d.profit).toBe(100 - 25 + 5 - 80);
     expect(d.salesCount).toBe(2);
     expect(d.ticket).toBe(75);
   });
@@ -265,9 +265,9 @@ describe("pacotes múltiplos do mesmo SKU (índice de volume na order_key)", () 
     expect(sale!.otherFees).toBe(0);
     expect(sale!.reverseShipping).toBe(0);
     expect(sale!.quantity).toBe(3);
-    expect(sale!.totalMeters).toBe(150);
-    expect(sale!.totalG3).toBe(90);
-    expect(sale!.meterCost).toBeCloseTo(0.6);
+    expect(sale!.totalMeters).toBe(200); // 100x1 + 50x2
+    expect(sale!.totalG3).toBe(90); // totais gravados somam, sem recalcular
+    expect(sale!.meterCost).toBeCloseTo(0.45);
     expect(sale!.skuLabel).toBe("A");
     expect(sale!.representative.order_key).toBe("mercadolivre|10|A|vol1");
   });
@@ -347,12 +347,25 @@ describe("ID repetido e writes duplicados", () => {
 });
 
 describe("preço do metro (base do Custo G3)", () => {
-  it("sem total gravado: custo = preço do metro do SKU × LANCE, não × quantidade", () => {
+  it("sem total gravado: custo do pacote = preço do metro × LANCE × quantidade", () => {
     const venda = o({ sku: "104095", quantity: 1, total_meters: 30, sale_date: "2026-01-02T09:40:00-03:00" });
     expect(meterPriceTotal(venda, { "104095": 2.5 })).toBe(75);
     expect(lineCmv(venda, { "104095": 2.5 })).toBe(75);
-    // quantidade não entra na conta do cabo
-    expect(lineCmv(o({ ...venda, quantity: 7 }), { "104095": 2.5 })).toBe(75);
+    // quantidade 2 de lance 100 m = 200 m (teste dele 2026-12-16)
+    const dois = o({ sku: "105030", quantity: 2, total_meters: 100, sale_date: "2026-12-16T16:41:00-03:00" });
+    expect(meterPriceTotal(dois, { "105030": 2.5 })).toBe(500);
+    expect(lineCmv(dois, { "105030": 2.5 })).toBe(500);
+    // 2 pacotes do mesmo SKU somam o custo de cada pacote, sem duplicar
+    const pacotes = consolidateSales([
+      o({ order_key: "mercadolivre|9|105030|vol1", external_id: "9", sku: "105030", quantity: 1, total_meters: 100, sale_date: "2026-12-16T16:41:00-03:00" }),
+      o({ order_key: "mercadolivre|9|105030|vol2", external_id: "9", sku: "105030", quantity: 1, total_meters: 100, sale_date: "2026-12-16T16:41:00-03:00" }),
+    ], { "105030": 2.5 });
+    expect(pacotes[0]!.totalG3).toBe(500);
+    expect(pacotes[0]!.totalMeters).toBe(200);
+    // total gravado continua vencendo, mesmo com quantidade > 1
+    expect(lineCmv(o({ ...dois, g3_cost: 123 }), { "105030": 2.5 })).toBe(123);
+    // blindado 2025 sem total gravado não ganha fallback novo
+    expect(lineCmv(o({ ...dois, sale_date: "2025-06-01T10:00:00-03:00" }), { "105030": 2.5 })).toBe(0);
   });
   it("total gravado vence o preço do metro (exemplo 2,42 em 30 m continua 2,42 até corrigir)", () => {
     const venda = o({ sku: "104095", total_meters: 30, g3_cost: 2.42, sale_date: "2025-12-02T09:40:00-03:00" });
