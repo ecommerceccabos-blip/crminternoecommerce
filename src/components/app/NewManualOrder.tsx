@@ -13,7 +13,7 @@ import { fmtBRL, type CostMap } from "@/lib/finance";
 import { lockedDateReason } from "@/lib/locked-years";
 import { g3PrintPreview, hasG3PrintFields, parseG3PrintText } from "@/lib/g3-print";
 import { hasMlPrintFields, looksLikePlatformPrint, mlPrintPreview, parseMlPrintText } from "@/lib/ml-print";
-import { joinPdfTextItems, saleFileKind, type PdfTextItem } from "@/lib/sale-file";
+import { joinPdfTextItems, joinSalePdfPages, saleFileKind, salePdfPageNumbers, type PdfTextItem } from "@/lib/sale-file";
 import { missingReadingFields, readingChecklist, type ReadingChecklistKey } from "@/lib/reading-checklist";
 import { platformAccount } from "@/lib/platform-account";
 
@@ -37,9 +37,10 @@ function loadTesseract(): Promise<TesseractLike> {
   return tesseractPromise;
 }
 
-/** Leitor de PDF no navegador (pdf.js via CDN, sem chave): lê só
- *  a PRIMEIRA página do arquivo da venda. Carrega só ao subir um
- *  PDF, igual ao OCR. */
+/** Leitor de PDF no navegador (pdf.js via CDN, sem chave): lê as
+ *  DUAS primeiras páginas do arquivo da venda — a 1ª é a venda e
+ *  a 2ª traz as Observações com o Pedido G3. Carrega só ao subir
+ *  um PDF, igual ao OCR. */
 type PdfPageLike = {
   getTextContent: () => Promise<{ items: PdfTextItem[] }>;
   getViewport: (o: { scale: number }) => { width: number; height: number };
@@ -47,7 +48,7 @@ type PdfPageLike = {
 };
 type PdfJsLike = {
   GlobalWorkerOptions: { workerSrc: string };
-  getDocument: (o: { data: ArrayBuffer }) => { promise: Promise<{ getPage: (n: number) => Promise<PdfPageLike> }> };
+  getDocument: (o: { data: ArrayBuffer }) => { promise: Promise<{ numPages: number; getPage: (n: number) => Promise<PdfPageLike> }> };
 };
 let pdfJsPromise: Promise<PdfJsLike> | null = null;
 function loadPdfJs(): Promise<PdfJsLike> {
@@ -349,9 +350,10 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   }
 
   // Subir arquivo da venda (único jeito): imagem vai direto ao
-  // OCR; PDF lê só a primeira página (texto; sem texto legível ou
-  // sem reconhecer nada, renderiza a página e cai no OCR). Os
-  // dados vão para a prévia/campos conferir — nada salva sozinho.
+  // OCR; PDF lê as duas primeiras páginas (1ª venda, 2ª
+  // Observações/Pedido G3; sem texto legível ou sem reconhecer
+  // nada, renderiza as páginas e cai no OCR). Os dados vão para
+  // a prévia/campos conferir — nada salva sozinho.
   const saleFileRef = useRef<HTMLInputElement>(null);
   async function readSaleFile(file: File) {
     if (readingPrint) return;
@@ -367,25 +369,30 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
     try {
       const pdfjs = await loadPdfJs();
       const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
-      const page = await doc.getPage(1); // só a primeira página
-      const { items } = await page.getTextContent();
-      const text = joinPdfTextItems(items);
+      const pages = await Promise.all(salePdfPageNumbers(doc.numPages).map((n) => doc.getPage(n)));
+      const text = joinSalePdfPages(await Promise.all(pages.map(async (page) => joinPdfTextItems((await page.getTextContent()).items))));
       const recognized = hasG3PrintFields(parseG3PrintText(text)) || hasMlPrintFields(parseMlPrintText(text));
       if (text.length >= 40 && recognized && applySaleText(text)) return;
-      // Sem texto legível (PDF escaneado/print): renderiza a 1ª
-      // página e lê com o mesmo OCR da imagem.
-      const viewport = page.getViewport({ scale: 2 });
-      const canvas = document.createElement("canvas");
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) throw new Error("pdf");
-      await page.render({ canvasContext: ctx, viewport }).promise;
-      const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png"));
-      if (!blob) throw new Error("pdf");
+      // Sem texto legível (PDF escaneado/print): renderiza as
+      // páginas lidas e lê com o mesmo OCR da imagem.
       const Tesseract = await loadTesseract();
-      const { data } = await Tesseract.recognize(new File([blob], "venda.png", { type: "image/png" }), "por+eng");
-      applySaleText(data.text ?? "", canvas.toDataURL("image/png"));
+      const ocrTexts: string[] = [];
+      let previewUrl = "";
+      for (const [index, page] of pages.entries()) {
+        const viewport = page.getViewport({ scale: 2 });
+        const canvas = document.createElement("canvas");
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) throw new Error("pdf");
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png"));
+        if (!blob) throw new Error("pdf");
+        if (index === 0) previewUrl = canvas.toDataURL("image/png");
+        const { data } = await Tesseract.recognize(new File([blob], `venda-pagina-${index + 1}.png`, { type: "image/png" }), "por+eng");
+        ocrTexts.push(data.text ?? "");
+      }
+      applySaleText(joinSalePdfPages(ocrTexts), previewUrl);
     } catch {
       const msg = "Não consegui ler esse PDF agora. Suba de novo ou preencha manualmente.";
       setPrintError(msg); toast.error(msg);
@@ -608,7 +615,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                   {readingPrint ? "Lendo arquivo…" : "Subir arquivo da venda (PDF ou imagem)"}
                 </Button>
               </div>
-              <p className="text-xs text-muted-foreground">Do PDF eu leio só a primeira página. Depois confira ou edite os campos e finalize quando estiver certo.</p>
+              <p className="text-xs text-muted-foreground">Do PDF eu leio as duas primeiras páginas: a venda e as Observações (Pedido G3). Depois confira ou edite os campos e finalize quando estiver certo.</p>
               <div className="space-y-1 pt-1">
                 <label className="font-medium">Observação</label>
                 <Textarea rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder="Observação (opcional)" />

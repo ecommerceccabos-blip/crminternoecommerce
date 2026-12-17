@@ -135,7 +135,8 @@ export function normalizeMlPdfText(raw: string): string {
       .replace(/custodeenvio/gi, "Custo de envio")
       .replace(/totalareceber/gi, "Total a receber")
       .replace(/detalhedavenda/gi, "Detalhe da venda")
-      .replace(/statusdavenda/gi, "Status da venda");
+      .replace(/statusdavenda/gi, "Status da venda")
+      .replace(/observa[çc][õo]es/gi, "Observações");
   }).join("\n");
 }
 
@@ -275,10 +276,12 @@ export function parseMlPrintText(raw: string): MlPrintFields {
 
   // Pedido G3 anotado nas Observações da venda no ML: número curto
   // sozinho logo depois do título "Observações" (ex.: 62561).
-  const obsIndex = lines.findIndex((l) => /^observa[çc][õo]es\b/i.test(l));
-  if (obsIndex >= 0) {
-    for (const line of lines.slice(obsIndex, obsIndex + 4)) {
-      const m = line.match(/^(?:observa[çc][õo]es(?:\s+adicionar\s+nota)?\s*)?(\d{5,7})$/i);
+  // Pode haver "Observações" vazia na 1ª página e a anotação de
+  // verdade na 2ª: procura em todas, na ordem.
+  for (let obsIndex = 0; obsIndex < lines.length && !out.g3Order; obsIndex++) {
+    if (!/^observa[çc][õo]es\b/i.test(lines[obsIndex]!)) continue;
+    for (const line of lines.slice(obsIndex, obsIndex + 5)) {
+      const m = line.match(/^(?:observa[çc][õo]es(?:\s+adicionar\s+nota)?\s*)?(\d{5,7})(?:\s+(?:\d{1,2}\s+de\s+\w+|adicionada\b).*)?$/i);
       if (m && m[1] !== out.saleNumber && m[1] !== out.invoice) { out.g3Order = m[1]; break; }
     }
   }

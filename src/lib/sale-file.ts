@@ -1,9 +1,9 @@
 /**
  * Arquivo da venda no Novo Pedido (além de colar com Ctrl+V):
- * PDF (só a primeira página) ou imagem do print G3/plataforma.
+ * PDF (primeiras duas páginas: venda + Observações/Pedido G3) ou imagem do print G3/plataforma.
  * A leitura é no navegador, sem chave: PDF pelo pdf.js via CDN
- * (texto da 1ª página; sem texto legível, renderiza a página e
- * cai no OCR) e imagem direto no OCR. Nada salva automaticamente
+ * (texto das 2 primeiras páginas; sem texto legível, renderiza
+ * as páginas e cai no OCR) e imagem direto no OCR. Nada salva automaticamente
  * — os dados vão para a prévia/campos para conferir.
  */
 
@@ -21,7 +21,7 @@ export function saleFileKind(file: { name?: string; type?: string }): SaleFileKi
 export type PdfTextItem = { str: string; transform?: number[] };
 
 /**
- * Junta os itens de texto da 1ª página do PDF em linhas legíveis:
+ * Junta os itens de texto de uma página do PDF em linhas legíveis:
  * agrupa por altura (y do transform, tolerância de 2pt), ordena
  * de cima para baixo e da esquerda para a direita. É esse texto
  * que os leitores G3/plataforma interpretam.
@@ -42,4 +42,17 @@ export function joinPdfTextItems(items: PdfTextItem[]): string {
     .map((r) => r.parts.sort((a, b) => a.x - b.x).map((p) => p.str.trim()).join(" "))
     .join("\n")
     .trim();
+}
+
+/** Páginas do PDF da venda que são lidas: a 1ª traz a venda e a
+ *  2ª traz as Observações, onde fica o número do Pedido G3
+ *  (ex.: 62019 sozinho embaixo de "Observações"). PDF de uma
+ *  página só lê a primeira. */
+export function salePdfPageNumbers(numPages: number): number[] {
+  return numPages >= 2 ? [1, 2] : [1];
+}
+
+/** Junta o texto das páginas lidas, na ordem, sem misturar linhas. */
+export function joinSalePdfPages(pageTexts: string[]): string {
+  return pageTexts.map((t) => t.trim()).filter(Boolean).join("\n");
 }

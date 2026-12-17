@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { joinPdfTextItems, saleFileKind } from "./sale-file";
+import { joinPdfTextItems, joinSalePdfPages, saleFileKind, salePdfPageNumbers } from "./sale-file";
 import { parseMlPrintText } from "./ml-print";
 
-describe("arquivo da venda (PDF 1ª página ou imagem)", () => {
+describe("arquivo da venda (PDF 1ª+2ª páginas ou imagem)", () => {
   it("reconhece PDF e imagem por MIME ou extensão, resto não", () => {
     expect(saleFileKind({ name: "Status_da_venda.pdf", type: "application/pdf" })).toBe("pdf");
     expect(saleFileKind({ name: "venda.PDF", type: "" })).toBe("pdf");
@@ -11,7 +11,7 @@ describe("arquivo da venda (PDF 1ª página ou imagem)", () => {
     expect(saleFileKind({ name: "planilha.xlsx", type: "" })).toBeNull();
   });
 
-  it("junta o texto da 1ª página em linhas (cima→baixo, esquerda→direita)", () => {
+  it("junta o texto de uma página em linhas (cima→baixo, esquerda→direita)", () => {
     const text = joinPdfTextItems([
       { str: "R$ 131,19", transform: [1, 0, 0, 1, 300, 700] },
       { str: "Recebimento por produto", transform: [1, 0, 0, 1, 40, 700] },
@@ -28,5 +28,20 @@ describe("arquivo da venda (PDF 1ª página ou imagem)", () => {
     // O texto juntado alimenta o leitor da plataforma.
     const fields = parseMlPrintText(`Mercado Livre\n${text}`);
     expect(fields.saleNumber).toBe("2000016710015735");
+  });
+
+  it("lê a 2ª página para pegar o Pedido G3 das Observações", () => {
+    expect(salePdfPageNumbers(2)).toEqual([1, 2]);
+    expect(salePdfPageNumbers(5)).toEqual([1, 2]);
+    expect(salePdfPageNumbers(1)).toEqual([1]);
+    const text = joinSalePdfPages([
+      "Mercado Livre\nVenda #2000016378874541\nNF-e #6222/2",
+      "17/12/2026, 13:06 Status da venda\nObservações Adicionar nota\n62019\n2 de dezembro 08:52 Adicionada de Vendas por CCABOS",
+    ]);
+    const fields = parseMlPrintText(text);
+    expect(fields.saleNumber).toBe("2000016378874541");
+    expect(fields.invoice).toBe("6222");
+    expect(fields.invoiceSeries).toBe("02");
+    expect(fields.g3Order).toBe("62019");
   });
 });
