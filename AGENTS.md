@@ -86,3 +86,4 @@ use the editor.
 - Cliente no Novo Pedido (2026-12-17): card "Cliente — confira ou edite" sempre visível, somente Venda B2C/B2B, Cidade e UF; todo o resto fora dessa seção.
 - PDF ML recebimento espaçado (2026-12-17, venda 2000019921980240): centavos separados ("R$ 4 3 0 , 0 0") e rótulos colados ("Recebimentoporproduto") normalizam antes da leitura; recebimento 430 + cupom 10 = bruto cheio 440, taxas 58,05 e frete 32,45.
 - Tipo de cliente só B2B/B2C (2026-12-17): em todas as telas (Novo Pedido, card da venda, Pedidos, dashboard B2C x B2B e prévias/relatórios) aparece somente "B2B" ou "B2C", sem explicar CPF/CNPJ ao lado; doc_type interno continua CPF/CNPJ sem número.
+- Sem campo Observação no topo do Novo Pedido (2026-12-17): excesso de tela riscado por ele; subir arquivo e Nº do Pedido vêm direto, sem caixa de observação opcional.

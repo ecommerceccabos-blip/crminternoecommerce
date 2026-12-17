@@ -4,7 +4,6 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { buildDateFromParts } from "@/lib/parsers";
 import { buildManualOrderRows, normalizeSaleNumber, suggestedManualG3 } from "@/lib/manual-order";
@@ -599,10 +598,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground">Do PDF eu leio as duas primeiras páginas: a venda e as Observações (Pedido G3). Depois confira ou edite os campos e finalize quando estiver certo.</p>
-              <div className="space-y-1 pt-1">
-                <label className="font-medium">Observação</label>
-                <Textarea rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder="Observação (opcional)" />
-              </div>
             </div>
             {printError && <p className="text-sm text-destructive">{printError}</p>}
           </div>
