@@ -67,6 +67,10 @@ export type ManualOrderInput = {
   discounts?: number;
   /** Venda por publicidade lida no arquivo da plataforma. */
   isAdSale?: boolean;
+  /** Opção "Venda cancelada" do Novo Pedido: cancelada limpa —
+   *  bruto mantido, estorno = bruto e taxas/frete/frete reverso/
+   *  outras taxas/cupom/bônus/Custo G3 zerados, resultado R$ 0. */
+  isCancelled?: boolean;
 };
 
 /** Monta as linhas do pré-cadastro manual: 1 linha por pacote, com
@@ -88,13 +92,15 @@ export function buildManualOrderRows(input: ManualOrderInput) {
     ? [input.notes.trim(), addressNote].filter(Boolean).join("\n")
     : input.notes;
   const notes = baseNotes;
+  const cancelled = input.isCancelled ?? false;
+  const gross = input.gross ?? 0;
   return input.packages.map((pkg, i) => ({
     channel: MANUAL_CHANNEL,
     external_id: externalId,
     order_key: orderKeyWithVolume(MANUAL_CHANNEL, externalId, pkg.sku, i + 1),
     sale_date: input.saleDateIso,
-    status: "Concluída",
-    is_cancelled: false,
+    status: cancelled ? "Cancelado" : "Concluída",
+    is_cancelled: cancelled,
     sku: pkg.sku,
     // Título nunca sobe pelo manual/print: nome é o cadastrado
     // por SKU (sku_costs.description), só exibição.
@@ -102,9 +108,11 @@ export function buildManualOrderRows(input: ManualOrderInput) {
     quantity: pkg.quantity,
     total_meters: pkg.totalMeters,
     // Dinheiro da venda uma vez só (1º pacote); demais zerados.
-    gross: i === 0 ? (input.gross ?? 0) : 0,
-    g3_cost: pkg.g3Cost,
-    g3_unit_cost: pkg.g3UnitCost ?? null,
+    // Cancelada limpa: bruto mantido e Custo G3 zerado em todos
+    // os pacotes (resultado sempre R$ 0).
+    gross: i === 0 ? gross : 0,
+    g3_cost: cancelled ? 0 : pkg.g3Cost,
+    g3_unit_cost: cancelled ? null : (pkg.g3UnitCost ?? null),
     invoice_number: input.invoiceNumber,
     internal_order_id: input.internalOrderId,
     buyer_name: input.buyerName?.trim() ?? "",
@@ -114,13 +122,15 @@ export function buildManualOrderRows(input: ManualOrderInput) {
     state: (input.state ?? "").trim().toUpperCase(),
     cep: input.cep?.trim() ?? "",
     notes,
-    platform_fees: i === 0 ? (input.platformFees ?? 0) : 0,
-    shipping_fees: i === 0 ? (input.shippingFees ?? 0) : 0,
-    reverse_shipping: i === 0 ? (input.reverseShipping ?? 0) : 0,
-    other_fees: i === 0 ? (input.otherFees ?? 0) : 0,
-    discounts: i === 0 ? (input.discounts ?? 0) : 0,
-    bonuses: i === 0 ? (input.bonuses ?? 0) : 0,
-    refunds: i === 0 ? (input.refunds ?? 0) : 0,
+    // Cancelada limpa zera tudo e estorno = bruto, mesmo se a
+    // tela/arquivo trouxer valores — a regra vale na gravação.
+    platform_fees: !cancelled && i === 0 ? (input.platformFees ?? 0) : 0,
+    shipping_fees: !cancelled && i === 0 ? (input.shippingFees ?? 0) : 0,
+    reverse_shipping: !cancelled && i === 0 ? (input.reverseShipping ?? 0) : 0,
+    other_fees: !cancelled && i === 0 ? (input.otherFees ?? 0) : 0,
+    discounts: !cancelled && i === 0 ? (input.discounts ?? 0) : 0,
+    bonuses: !cancelled && i === 0 ? (input.bonuses ?? 0) : 0,
+    refunds: i === 0 ? (cancelled ? gross : (input.refunds ?? 0)) : 0,
     is_ad_sale: input.isAdSale ?? false,
     is_repeat_customer: false,
     stock_source: "ccabos",

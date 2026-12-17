@@ -132,6 +132,10 @@ const initialForm = () => ({
   // Total do documento lido do arquivo: fica guardado na leitura,
   // fora da tela e fora do resumo financeiro simplificado.
   documentTotal: "",
+  // Opção "Venda cancelada": ativa = cancelada limpa (taxas,
+  // frete, cupom, bônus e Custo G3 zerados; estorno = bruto;
+  // resultado R$ 0,00).
+  cancelled: false,
   // Publicidade lida no arquivo fica só nos Dados identificados
   // da prévia (detalhe, não contabiliza): não entra no resumo/
   // sobra e não grava is_ad_sale (planilha completa depois).
@@ -180,7 +184,9 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   const [form, setForm] = useState(initialForm);
   const [pkgFields, setPkgFields] = useState<PackageFields[]>(initialPackages);
   const setPackage = (i: number, patch: Partial<PackageFields>) =>
-    setPkgFields((prev) => prev.map((p, j) => (j === i ? withG3Suggestion(p, patch, costs) : p)));
+    setPkgFields((prev) => prev.map((p, j) => (j === i
+      ? (form.cancelled ? { ...p, ...patch, g3: "0,00", g3Auto: false } : withG3Suggestion(p, patch, costs))
+      : p)));
   // Toda vez que o formulário abre, data e hora voltam para agora —
   // se o usuário deixou a tela aberta por horas, não fica a hora velha.
   useEffect(() => {
@@ -288,6 +294,17 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         return { ...prev, [resolved]: { url, rows } };
       });
       }
+      // Venda cancelada ativa vence a leitura: mesmo que o arquivo
+      // traga taxas/frete/cupom/bônus, tudo zera e o estorno
+      // acompanha o bruto lido; Custo G3 dos pacotes também zera.
+      if (form.cancelled) {
+        setForm((prev) => ({
+          ...prev, platformFees: "0,00", shippingFees: "0,00", coupon: "0,00",
+          bonuses: "0,00", otherFees: "0,00", reverseShipping: "0,00",
+          refunds: prev.gross || "0,00",
+        }));
+        setPkgFields((prev) => prev.map((p) => ({ ...p, g3: "0,00", g3Auto: false })));
+      }
       toast.success("Pedido preenchido — confira ou edite antes de finalizar.");
       return true;
     } catch (e) {
@@ -394,6 +411,20 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   }
 
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
+  // Ativar "Venda cancelada" zera na hora taxas/frete/cupom/bônus/
+  // frete reverso/outras taxas e o Custo G3 de todos os pacotes, e
+  // o estorno passa a ser o bruto (resultado R$ 0,00). Desativar
+  // só destrava os campos — os valores zerados não voltam sozinhos.
+  const toggleCancelled = (checked: boolean) => {
+    if (!checked) { set({ cancelled: false }); return; }
+    setForm((prev) => ({
+      ...prev, cancelled: true,
+      platformFees: "0,00", shippingFees: "0,00", coupon: "0,00",
+      bonuses: "0,00", otherFees: "0,00", reverseShipping: "0,00",
+      refunds: prev.gross || "0,00",
+    }));
+    setPkgFields((prev) => prev.map((p) => ({ ...p, g3: "0,00", g3Auto: false })));
+  };
   const close = () => {
     setForm(initialForm());
     setPkgFields(initialPackages());
@@ -505,6 +536,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         refunds: money["Estorno"],
         otherFees: money["Outras taxas"],
         reverseShipping: money["Frete reverso"],
+        isCancelled: form.cancelled,
       });
       const { error: insertError } = await supabase.from("orders").insert(rows);
       if (insertError) {
@@ -550,17 +582,26 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   // publicidade: publicidade só nos Dados identificados).
   // Outras taxas/total do documento lidos do arquivo continuam
   // gravando, mas fora da tela e do resumo.
-  const accountMoney = {
-    gross: parseMoney(form.gross), platformFees: parseMoney(form.platformFees),
-    shippingFees: parseMoney(form.shippingFees), coupon: parseMoney(form.coupon),
-    bonuses: parseMoney(form.bonuses), refunds: parseMoney(form.refunds),
-    reverseShipping: parseMoney(form.reverseShipping),
-  };
+  // Cancelada ativa: a conta já nasce limpa (estorno = bruto,
+  // resto zero), mesmo se algum campo ainda tiver valor antigo.
+  const accountMoney = form.cancelled
+    ? {
+        gross: parseMoney(form.gross), platformFees: 0,
+        shippingFees: 0, coupon: 0, bonuses: 0,
+        refunds: parseMoney(form.gross), reverseShipping: 0,
+      }
+    : {
+        gross: parseMoney(form.gross), platformFees: parseMoney(form.platformFees),
+        shippingFees: parseMoney(form.shippingFees), coupon: parseMoney(form.coupon),
+        bonuses: parseMoney(form.bonuses), refunds: parseMoney(form.refunds),
+        reverseShipping: parseMoney(form.reverseShipping),
+      };
   const accountInvalid = Object.values(accountMoney).some((v) => Number.isNaN(v) || (v ?? 0) < 0);
   // Custo de cada pacote = digitado/sugerido no campo; vazio,
   // tenta preço do metro × LANCE × qtd do SKU cadastrado; sem
   // isso, pacote fica como faltante na sobra.
   const packageCosts = pkgFields.slice(0, pkgCount).map((p) => {
+    if (form.cancelled) return 0;
     const typed = parseMoney(p.g3);
     if (typed != null && !Number.isNaN(typed) && typed >= 0) return typed;
     const meters = parseDecimal(p.meters);
@@ -614,6 +655,13 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
             <label className="font-medium">Nº do Pedido *</label>
             <Input value={form.orderNumber} onChange={(e) => set({ orderNumber: e.target.value })} placeholder="#200001... ou só o número" />
           </div>
+          <div className="col-span-2">
+            <label className={`flex cursor-pointer items-center gap-2 rounded-md border p-3 font-medium ${form.cancelled ? "border-destructive bg-destructive/5 text-destructive" : ""}`}>
+              <input type="checkbox" checked={form.cancelled} onChange={(e) => toggleCancelled(e.target.checked)} />
+              Venda cancelada
+              <span className="text-xs font-normal text-muted-foreground">Ativa e zera taxas, frete, cupom, bônus e Custo G3; estorno = bruto, resultado R$ 0,00.</span>
+            </label>
+          </div>
           <div className="space-y-1">
             <label className="font-medium">Pacotes</label>
             <Input type="number" min={1} max={9} step={1} value={form.packages} onChange={(e) => set({ packages: e.target.value })} />
@@ -640,7 +688,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               <LanceField value={pkgFields[0]!.meters} onChange={(meters) => setPackage(0, { meters })} />
               <div className="space-y-1">
                 <label className="font-medium">Custo G3 (R$)</label>
-                <Input inputMode="decimal" value={pkgFields[0]!.g3} onChange={(e) => setPackage(0, { g3: e.target.value })} placeholder="vazio = preço do metro × LANCE × qtd" />
+                <Input inputMode="decimal" disabled={form.cancelled} value={form.cancelled ? "0,00" : pkgFields[0]!.g3} onChange={(e) => setPackage(0, { g3: e.target.value })} placeholder="vazio = preço do metro × LANCE × qtd" />
                 {pkgFields[0]!.g3Auto && costs[pkgFields[0]!.sku.trim()] !== undefined && (
                   <p className="text-xs text-muted-foreground">Sugerido: {fmtBRL(costs[pkgFields[0]!.sku.trim()]!)}/m × {pkgFields[0]!.meters} m × {pkgFields[0]!.quantity || 1} — pode editar.</p>
                 )}
@@ -670,7 +718,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                     <LanceField value={pkgFields[i]!.meters} onChange={(meters) => setPackage(i, { meters })} />
                     <div className="space-y-1">
                       <label className="font-medium">Custo G3 (R$)</label>
-                      <Input inputMode="decimal" value={pkgFields[i]!.g3} onChange={(e) => setPackage(i, { g3: e.target.value })} placeholder="vazio = preço do metro × LANCE × qtd" />
+                      <Input inputMode="decimal" disabled={form.cancelled} value={form.cancelled ? "0,00" : pkgFields[i]!.g3} onChange={(e) => setPackage(i, { g3: e.target.value })} placeholder="vazio = preço do metro × LANCE × qtd" />
                       {pkgFields[i]!.g3Auto && costs[pkgFields[i]!.sku.trim()] !== undefined && (
                         <p className="text-xs text-muted-foreground">Sugerido: {fmtBRL(costs[pkgFields[i]!.sku.trim()]!)}/m × {pkgFields[i]!.meters} m × {pkgFields[i]!.quantity || 1} — pode editar.</p>
                       )}
@@ -730,7 +778,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               </div>
             </fieldset>
           )}
-          {(form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.reverseShipping) && (
+          {(form.cancelled || form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.reverseShipping) && (
             <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
               <legend className="px-1 font-medium">Plataforma — confira ou edite</legend>
               <div className="grid grid-cols-2 gap-3">
@@ -742,7 +790,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                 ] as const).map(([label, key]) => (
                   <div key={key} className="space-y-1">
                     <label className="font-medium">{label}</label>
-                    <Input inputMode="decimal" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} placeholder="0,00" />
+                    <Input inputMode="decimal" disabled={form.cancelled && key !== "gross"} value={form.cancelled && key !== "gross" ? (key === "refunds" ? (form.gross || "0,00") : "0,00") : form[key]} onChange={(e) => set(form.cancelled && key === "gross" ? { gross: e.target.value, refunds: e.target.value || "0,00" } : { [key]: e.target.value })} placeholder="0,00" />
                   </div>
                 ))}
                 <div className="space-y-1">

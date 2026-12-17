@@ -146,3 +146,26 @@ describe("Novo Pedido — dinheiro do print da plataforma", () => {
     expect(rows[1]).toMatchObject({ title: "", gross: 0, platform_fees: 0, shipping_fees: 0, discounts: 0, bonuses: 0 });
   });
 });
+
+describe("Novo Pedido — opção Venda cancelada", () => {
+  it("cancelada limpa: estorno = bruto e taxas/frete/cupom/bônus/G3 zerados, resultado R$ 0", () => {
+    const rows = buildManualOrderRows({
+      ...base,
+      packages: [
+        { sku: "104095", quantity: 1, totalMeters: 10, g3Cost: 28.3, g3UnitCost: 2.83 },
+        { sku: "101126", quantity: 1, totalMeters: 20, g3Cost: 37.2, g3UnitCost: 1.86 },
+      ],
+      gross: 190, platformFees: 25.65, shippingFees: 44.5,
+      discounts: 10, bonuses: 5, refunds: 95, otherFees: 3, reverseShipping: 18.9,
+      isCancelled: true,
+    });
+    expect(rows[0]).toMatchObject({
+      status: "Cancelado", is_cancelled: true, gross: 190, refunds: 190,
+      platform_fees: 0, shipping_fees: 0, reverse_shipping: 0,
+      other_fees: 0, discounts: 0, bonuses: 0, g3_cost: 0, g3_unit_cost: null,
+    });
+    expect(rows[1]).toMatchObject({ status: "Cancelado", is_cancelled: true, gross: 0, refunds: 0, g3_cost: 0, g3_unit_cost: null });
+    const resultado = rows.reduce((s, r) => s + r.gross + r.bonuses - r.platform_fees - r.shipping_fees - r.discounts - r.refunds - r.reverse_shipping - (r.g3_cost ?? 0), 0);
+    expect(resultado).toBe(0);
+  });
+});
