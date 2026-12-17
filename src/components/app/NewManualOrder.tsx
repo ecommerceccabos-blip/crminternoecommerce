@@ -678,16 +678,16 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               ))}
             </div>
           )}
-          {/* Ao lado do Custo G3 fica o Nº Pedido G3; embaixo, o cupom fiscal (NF-e)
-              (pedido dele pelo print em 2026-12-16). */}
-          <div className="space-y-1">
-            <label className="font-medium">Nº Pedido G3</label>
-            <Input value={form.g3Order} onChange={(e) => set({ g3Order: e.target.value })} placeholder="Pedido G3 (opcional)" />
-          </div>
+          {/* Cupom fiscal (NF-e) antes do Nº Pedido G3, na ordem do documento
+              que ele manda (NF-e na 1ª página, Pedido G3 nas Observações). */}
           <div className="col-span-2 space-y-1">
             <label className="font-medium">Cupom fiscal (NF-e)</label>
             <Input value={form.invoice} onChange={(e) => set({ invoice: e.target.value })} placeholder="Nº do cupom fiscal / NF-e (opcional)" />
             <p className="text-xs text-muted-foreground">Série automática quando a planilha completar: Mercado Livre série 02 · Shopee série 04.</p>
+          </div>
+          <div className="space-y-1">
+            <label className="font-medium">Nº Pedido G3</label>
+            <Input value={form.g3Order} onChange={(e) => set({ g3Order: e.target.value })} placeholder="Pedido G3 (opcional)" />
           </div>
           <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
             <legend className="px-1 font-medium">Cliente — confira ou edite</legend>
