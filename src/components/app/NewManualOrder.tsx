@@ -11,6 +11,27 @@ import { buildManualOrderRows, normalizeSaleNumber, suggestedManualG3 } from "@/
 import { fetchCosts } from "@/lib/data";
 import { fmtBRL, type CostMap } from "@/lib/finance";
 import { lockedDateReason } from "@/lib/locked-years";
+import { g3PrintPreview, hasG3PrintFields, parseG3PrintText, type G3PrintFields } from "@/lib/g3-print";
+
+/** OCR leve no navegador (tesseract.js via CDN, sem chave): a
+ *  imagem não sai do aparelho. Carrega só quando ele envia um
+ *  print, para a abertura do Novo Pedido continuar ágil. */
+type TesseractLike = {
+  recognize: (image: File, lang: string, opts?: { logger?: (m: { status: string; progress: number }) => void }) => Promise<{ data: { text: string } }>;
+};
+let tesseractPromise: Promise<TesseractLike> | null = null;
+function loadTesseract(): Promise<TesseractLike> {
+  const w = window as unknown as { Tesseract?: TesseractLike };
+  if (w.Tesseract) return Promise.resolve(w.Tesseract);
+  tesseractPromise ??= new Promise<TesseractLike>((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+    s.onload = () => (w.Tesseract ? resolve(w.Tesseract) : reject(new Error("ocr")));
+    s.onerror = () => { tesseractPromise = null; reject(new Error("ocr")); };
+    document.head.appendChild(s);
+  });
+  return tesseractPromise;
+}
 
 /**
  * Valores em reais no formato brasileiro: "123,45", "1.234,56" ou "123.45".
@@ -105,17 +126,66 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
       setForm(initialForm());
       setPkgFields(initialPackages());
       setError("");
+      setPrintPreview(null);
+      setPrintError("");
     }
   }, [open]);
   const numberRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (open) numberRef.current?.focus(); }, [open ]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  // Print do G3: prévia do que o OCR reconheceu, para conferir
+  // antes de salvar — nunca salva sozinho.
+  const [printPreview, setPrintPreview] = useState<{ url: string; fields: G3PrintFields } | null>(null);
+  const [printError, setPrintError] = useState("");
+  const [readingPrint, setReadingPrint] = useState(false);
+  const printInputRef = useRef<HTMLInputElement>(null);
+
+  async function readG3Print(file: File) {
+    setPrintError("");
+    setReadingPrint(true);
+    const url = URL.createObjectURL(file);
+    try {
+      const Tesseract = await loadTesseract();
+      const { data } = await Tesseract.recognize(file, "por+eng");
+      const fields = parseG3PrintText(data.text ?? "");
+      if (!hasG3PrintFields(fields)) {
+        URL.revokeObjectURL(url);
+        const msg = "Não consegui ler os dados desse print. Tente uma imagem mais nítida ou preencha manualmente.";
+        setPrintError(msg); toast.error(msg);
+        return;
+      }
+      // Preenche só o reconhecido; o resto fica como está.
+      setForm((prev) => ({
+        ...prev,
+        ...(fields.saleNumber ? { orderNumber: fields.saleNumber } : {}),
+        ...(fields.invoice ? { invoice: fields.invoice } : {}),
+        ...(fields.g3Order ? { g3Order: fields.g3Order } : {}),
+      }));
+      setPkgFields((prev) => prev.map((p, j) => (j === 0
+        ? withG3Suggestion(p, {
+            ...(fields.sku ? { sku: fields.sku } : {}),
+            ...(fields.quantity != null ? { quantity: String(fields.quantity) } : {}),
+            ...(fields.meters != null ? { meters: String(fields.meters).replace(".", ",") } : {}),
+          }, costs)
+        : p)));
+      setPrintPreview((prev) => { if (prev) URL.revokeObjectURL(prev.url); return { url, fields }; });
+      toast.success("Print lido — confira os dados antes de salvar.");
+    } catch {
+      URL.revokeObjectURL(url);
+      const msg = "Não consegui ler o print agora (OCR indisponível). Preencha manualmente ou tente de novo.";
+      setPrintError(msg); toast.error(msg);
+    } finally {
+      setReadingPrint(false);
+    }
+  }
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
   const close = () => {
     setForm(initialForm());
     setPkgFields(initialPackages());
     setError("");
+    setPrintPreview((prev) => { if (prev) URL.revokeObjectURL(prev.url); return null; });
+    setPrintError("");
     onOpenChange(false);
   };
 
@@ -217,6 +287,35 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
           <DialogDescription>Só o número do pedido é obrigatório — registre a venda e os pacotes agora e complete depois com a planilha da plataforma.</DialogDescription>
         </DialogHeader>
         <form className="grid grid-cols-2 gap-3 text-sm" onSubmit={(e) => { e.preventDefault(); if (!saving) void save(); }}>
+          <div className="col-span-2 space-y-2 rounded-md border border-dashed p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" variant="outline" disabled={readingPrint} onClick={() => printInputRef.current?.click()}>
+                {readingPrint ? "Lendo print…" : "Enviar print do G3"}
+              </Button>
+              <span className="text-xs text-muted-foreground">Lê a imagem e preenche Nº da venda, SKU, quantidade, LANCE, NF-e e Pedido G3. Confira antes de salvar — nada salva sozinho.</span>
+            </div>
+            <input
+              ref={printInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void readG3Print(f); }}
+            />
+            {printError && <p className="text-sm text-destructive">{printError}</p>}
+            {printPreview && (
+              <div className="flex gap-3">
+                <img src={printPreview.url} alt="Print do G3 enviado" className="max-h-28 rounded border object-contain" />
+                <div className="text-xs">
+                  <p className="font-medium">Reconhecido no print — confira nos campos abaixo:</p>
+                  <ul className="mt-1 space-y-0.5">
+                    {g3PrintPreview(printPreview.fields).map((r) => (
+                      <li key={r.label}>{r.label}: <strong>{r.value}</strong></li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+          </div>
           <div className="col-span-2 space-y-1">
             <label className="font-medium">Nº do Pedido *</label>
             <Input ref={numberRef} autoFocus value={form.orderNumber} onChange={(e) => set({ orderNumber: e.target.value })} placeholder="#200001... ou só o número" />
