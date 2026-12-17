@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fetchCosts } from "@/lib/data";
 import { downloadCostSheet, parseCostNumber, readCostFile } from "@/lib/cost-sheet";
-import { canonicalSku, isDesovaSku, mergeSkuCostRows, skuCostWrite, type SkuCostDisplayRow } from "@/lib/sku-costs";
+import { canonicalSku, DESOVA_ALIASES, isDesovaSku, mergeSkuCostRows, skuCostWrite, type SkuCostDisplayRow } from "@/lib/sku-costs";
 import { errorMessage } from "@/lib/error-message";
 
 export const Route = createFileRoute("/_authenticated/custos")({
@@ -37,7 +37,7 @@ function Custos() {
   const rows = useMemo(() => {
     const all = mergeSkuCostRows(costs.data?.rows ?? [], sold.data ?? new Map());
     const f = filter.toLowerCase();
-    return all.filter((r) => !f || r.sku.toLowerCase().includes(f) || r.description.toLowerCase().includes(f) || r.soldTitle.toLowerCase().includes(f) || (r.sku === "Desova" && "desova/cabo desova/disjuntor".includes(f)));
+    return all.filter((r) => !f || r.sku.toLowerCase().includes(f) || r.description.toLowerCase().includes(f) || r.soldTitle.toLowerCase().includes(f) || (r.sku === "Desova" && DESOVA_ALIASES.join(" ").toLowerCase().includes(f)));
   }, [costs.data, sold.data, filter]);
   const savedCount = costs.data?.rows.length ?? 0;
 

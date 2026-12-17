@@ -27,7 +27,7 @@ export function parseCostRows(rows: unknown[][]): { items: CostRow[]; skipped: n
     const rawSku = String(r[iSku] ?? "").trim();
     const cost = parseCostNumber(r[iCost]);
     if (!rawSku || cost === null) { if (rawSku || r.some((c) => String(c).trim())) skipped++; continue; }
-    // Desova/Cabo e Desova/Disjuntor juntam no cadastro único Desova R$ 0.
+    // Todo alias de desova junta no cadastro único Desova R$ 0.
     const sku = canonicalSku(rawSku);
     map.set(sku, isDesovaSku(rawSku)
       ? { sku, description: DESOVA_TITLE, unit_cost: 0 }

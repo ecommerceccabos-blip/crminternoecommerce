@@ -15,8 +15,8 @@ describe("planilha de preço do metro G3", () => {
     expect(() => parseCostRows([["Produto", "Preço"]])).toThrow();
   });
   it("converte números", () => { expect(parseCostNumber("12,5")).toBe(12.5); });
-  it("junta Desova/Cabo e Desova/Disjuntor no cadastro único Desova R$ 0", () => {
-    const r = parseCostRows([["SKU", "Descrição", "Preço do metro (R$/m)"], ["Desova/Cabo", "x", 3], ["Desova/Disjuntor", "y", 0], ["104002", "Cabo", "1,04"]]);
+  it("junta aliases e SKUs numéricos de desova no cadastro único Desova R$ 0", () => {
+    const r = parseCostRows([["SKU", "Descrição", "Preço do metro (R$/m)"], ["Desova/Cabo", "x", 3], ["Desova/Disjuntor", "y", 0], ["1010057", "z", 2], ["100038", "z", 2], ["101005", "z", 2], ["101013", "z", 2], ["104002", "Cabo", "1,04"]]);
     expect(r.items).toEqual([
       { sku: "Desova", description: "Produto de Desova Cabo/Disjuntor", unit_cost: 0 },
       { sku: "104002", description: "Cabo", unit_cost: 1.04 },

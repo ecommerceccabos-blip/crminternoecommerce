@@ -10,8 +10,9 @@ import type { CostMap } from "./finance";
  * calcularia custo R$ 0 e sumiria do aviso "sem Custo G3".
  * Limpar preço e título apaga a linha inteira.
  *
- * Exceção Desova (2026-12-17): "Desova", "Desova/Cabo" e
- * "Desova/Disjuntor" são o MESMO cadastro — SKU canônico "Desova",
+ * Exceção Desova (2026-12-17): "Desova", "Desova/Cabo",
+ * "Desova/Disjuntor" e os SKUs 1010057, 100038, 101005 e 101013
+ * são o MESMO cadastro — SKU canônico "Desova",
  * título "Produto de Desova Cabo/Disjuntor" e preço do metro R$ 0
  * cadastrado de propósito (estoque velho/desova). O alias vale só
  * para cadastro, custo e exibição: nenhuma venda é alterada (o SKU
@@ -20,13 +21,15 @@ import type { CostMap } from "./finance";
  */
 export const DESOVA_SKU = "Desova";
 export const DESOVA_TITLE = "Produto de Desova Cabo/Disjuntor";
-const DESOVA_ALIASES = new Set(["desova", "desova/cabo", "desova/disjuntor"]);
+/** Todos os nomes/códigos que juntam no cadastro único Desova. */
+export const DESOVA_ALIASES = ["Desova", "Desova/Cabo", "Desova/Disjuntor", "1010057", "100038", "101005", "101013"] as const;
+const DESOVA_ALIAS_SET = new Set<string>(DESOVA_ALIASES.map((a) => a.toLowerCase()));
 
 export function isDesovaSku(sku: string): boolean {
-  return DESOVA_ALIASES.has(String(sku ?? "").trim().toLowerCase());
+  return DESOVA_ALIAS_SET.has(String(sku ?? "").trim().toLowerCase());
 }
 
-/** SKU canônico do cadastro: os três nomes de desova viram "Desova". */
+/** SKU canônico do cadastro: todo alias de desova vira "Desova". */
 export function canonicalSku(sku: string): string {
   return isDesovaSku(sku) ? DESOVA_SKU : sku;
 }
@@ -59,7 +62,7 @@ export function buildSkuNameMap(rows: SkuCostRow[]): SkuNameMap {
     const name = (r.description ?? "").trim();
     if (name) map[r.sku] = name;
   }
-  for (const alias of ["Desova", "Desova/Cabo", "Desova/Disjuntor"]) map[alias] = DESOVA_TITLE;
+  for (const alias of DESOVA_ALIASES) map[alias] = DESOVA_TITLE;
   return map;
 }
 
@@ -73,13 +76,14 @@ export function buildCostMap(rows: SkuCostRow[]): CostMap {
   // Desova é R$ 0 cadastrado de propósito: entra no mapa com 0 para
   // a venda de ano aberto sem custo gravado fechar em R$ 0 e sair
   // do aviso "sem Custo G3" (blindadas não usam fallback).
-  for (const alias of ["Desova", "Desova/Cabo", "Desova/Disjuntor"]) map[alias] = 0;
+  for (const alias of DESOVA_ALIASES) map[alias] = 0;
   return map;
 }
 
 /** Junta SKUs vendidos com o cadastro salvo. O título da venda não
  *  vira título cadastrado: aparece só como referência (soldTitle).
- *  Desova/Cabo e Desova/Disjuntor juntam na linha única "Desova",
+ *  Todo alias de desova (inclusive 1010057/100038/101005/101013)
+ *  junta na linha única "Desova",
  *  primeira da lista, já com título e R$ 0 cadastrados — fora da
  *  lista de sem título/sem preço. */
 export function mergeSkuCostRows(saved: SkuCostRow[], soldTitles: Map<string, string>): SkuCostDisplayRow[] {
