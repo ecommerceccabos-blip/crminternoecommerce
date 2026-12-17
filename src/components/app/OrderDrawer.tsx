@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { channelLabel, docType, formatInvoiceNumber, invoiceSeries, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, packageMeters, fmtNum, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { existingLockedBanner, existingLockedYearOf, immutableSaleYearOf, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
-import { buildNewPackageRow, buildSaleDate, distributeGeneralMoney, g3TotalFromMeter, grossTotalFromPerPackage, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, perPackageGrossFromTotal, saleDateParts, sumGeneralMoney, totalPackageQuantity, type GeneralMoney } from "@/lib/order-edit";
+import { buildNewPackageRow, buildSaleDate, cancelledGeneralMoney, distributeGeneralMoney, g3TotalFromMeter, grossTotalFromPerPackage, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, perPackageGrossFromTotal, saleDateParts, sumGeneralMoney, totalPackageQuantity, type GeneralMoney } from "@/lib/order-edit";
 import { errorMessage } from "@/lib/error-message";
 
 /** Destaque dos campos editáveis do Drawer: borda laranja + fundo leve. */
@@ -310,8 +310,19 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
       setNewPkgs((prev) => prev.map((np) => ({ ...np, edit: cleanEdit(np.edit), meterAuto: false })));
     }
   };
-  async function save() {
+  // Botão "Cancelar venda": confirma, marca cancelada limpa e salva
+  // na hora (fecha e limpa a pesquisa, igual ao Salvar alterações).
+  // Blindados não têm o botão; venda já cancelada também não.
+  const cancelSale = () => {
+    if (locked || sale.cancelled) return;
+    const msg = `Cancelar a venda ${order.external_id}? O bruto (${fmtBRL(grossTotal)}) fica mantido, o estorno vira o bruto e taxas, frete, cupons, bônus e Custo G3 zeram — resultado R$ 0.`;
+    if (!window.confirm(msg)) return;
+    setSaleField({ cancelled: true });
+    void save(true);
+  };
+  async function save(cancelNow = false) {
     if (!order) return;
+    const cancelled = cancelNow || cancelled;
     if (locked) {
       const prevPend = loadPendencias()[order.order_key];
       const pendChanged = isPendencia !== Boolean(prevPend && !prevPend.resolved) ||
@@ -440,11 +451,11 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
     }
     if (sale.city.trim() !== (order.city ?? "")) salePatch.city = sale.city.trim();
     if (stateValue !== (order.state ?? "")) salePatch.state = stateValue;
-    if (sale.cancelled !== Boolean(order.is_cancelled)) {
+    if (cancelled !== Boolean(order.is_cancelled)) {
       // Cancelar limpa cada pacote abaixo (estorno = bruto, resto
       // zero); reativar não inventa valores de volta.
-      salePatch.is_cancelled = sale.cancelled;
-      salePatch.status = sale.cancelled ? "Cancelada" : "Concluída";
+      salePatch.is_cancelled = cancelled;
+      salePatch.status = cancelled ? "Cancelada" : "Concluída";
     }
     if (sale.invoice.trim() !== (order.invoice_number ?? "")) salePatch.invoice_number = sale.invoice.trim();
     if (sale.g3Order.trim() !== (order.internal_order_id ?? "")) salePatch.internal_order_id = sale.g3Order.trim();
@@ -483,15 +494,13 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
       }
       // Valores gerais: tudo no primeiro pacote, zero nos demais.
       const target = distributeGeneralMoney(
-        sale.cancelled
-          ? { gross: grossTotal, platformFees: 0, shippingFees: 0, reverseShipping: 0, otherFees: 0, discounts: 0, bonuses: 0, refunds: grossTotal }
-          : effectiveGeneral,
+        cancelled ? cancelledGeneralMoney(grossTotal) : effectiveGeneral,
         packages.length,
       )[i]!;
       for (const f of MONEY_FIELDS) {
         if (target[f.key] !== (Number(p[f.column]) || 0)) diff[f.column] = target[f.key];
       }
-      if (sale.cancelled) diff.g3_cost = 0, diff.g3_unit_cost = null;
+      if (cancelled) diff.g3_cost = 0, diff.g3_unit_cost = null;
       if (Object.keys(diff).length) Object.assign(patchFor(p.id), diff);
     });
     // Pendência: salva (ou remove) junto com as demais alterações.
@@ -523,10 +532,10 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
         externalId: order.external_id,
         identitySegment,
         saleDate: newSaleDate,
-        status: sale.cancelled !== Boolean(order.is_cancelled)
-          ? (sale.cancelled ? "Cancelada" : "Concluída")
-          : (order.status ?? (sale.cancelled ? "Cancelada" : "Concluída")),
-        isCancelled: sale.cancelled,
+        status: cancelled !== Boolean(order.is_cancelled)
+          ? (cancelled ? "Cancelada" : "Concluída")
+          : (order.status ?? (cancelled ? "Cancelada" : "Concluída")),
+        isCancelled: cancelled,
         buyerName: sale.buyer.trim(),
         document: sale.document.trim(),
         docType: docType(sale.document),
@@ -594,7 +603,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
         return;
       }
     }
-    toast.success(removedIds.size ? "Pacote excluído e alterações salvas" : isPendencia ? "Alterações salvas — venda marcada como pendência" : "Alterações salvas");
+    toast.success(cancelNow ? "Venda cancelada — resultado R$ 0" : removedIds.size ? "Pacote excluído e alterações salvas" : isPendencia ? "Alterações salvas — venda marcada como pendência" : "Alterações salvas");
     qc.invalidateQueries({ queryKey: ["orders"] });
     // Salvar fecha e volta à tela principal (inclusive excluindo o
     // último pacote/venda inteira). Pacote bloqueado por colisão de
@@ -826,7 +835,12 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
             blindado o botão só salva a pendência (localStorage), como antes. */}
         <div className="sticky bottom-0 space-y-2 border-t bg-background px-6 py-3">
           {locked && <p className="text-center text-sm font-medium text-amber-700 dark:text-amber-300">{lockedYear} blindado — somente leitura</p>}
-          <Button size="lg" onClick={save} className="w-full bg-orange-600 text-base text-white hover:bg-orange-700">Salvar alterações</Button>
+          <div className="flex gap-2">
+            {!locked && !sale.cancelled && (
+              <Button size="lg" variant="outline" onClick={cancelSale} className="border-destructive text-base text-destructive hover:bg-destructive/10">Cancelar venda</Button>
+            )}
+            <Button size="lg" onClick={() => void save()} className="flex-1 bg-orange-600 text-base text-white hover:bg-orange-700">Salvar alterações</Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

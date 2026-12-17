@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildNewPackageRow, buildSaleDate, distributeGeneralMoney, sumGeneralMoney, g3TotalFromMeter, grossTotalFromPerPackage, meterFromG3Total, perPackageGrossFromTotal, totalPackageQuantity, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "./order-edit";
+import { buildNewPackageRow, buildSaleDate, cancelledGeneralMoney, distributeGeneralMoney, sumGeneralMoney, g3TotalFromMeter, grossTotalFromPerPackage, meterFromG3Total, perPackageGrossFromTotal, totalPackageQuantity, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, saleDateParts } from "./order-edit";
 
 describe("parseMoneyInput", () => {
   it("aceita vírgula, ponto, milhar e R$", () => {
@@ -213,5 +213,20 @@ describe("bruto de 1 pacote × quantidade total de pacotes", () => {
   it("reabrir venda manual divide o total gravado (salvar de novo não multiplica duas vezes)", () => {
     expect(perPackageGrossFromTotal(1337.7, [2])).toBe(668.85);
     expect(grossTotalFromPerPackage(perPackageGrossFromTotal(1337.7, [1, 1]), [1, 1])).toBe(1337.7);
+  });
+});
+
+describe("cancelar venda (cancelada limpa)", () => {
+  it("bruto mantido, estorno = bruto, resto zero, resultado R$ 0", () => {
+    const clean = cancelledGeneralMoney(131.19);
+    expect(clean).toEqual({ gross: 131.19, platformFees: 0, shippingFees: 0, reverseShipping: 0, otherFees: 0, discounts: 0, bonuses: 0, refunds: 131.19 });
+    const resultado = clean.gross - clean.refunds - clean.platformFees - clean.shippingFees
+      - clean.reverseShipping - clean.otherFees - clean.discounts + clean.bonuses;
+    expect(resultado).toBe(0);
+    // Distribuído: tudo no 1º pacote, demais zerados (soma não duplica).
+    const dist = distributeGeneralMoney(clean, 2);
+    expect(dist[0]).toEqual(clean);
+    expect(dist[1]!.gross).toBe(0);
+    expect(dist[1]!.refunds).toBe(0);
   });
 });

@@ -273,6 +273,16 @@ export function sumGeneralMoney(rows: Partial<Record<keyof GeneralMoney, number 
   for (const r of rows) for (const k of Object.keys(out) as (keyof GeneralMoney)[]) out[k] = Math.round((out[k] + (Number(r[k]) || 0)) * 100) / 100;
   return out;
 }
+/**
+ * Cancelada limpa (botão Cancelar venda e status Cancelada): bruto
+ * mantido, estorno = bruto e taxas/frete/envio reverso/outras
+ * taxas/cupons/bônus zerados — resultado sempre R$ 0. O Custo G3 de
+ * cada pacote também zera ao salvar (g3_cost 0, metro null).
+ */
+export function cancelledGeneralMoney(gross: number): GeneralMoney {
+  const g = Math.round((Number(gross) || 0) * 100) / 100;
+  return { ...ZERO_GENERAL_MONEY, gross: g, refunds: g };
+}
 /** Distribui o geral para gravar: primeiro pacote recebe tudo, resto zero. */
 export function distributeGeneralMoney(general: GeneralMoney, packageCount: number): GeneralMoney[] {
   return Array.from({ length: Math.max(0, packageCount) }, (_, i) => i === 0 ? { ...general } : { ...ZERO_GENERAL_MONEY });

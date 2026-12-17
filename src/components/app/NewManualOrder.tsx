@@ -11,11 +11,12 @@ import { buildManualOrderRows, normalizeSaleNumber, suggestedManualG3 } from "@/
 import { fetchCosts } from "@/lib/data";
 import { fmtBRL, type CostMap } from "@/lib/finance";
 import { lockedDateReason } from "@/lib/locked-years";
-import { firstClipboardImage, g3PrintPreview, hasG3PrintFields, parseG3PrintText } from "@/lib/g3-print";
+import { g3PrintPreview, hasG3PrintFields, parseG3PrintText } from "@/lib/g3-print";
 import { hasMlPrintFields, looksLikePlatformPrint, mlPrintPreview, parseMlPrintText } from "@/lib/ml-print";
+import { joinPdfTextItems, saleFileKind, type PdfTextItem } from "@/lib/sale-file";
 
 /** OCR leve no navegador (tesseract.js via CDN, sem chave): a
- *  imagem colada não sai do aparelho. Carrega só ao colar um
+ *  imagem enviada não sai do aparelho. Carrega só ao subir um
  *  print, para a abertura do Novo Pedido continuar ágil. */
 type TesseractLike = {
   recognize: (image: File, lang: string, opts?: { logger?: (m: { status: string; progress: number }) => void }) => Promise<{ data: { text: string } }>;
@@ -32,6 +33,37 @@ function loadTesseract(): Promise<TesseractLike> {
     document.head.appendChild(s);
   });
   return tesseractPromise;
+}
+
+/** Leitor de PDF no navegador (pdf.js via CDN, sem chave): lê só
+ *  a PRIMEIRA página do arquivo da venda. Carrega só ao subir um
+ *  PDF, igual ao OCR. */
+type PdfPageLike = {
+  getTextContent: () => Promise<{ items: PdfTextItem[] }>;
+  getViewport: (o: { scale: number }) => { width: number; height: number };
+  render: (o: { canvasContext: CanvasRenderingContext2D; viewport: { width: number; height: number } }) => { promise: Promise<void> };
+};
+type PdfJsLike = {
+  GlobalWorkerOptions: { workerSrc: string };
+  getDocument: (o: { data: ArrayBuffer }) => { promise: Promise<{ getPage: (n: number) => Promise<PdfPageLike> }> };
+};
+let pdfJsPromise: Promise<PdfJsLike> | null = null;
+function loadPdfJs(): Promise<PdfJsLike> {
+  const w = window as unknown as { pdfjsLib?: PdfJsLike };
+  if (w.pdfjsLib) return Promise.resolve(w.pdfjsLib);
+  pdfJsPromise ??= new Promise<PdfJsLike>((resolve, reject) => {
+    const base = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build";
+    const s = document.createElement("script");
+    s.src = `${base}/pdf.min.js`;
+    s.onload = () => {
+      if (!w.pdfjsLib) { reject(new Error("pdf")); return; }
+      w.pdfjsLib.GlobalWorkerOptions.workerSrc = `${base}/pdf.worker.min.js`;
+      resolve(w.pdfjsLib);
+    };
+    s.onerror = () => { pdfJsPromise = null; reject(new Error("pdf")); };
+    document.head.appendChild(s);
+  });
+  return pdfJsPromise;
 }
 
 /**
@@ -152,8 +184,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       setPrintError("");
     }
   }, [open]);
-  const notesRef = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { if (open) notesRef.current?.focus(); }, [open ]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   // Print do G3: prévia do que o OCR reconheceu, para conferir
@@ -163,12 +193,12 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   const [printError, setPrintError] = useState("");
   const [readingPrint, setReadingPrint] = useState(false);
 
-  function applyPastedText(text: string, url?: string) {
+  function applySaleText(text: string, url?: string) {
     setPrintError("");
     try {
       const moneyStr = (n?: number) => (n != null ? n.toFixed(2).replace(".", ",") : undefined);
-      // Observações é o único lugar de colar: detecta G3 e/ou
-      // plataforma e mescla no mesmo pedido para conferir.
+      // Arquivo da venda: detecta G3 e/ou plataforma e mescla
+      // no mesmo pedido para conferir.
       const g3Fields = parseG3PrintText(text);
       const mlFields = parseMlPrintText(text);
       const isG3 = /espelho\s+do\s+pedido|venda\s+n[úu]mero|pedido\s+g3|data\s+entrada/i.test(text) && hasG3PrintFields(g3Fields);
@@ -249,46 +279,76 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
     } catch (e) {
       if (url) URL.revokeObjectURL(url);
       const msg = e instanceof Error && e.message === "empty"
-        ? "Não consegui reconhecer dados no que foi colado. Cole as informações de novo ou preencha manualmente."
-        : "Não consegui ler o que foi colado agora. Preencha manualmente ou tente de novo.";
+        ? "Não consegui reconhecer dados nesse arquivo. Suba o arquivo de novo ou preencha manualmente."
+        : "Não consegui ler esse arquivo agora. Preencha manualmente ou tente de novo.";
       setPrintError(msg); toast.error(msg);
       return false;
     }
   }
 
-  async function readPastedImage(file: File) {
+  async function readSaleImage(file: File) {
     setPrintError("");
     setReadingPrint(true);
     const url = URL.createObjectURL(file);
     try {
       const Tesseract = await loadTesseract();
       const { data } = await Tesseract.recognize(file, "por+eng");
-      applyPastedText(data.text ?? "", url);
+      applySaleText(data.text ?? "", url);
     } catch {
       URL.revokeObjectURL(url);
-      const msg = "Não consegui ler o que foi colado agora. Cole de novo ou preencha manualmente.";
+      const msg = "Não consegui ler essa imagem agora. Suba de novo ou preencha manualmente.";
       setPrintError(msg); toast.error(msg);
     } finally {
       setReadingPrint(false);
     }
   }
 
-  function handleObservationsPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
-    if (readingPrint) { e.preventDefault(); return; }
-    const file = firstClipboardImage(e.clipboardData);
-    if (file) {
-      e.preventDefault();
-      void readPastedImage(file);
+  // Subir arquivo da venda (único jeito): imagem vai direto ao
+  // OCR; PDF lê só a primeira página (texto; sem texto legível ou
+  // sem reconhecer nada, renderiza a página e cai no OCR). Os
+  // dados vão para a prévia/campos conferir — nada salva sozinho.
+  const saleFileRef = useRef<HTMLInputElement>(null);
+  async function readSaleFile(file: File) {
+    if (readingPrint) return;
+    const kind = saleFileKind(file);
+    if (!kind) {
+      const msg = "Arquivo não reconhecido — suba o PDF da venda ou uma imagem (print).";
+      setPrintError(msg); toast.error(msg);
       return;
     }
-    const text = e.clipboardData.getData("text/plain").trim();
-    // Texto reconhecido gera o pedido e não polui as Observações;
-    // texto comum cola normal como observação.
-    const looksLikeOrder = /espelho\s+do\s+pedido|venda\s+n[úu]mero|pedido\s+g3|mercado\s*livre|shopee|tarifa\s+de\s+venda|taxa\s+de\s+comiss/i.test(text)
-      || hasG3PrintFields(parseG3PrintText(text)) && !!(parseG3PrintText(text).g3Order || parseG3PrintText(text).invoice)
-      || hasMlPrintFields(parseMlPrintText(text)) && parseMlPrintText(text).gross != null;
-    if (text && looksLikeOrder && applyPastedText(text)) e.preventDefault();
+    if (kind === "image") { void readSaleImage(file); return; }
+    setPrintError("");
+    setReadingPrint(true);
+    try {
+      const pdfjs = await loadPdfJs();
+      const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+      const page = await doc.getPage(1); // só a primeira página
+      const { items } = await page.getTextContent();
+      const text = joinPdfTextItems(items);
+      const recognized = hasG3PrintFields(parseG3PrintText(text)) || hasMlPrintFields(parseMlPrintText(text));
+      if (text.length >= 40 && recognized && applySaleText(text)) return;
+      // Sem texto legível (PDF escaneado/print): renderiza a 1ª
+      // página e lê com o mesmo OCR da imagem.
+      const viewport = page.getViewport({ scale: 2 });
+      const canvas = document.createElement("canvas");
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("pdf");
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png"));
+      if (!blob) throw new Error("pdf");
+      const Tesseract = await loadTesseract();
+      const { data } = await Tesseract.recognize(new File([blob], "venda.png", { type: "image/png" }), "por+eng");
+      applySaleText(data.text ?? "", canvas.toDataURL("image/png"));
+    } catch {
+      const msg = "Não consegui ler esse PDF agora. Suba de novo ou preencha manualmente.";
+      setPrintError(msg); toast.error(msg);
+    } finally {
+      setReadingPrint(false);
+    }
   }
+
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
   const close = () => {
     setForm(initialForm());
@@ -442,28 +502,29 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>NOVO PEDIDO</DialogTitle>
-          <DialogDescription>Cole todas as informações do pedido no quadro abaixo. Confira ou edite os campos antes de finalizar — nada é salvo automaticamente.</DialogDescription>
+          <DialogDescription>Suba o arquivo da venda (PDF ou imagem). Confira ou edite os campos antes de finalizar — nada é salvo automaticamente.</DialogDescription>
         </DialogHeader>
         <form className="grid grid-cols-2 gap-3 text-sm" onSubmit={(e) => { e.preventDefault(); if (!saving) void save(); }}>
           <div className="col-span-2 space-y-2">
             <div className="space-y-1">
-              <label className="font-medium">NOVO PEDIDO — cole tudo aqui (Ctrl+V)</label>
-              <Textarea
-                ref={notesRef}
-                autoFocus
-                rows={4}
-                value={form.notes}
-                onChange={(e) => set({ notes: e.target.value })}
-                onPaste={handleObservationsPaste}
-                placeholder={readingPrint ? "Lendo as informações coladas…" : "Cole aqui todas as informações do pedido. Os campos abaixo serão preenchidos para sua conferência."}
-                className="border-dashed"
-              />
-              <p className="text-xs text-muted-foreground">Clique no quadro e aperte <strong>Ctrl+V</strong>. Depois confira ou edite os campos e finalize quando estiver certo.</p>
+              <label className="font-medium">NOVO PEDIDO — suba o arquivo da venda</label>
+              <input ref={saleFileRef} type="file" accept=".pdf,application/pdf,image/*" className="hidden"
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void readSaleFile(f); }} />
+              <div>
+                <Button type="button" variant="outline" disabled={readingPrint} onClick={() => saleFileRef.current?.click()}>
+                  {readingPrint ? "Lendo arquivo…" : "Subir arquivo da venda (PDF ou imagem)"}
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">Do PDF eu leio só a primeira página. Depois confira ou edite os campos e finalize quando estiver certo.</p>
+              <div className="space-y-1 pt-1">
+                <label className="font-medium">Observação</label>
+                <Textarea rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder="Observação (opcional)" />
+              </div>
             </div>
             {printError && <p className="text-sm text-destructive">{printError}</p>}
             {(["g3", "plataforma"] as const).map((src) => printPreviews[src] && (
               <div key={src} className="flex gap-3">
-                {printPreviews[src]!.url && <img src={printPreviews[src]!.url} alt="Informações coladas" className="max-h-28 rounded border object-contain" />}
+                {printPreviews[src]!.url && <img src={printPreviews[src]!.url} alt="Arquivo da venda" className="max-h-28 rounded border object-contain" />}
                 <div className="text-xs">
                   <p className="font-medium">Dados identificados — confira ou edite nos campos abaixo:</p>
                   <ul className="mt-1 space-y-0.5">
