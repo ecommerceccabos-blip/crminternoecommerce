@@ -243,12 +243,12 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         return { ...prev, [resolved]: { url, rows } };
       });
       }
-      toast.success("Pedido preenchido pelo que foi colado nas Observações — confira antes de salvar.");
+      toast.success("Pedido preenchido — confira ou edite antes de finalizar.");
       return true;
     } catch (e) {
       if (url) URL.revokeObjectURL(url);
       const msg = e instanceof Error && e.message === "empty"
-        ? "Não consegui reconhecer dados no que foi colado. Cole o print/texto de novo ou preencha manualmente."
+        ? "Não consegui reconhecer dados no que foi colado. Cole as informações de novo ou preencha manualmente."
         : "Não consegui ler o que foi colado agora. Preencha manualmente ou tente de novo.";
       setPrintError(msg); toast.error(msg);
       return false;
@@ -265,7 +265,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       applyPastedText(data.text ?? "", url);
     } catch {
       URL.revokeObjectURL(url);
-      const msg = "Não consegui ler o print colado agora (OCR indisponível). Cole de novo ou preencha manualmente.";
+      const msg = "Não consegui ler o que foi colado agora. Cole de novo ou preencha manualmente.";
       setPrintError(msg); toast.error(msg);
     } finally {
       setReadingPrint(false);
@@ -440,13 +440,13 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Novo Pedido</DialogTitle>
-          <DialogDescription>Só o número do pedido é obrigatório — registre a venda e os pacotes agora e complete depois com a planilha da plataforma.</DialogDescription>
+          <DialogTitle>NOVO PEDIDO</DialogTitle>
+          <DialogDescription>Cole todas as informações do pedido no quadro abaixo. Confira ou edite os campos antes de finalizar — nada é salvo automaticamente.</DialogDescription>
         </DialogHeader>
         <form className="grid grid-cols-2 gap-3 text-sm" onSubmit={(e) => { e.preventDefault(); if (!saving) void save(); }}>
           <div className="col-span-2 space-y-2">
             <div className="space-y-1">
-              <label className="font-medium">Observações — cole tudo aqui (Ctrl+V)</label>
+              <label className="font-medium">NOVO PEDIDO — cole tudo aqui (Ctrl+V)</label>
               <Textarea
                 ref={notesRef}
                 autoFocus
@@ -454,17 +454,17 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                 value={form.notes}
                 onChange={(e) => set({ notes: e.target.value })}
                 onPaste={handleObservationsPaste}
-                placeholder={readingPrint ? "Lendo o print colado…" : "Cole aqui o print do G3 e/ou da plataforma (ML/Shopee), um de cada vez. O pedido é preenchido para você conferir. Também pode digitar a observação."}
+                placeholder={readingPrint ? "Lendo as informações coladas…" : "Cole aqui todas as informações do pedido. Os campos abaixo serão preenchidos para sua conferência."}
                 className="border-dashed"
               />
-              <p className="text-xs text-muted-foreground">Sem enviar arquivo: copie o print, clique aqui e aperte <strong>Ctrl+V</strong>. Detecta G3/plataforma, mescla no mesmo pedido e nada salva sozinho.</p>
+              <p className="text-xs text-muted-foreground">Clique no quadro e aperte <strong>Ctrl+V</strong>. Depois confira ou edite os campos e finalize quando estiver certo.</p>
             </div>
             {printError && <p className="text-sm text-destructive">{printError}</p>}
             {(["g3", "plataforma"] as const).map((src) => printPreviews[src] && (
               <div key={src} className="flex gap-3">
-                {printPreviews[src]!.url && <img src={printPreviews[src]!.url} alt={src === "g3" ? "Print do G3 colado" : "Print da plataforma colado"} className="max-h-28 rounded border object-contain" />}
+                {printPreviews[src]!.url && <img src={printPreviews[src]!.url} alt="Informações coladas" className="max-h-28 rounded border object-contain" />}
                 <div className="text-xs">
-                  <p className="font-medium">{src === "g3" ? "Reconhecido do G3" : "Reconhecido da plataforma"} — confira nos campos abaixo:</p>
+                  <p className="font-medium">Dados identificados — confira ou edite nos campos abaixo:</p>
                   <ul className="mt-1 space-y-0.5">
                     {printPreviews[src]!.rows.map((r) => (
                       <li key={r.label}>{r.label}: <strong>{r.value}</strong></li>
@@ -559,7 +559,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               gravam na observação (sem campo próprio no pedido). */}
           {(form.customerName || form.document || form.address || form.neighborhood || form.city || form.state || form.cep) && (
             <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
-              <legend className="px-1 font-medium">Cliente (do print — confira)</legend>
+              <legend className="px-1 font-medium">Cliente — confira ou edite</legend>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="font-medium">Nome do cliente</label>
@@ -594,7 +594,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           )}
           {(form.title || form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.otherFees || form.reverseShipping) && (
             <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
-              <legend className="px-1 font-medium">Plataforma (do print — confira)</legend>
+              <legend className="px-1 font-medium">Plataforma — confira ou edite</legend>
               <div className="grid grid-cols-2 gap-3">
                 <div className="col-span-2 space-y-1">
                   <label className="font-medium">Título do anúncio</label>
@@ -619,7 +619,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         {error && <p className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={close}>Cancelar</Button>
-          <Button onClick={save} disabled={saving}>{saving ? "Salvando…" : "Salvar e fechar"}</Button>
+          <Button onClick={save} disabled={saving}>{saving ? "Finalizando…" : "Finalizar cadastro"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
