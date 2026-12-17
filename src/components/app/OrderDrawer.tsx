@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { channelLabel, docType, formatInvoiceNumber, invoiceSeries, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, packageMeters, fmtNum, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { existingLockedBanner, existingLockedYearOf, immutableSaleYearOf, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
+import { mlSaleSummary } from "@/lib/platform-account";
 import { buildNewPackageRow, buildSaleDate, cancelledGeneralMoney, distributeGeneralMoney, g3TotalFromMeter, grossTotalFromPerPackage, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, perPackageGrossFromTotal, saleDateParts, sumGeneralMoney, totalPackageQuantity, type GeneralMoney } from "@/lib/order-edit";
 import { errorMessage } from "@/lib/error-message";
 import { fiscalCouponFromPackages, notesWithoutFiscalCoupon } from "@/lib/fiscal-coupon";
@@ -240,6 +241,14 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
     ["Custo G3 total (soma dos pacotes)", -sum((o) => lineCmv(o, costs))],
     ["Lucro da venda", sum((o) => lineProfit(o, costs)), "b"],
   ];
+  // Quadro TOTAL DA VENDA – MERCADO LIVRE (só dentro do pedido):
+  // total ML após descontos, Total G3 e sobra; publicidade deduz
+  // 10% do bruto só aqui — dashboard/DRE 2026+ usa aba ADS.
+  const totalMl = sum((o) => Number(o.gross)) - sum((o) => lineRefunds(o))
+    - sum((o) => isCleanCancelled(o) ? 0 : Number(o.platform_fees) + Number(o.shipping_fees) + Number(o.reverse_shipping) + Number(o.other_fees) + Number(o.discounts ?? 0))
+    + sum((o) => lineBonuses(o));
+  const mlSummary = mlSaleSummary(sum((o) => Number(o.gross)), totalMl,
+    effective.map((o) => lineCmv(o, costs)), Boolean(order.is_ad_sale) && !sale.cancelled);
   // METRO G3 × LANCE × quantidade = Custo G3 do pacote,
   // recalculando ao digitar: mexer no metro, no LANCE ou na
   // quantidade refaz o total; mexer no total refaz o metro. Metro
@@ -823,6 +832,18 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
                 <td className={`text-right ${v < 0 ? "text-destructive" : ""}`}>{fmtBRL(v)}</td></tr>
             ))}</tbody>
           </table>
+          {(order.channel === "mercadolivre" || order.channel === "manual") && (
+            <div className={`rounded-md border p-3 ${mlSummary.remainder < 0 ? "border-destructive bg-destructive/5" : mlSummary.remainder > 0 ? "border-green-600 bg-green-600/5" : ""}`}>
+              <p className="font-medium">TOTAL DA VENDA – MERCADO LIVRE</p>
+              <dl className="mt-2 space-y-1">
+                <div className="flex justify-between"><dt>Total da venda Mercado Livre</dt><dd><strong>{fmtBRL(totalMl)}</strong></dd></div>
+                {mlSummary.adFee > 0 && <div className="flex justify-between"><dt>Taxa de publicidade (10%)</dt><dd>- {fmtBRL(mlSummary.adFee)}</dd></div>}
+                <div className="flex justify-between"><dt>Total G3</dt><dd>- {fmtBRL(mlSummary.g3Total)}</dd></div>
+                <div className="flex justify-between border-t pt-1"><dt className="font-medium">Sobra da venda</dt><dd><strong className={mlSummary.remainder < 0 ? "text-destructive" : mlSummary.remainder > 0 ? "text-green-700" : ""}>{fmtBRL(mlSummary.remainder)}{mlSummary.remainder < 0 ? " (prejuízo)" : ""}</strong></dd></div>
+              </dl>
+              {mlSummary.adFee > 0 && <p className="mt-1 text-xs text-muted-foreground">Taxa de publicidade de 10% só aqui dentro do pedido; no dashboard vale o total lançado na aba ADS.</p>}
+            </div>
+          )}
           <div className="space-y-2 rounded-md border p-3">
             <label className="flex items-center gap-2 text-sm font-medium">
               <input type="checkbox" checked={isPendencia} onChange={(e) => setIsPendencia(e.target.checked)} />

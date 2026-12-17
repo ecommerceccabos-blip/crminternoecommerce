@@ -51,6 +51,18 @@ export function saleProfit(totalToReceive: number, packageCosts: (number | null 
   };
 }
 
+export type MlSaleSummary = SaleProfit & { adFee: number; remainder: number };
+/** Quadro TOTAL DA VENDA – MERCADO LIVRE (só dentro do pedido):
+ *  sobra = total ML após descontos - Taxa de publicidade (10% do
+ *  bruto, só venda com publicidade) - Total G3. Os 10% são só
+ *  desta conferência do pedido: dashboard/DRE 2026+ usa o total
+ *  lançado na aba ADS, sem misturar nem contar duas vezes. */
+export function mlSaleSummary(gross: number, totalMl: number, packageCosts: (number|null|undefined)[], isAdSale?: boolean): MlSaleSummary {
+  const base = saleProfit(totalMl, packageCosts);
+  const adFee = isAdSale ? cents(Math.max(0, gross) * 0.1) : 0;
+  return { ...base, adFee, remainder: cents(totalMl - adFee - base.g3Total) };
+}
+
 const cents = (n: number) => Math.round(n * 100) / 100;
 const value = (n?: number | null) => (n != null && Number.isFinite(n) ? n : 0);
 

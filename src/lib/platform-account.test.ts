@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { platformAccount, saleProfit } from "./platform-account";
+import { mlSaleSummary, platformAccount, saleProfit } from "./platform-account";
 
 describe("platformAccount", () => {
   it("171 - 23,08 - 20,45 = 127,47 e bate com o documento", () => {
@@ -47,5 +47,14 @@ describe("saleProfit (gordura)", () => {
 
   it("pacote sem custo conta como faltante, sem inventar zero", () => {
     expect(saleProfit(127.47, [28.3, null])).toEqual({ g3Total: 28.3, profit: 99.17, missingPackages: 1 });
+  });
+});
+
+describe("mlSaleSummary (quadro TOTAL DA VENDA – MERCADO LIVRE)", () => {
+  it("sem publicidade: sobra = total ML - Total G3", () => {
+    expect(mlSaleSummary(171, 127.47, [28.3], false)).toEqual({ g3Total: 28.3, profit: 99.17, missingPackages: 0, adFee: 0, remainder: 99.17 });
+  });
+  it("com publicidade: Taxa de publicidade 10% do bruto separada entra na sobra", () => {
+    expect(mlSaleSummary(171, 127.47, [28.3], true)).toEqual({ g3Total: 28.3, profit: 99.17, missingPackages: 0, adFee: 17.1, remainder: 82.07 });
   });
 });

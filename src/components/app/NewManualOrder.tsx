@@ -15,7 +15,7 @@ import { g3PrintPreview, hasG3PrintFields, parseG3PrintText } from "@/lib/g3-pri
 import { hasMlPrintFields, looksLikePlatformPrint, mlPrintPreview, parseMlPrintText } from "@/lib/ml-print";
 import { joinPdfTextItems, joinSalePdfPages, saleFileKind, salePdfPageNumbers, type PdfTextItem } from "@/lib/sale-file";
 import { missingReadingFields, readingChecklist, type ReadingChecklistKey } from "@/lib/reading-checklist";
-import { platformAccount, saleProfit } from "@/lib/platform-account";
+import { platformAccount, mlSaleSummary } from "@/lib/platform-account";
 
 /** OCR leve no navegador (tesseract.js via CDN, sem chave): a
  *  imagem enviada não sai do aparelho. Carrega só ao subir um
@@ -133,6 +133,10 @@ const initialForm = () => ({
   // Total a receber do documento: só para bater a conta da
   // plataforma na conferência; não grava na venda.
   documentTotal: "",
+  // Publicidade lida no arquivo: só para a Taxa de publicidade
+  // (10% do bruto) do quadro do pedido; não grava is_ad_sale
+  // (planilha completa; dashboard usa total da aba ADS).
+  isAdSale: false,
 });
 
 /** Campos de CADA pacote: SKU, quantidade, LANCE e Custo G3.
@@ -304,6 +308,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           ...(moneyStr(fields.otherFees) ? { otherFees: moneyStr(fields.otherFees)! } : {}),
           ...(moneyStr(fields.reverseShipping) ? { reverseShipping: moneyStr(fields.reverseShipping)! } : {}),
           ...(moneyStr(fields.totalToReceive) ? { documentTotal: moneyStr(fields.totalToReceive)! } : {}),
+          ...(fields.isAdSale ? { isAdSale: true } : {}),
         }));
         setPkgFields((prev) => prev.map((p, j) => (j === 0
           ? withG3Suggestion(p, {
@@ -611,12 +616,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   };
   const accountInvalid = Object.values(accountMoney).some((v) => Number.isNaN(v) || (v ?? 0) < 0);
   const account = platformAccount(accountMoney);
-  const accountParts: [string, number | null, string][] = [
-    ["Bruto", accountMoney.gross, ""], ["Taxas plataforma", accountMoney.platformFees, "-"],
-    ["Frete", accountMoney.shippingFees, "-"], ["Cupom/desconto", accountMoney.coupon, "-"],
-    ["Bônus", accountMoney.bonuses, "+"], ["Outras taxas", accountMoney.otherFees, "-"],
-    ["Envio reverso", accountMoney.reverseShipping, "-"], ["Estorno", accountMoney.refunds, "-"],
-  ];
   // Gordura/prejuízo: total a receber da plataforma menos o
   // Custo G3 total dos pacotes. Custo de cada pacote = digitado/
   // sugerido no campo; vazio, tenta preço do metro × LANCE × qtd
@@ -630,7 +629,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       ? suggestedManualG3(p.sku, meters, costs, qty)
       : null;
   });
-  const profit = saleProfit(account.totalToReceive, packageCosts);
+  const profit = mlSaleSummary(accountMoney.gross ?? 0, account.totalToReceive, packageCosts, form.isAdSale);
 
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
@@ -820,7 +819,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                   ["Bruto total (R$)", "gross"], ["Taxas plataforma (R$)", "platformFees"],
                   ["Frete (R$)", "shippingFees"], ["Cupom/desconto (R$)", "coupon"],
                   ["Bônus (R$)", "bonuses"], ["Estorno (R$)", "refunds"],
-                  ["Outras taxas (R$)", "otherFees"], ["Envio reverso (R$)", "reverseShipping"],
                 ] as const).map(([label, key]) => (
                   <div key={key} className="space-y-1">
                     <label className="font-medium">{label}</label>
@@ -828,57 +826,27 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                   </div>
                 ))}
               </div>
-              <div className="space-y-1">
-                <label className="font-medium">Total a receber no documento (R$)</label>
-                <Input inputMode="decimal" value={form.documentTotal} onChange={(e) => set({ documentTotal: e.target.value })} placeholder="Só para bater a conta" />
-              </div>
-              <div className={`rounded-md border p-3 ${account.matchesDocument === false ? "border-destructive bg-destructive/5" : account.matchesDocument ? "border-green-600 bg-green-600/5" : ""}`}>
-                <p className="font-medium">Conta da plataforma — resultado</p>
+              <div className={`rounded-md border p-3 ${profit.remainder < 0 ? "border-destructive bg-destructive/5" : profit.remainder > 0 ? "border-green-600 bg-green-600/5" : ""}`}>
+                <p className="font-medium">TOTAL DA VENDA – MERCADO LIVRE</p>
                 {accountInvalid ? (
                   <p className="mt-1 text-destructive">Confira os valores: algum está inválido ou negativo.</p>
                 ) : (
-                  <>
-                    <p className="mt-1">
-                      {accountParts.map(([label, value, sign], i) => (
-                        <span key={label}>{i > 0 && ` ${sign} `}{label} {fmtBRL(value ?? 0)}</span>
-                      ))}
-                      {" = "}<strong>Total a receber {fmtBRL(account.totalToReceive)}</strong>
-                    </p>
-                    <p className="mt-1">
-                      Total de descontos da plataforma: <strong>{fmtBRL(account.totalDiscounts)}</strong>
-                      {accountMoney.bonuses ? <> · desconto líquido (descontos - bônus): <strong>{fmtBRL(account.netDiscounts)}</strong></> : null}
-                    </p>
-                    {accountMoney.documentTotal != null && (
-                      account.matchesDocument ? (
-                        <p className="mt-1 font-medium text-green-700">✓ Bateu com o documento: {fmtBRL(accountMoney.documentTotal)}</p>
-                      ) : (
-                        <p className="mt-1 font-bold text-destructive">
-                          ⚠ DIFERENÇA de {fmtBRL(Math.abs(account.difference ?? 0))} — calculado {fmtBRL(account.totalToReceive)} × documento {fmtBRL(accountMoney.documentTotal)}. Confira bruto, taxas, frete, cupom e bônus antes de finalizar.
-                        </p>
-                      )
-                    )}
-                  </>
+                  <dl className="mt-2 space-y-1">
+                    <div className="flex justify-between"><dt>Total da venda Mercado Livre</dt><dd><strong>{fmtBRL(account.totalToReceive)}</strong></dd></div>
+                    {form.isAdSale && <div className="flex justify-between"><dt>Taxa de publicidade (10%)</dt><dd>- {fmtBRL(profit.adFee)}</dd></div>}
+                    <div className="flex justify-between"><dt>Total G3{pkgCount > 1 ? ` (${packageCosts.map((c, i) => `Pacote ${i + 1}: ${c != null ? fmtBRL(c) : "sem custo"}`).join(" + ")})` : ""}</dt><dd>- {fmtBRL(profit.g3Total)}</dd></div>
+                    <div className="flex justify-between border-t pt-1"><dt className="font-medium">Sobra da venda</dt><dd><strong className={profit.remainder < 0 ? "text-destructive" : profit.remainder > 0 ? "text-green-700" : ""}>{fmtBRL(profit.remainder)}{profit.remainder < 0 ? " (prejuízo)" : ""}</strong></dd></div>
+                  </dl>
                 )}
+                {accountMoney.documentTotal != null && !account.matchesDocument && (
+                  <p className="mt-1 font-bold text-destructive">⚠ DIFERENÇA de {fmtBRL(Math.abs(account.difference ?? 0))} — calculado {fmtBRL(account.totalToReceive)} × documento {fmtBRL(accountMoney.documentTotal)}. Confira bruto, taxas, frete, cupom e bônus antes de finalizar.</p>
+                )}
+                {profit.missingPackages > 0 && (
+                  <p className="mt-1 font-medium text-destructive">⚠ {profit.missingPackages} pacote(s) sem Custo G3 — a sobra acima ainda não desconta esse custo.</p>
+                )}
+                {form.isAdSale && <p className="mt-1 text-xs text-muted-foreground">Taxa de publicidade de 10% só aqui dentro do pedido; no dashboard vale o total lançado na aba ADS.</p>}
               </div>
-              {!accountInvalid && (
-                <div className={`rounded-md border p-3 ${profit.profit < 0 ? "border-destructive bg-destructive/5" : profit.profit > 0 ? "border-green-600 bg-green-600/5" : ""}`}>
-                  <p className="font-medium">Gordura da venda</p>
-                  <p className="mt-1">
-                    Total a receber {fmtBRL(account.totalToReceive)} - Custo G3 total {fmtBRL(profit.g3Total)}
-                    {pkgCount > 1 && <> ({packageCosts.map((c, i) => `Pacote ${i + 1}: ${c != null ? fmtBRL(c) : "sem custo"}`).join(" + ")})</>}
-                    {" = "}
-                    <strong className={profit.profit < 0 ? "text-destructive" : profit.profit > 0 ? "text-green-700" : ""}>
-                      {profit.profit < 0 ? `Prejuízo de ${fmtBRL(Math.abs(profit.profit))}` : profit.profit > 0 ? `Gordura de ${fmtBRL(profit.profit)}` : "Sem gordura nem prejuízo: R$ 0,00"}
-                    </strong>
-                  </p>
-                  {profit.missingPackages > 0 && (
-                    <p className="mt-1 font-medium text-destructive">
-                      ⚠ {profit.missingPackages} pacote(s) sem Custo G3 — a gordura acima ainda não desconta esse custo. Cadastre o preço do metro do SKU ou preencha o Custo G3 do pacote.
-                    </p>
-                  )}
-                </div>
-              )}
-              <p className="text-xs text-muted-foreground">Valores totais da venda, gravam uma vez só ao salvar. O total do documento é só conferência da conta. A planilha depois só completa o que estiver vazio.</p>
+              <p className="text-xs text-muted-foreground">Valores totais da venda, gravam uma vez só ao salvar. A planilha depois só completa o que estiver vazio.</p>
             </fieldset>
           )}
         </form>
