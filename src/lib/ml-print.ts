@@ -77,7 +77,13 @@ function firstMatch(text: string, patterns: RegExp[]): string | undefined {
  *  espaçado (maioria de tokens curtos), junta os fragmentos de
  *  palavra. Linha normal não é mexida. */
 export function normalizeMlPdfText(raw: string): string {
-  return raw.replace(/\r/g, "\n").split("\n").map((line) => {
+  // Ligaduras tipográficas do PDF ("Boniﬁcação" com ﬁ num glifo
+  // só) quebram o rótulo: abre para as letras comuns antes de tudo.
+  const opened = raw
+    .replace(/\uFB00/g, "ff").replace(/\uFB01/g, "fi")
+    .replace(/\uFB02/g, "fl").replace(/\uFB03/g, "ffi")
+    .replace(/\uFB04/g, "ffl").replace(/[\uFB05\uFB06]/g, "st");
+  return opened.replace(/\r/g, "\n").split("\n").map((line) => {
     let s = line.replace(/[ \t]+/g, " ").trim();
     s = s.replace(/R\s+\$/gi, "R$").replace(/\$\s+(?=\d)/g, "$");
     // PDF espaçado pode separar os centavos ("R$ 4 3 0 , 0 0")
@@ -447,7 +453,14 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     /tarifa\s+de\s+venda|tarifa\s+do\s+mercado\s*livre/i,
   );
   const premiumFee = moneyAfterPattern(flat, /an[úu]ncio\s+(?:premium|cl[áa]ssico)/i);
-  const tariffBonus = moneyAfterPattern(flat, /bonifica[çc][ãa]o(?:\s+na\s+tarifa\s+de\s+venda)?/i);
+  let tariffBonus = moneyAfterPattern(flat, /bonifica[çc][ãa]o(?:\s+na\s+tarifa\s+de\s+venda)?/i);
+  // Rótulo da bonificação ilegível no PDF (espaçado/ligadura),
+  // mas tarifa cheia e líquida legíveis: a diferença é a
+  // bonificação (42,32 - 22,64 = 19,68), nunca bônus inventado
+  // sem os dois valores do documento.
+  if (tariffBonus == null && premiumFee != null && tariffNet != null && premiumFee > tariffNet) {
+    tariffBonus = Math.round((premiumFee - tariffNet) * 100) / 100;
+  }
   const tariffFull = tariffBonus != null
     ? premiumFee ?? (tariffNet != null ? Math.round((tariffNet + tariffBonus) * 100) / 100 : undefined)
     : tariffNet;

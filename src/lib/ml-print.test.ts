@@ -242,6 +242,15 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       "Tarifadevenda -R$ 22,64 AnúncioPremium (13,50%) -R$ 42,32 BonificaçãonaTarifadevenda (13,50%) R$ 19,68 Custodeenvio -R$ 40,85",
       // Sem a linha do anúncio, a tarifa cheia sai da líquida + bônus.
       "Tarifa de venda -R$ 22,64\nBonificação na Tarifa de venda (13,50%) R$ 19,68\nCusto de envio -R$ 40,85",
+      // PDF real 2000019923655818: "B o n i fi cação" espaçado e
+      // valores colados no R$ ("-R$42,32" / "R$19,68").
+      "Tarifa de venda -R$22,64\nAnúncio Premium (13,50%) -R$42,32\nB o n i fi cação na Tarifa de venda (13,50%) R$19,68\nCusto de envio -R$40,85",
+      // Ligadura tipográfica ﬁ num glifo só ("Boniﬁcação").
+      "Tarifa de venda -R$22,64\nAnúncio Premium (13,50%) -R$42,32\nB o n i \uFB01 cação na Tarifa de venda (13,50%) R$19,68\nCusto de envio -R$40,85",
+      "Tarifa de venda -R$22,64\nAnúncio Premium (13,50%) -R$42,32\nBoni\uFB01cação na Tarifa de venda (13,50%) R$19,68\nCusto de envio -R$40,85",
+      // Rótulo da bonificação ilegível: bônus sai da tarifa cheia
+      // do anúncio menos a líquida (42,32 - 22,64 = 19,68).
+      "Tarifa de venda -R$22,64\nAnúncio Premium (13,50%) -R$42,32\nCusto de envio -R$40,85",
     ]) {
       const f = parseMlPrintText(text);
       expect(f).toMatchObject({ platformFees: 42.32, bonuses: 19.68, shippingFees: 40.85 });
