@@ -266,6 +266,26 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
         "R$ 19,68",
         "Custo de envio - R$ 40,85",
       ].join("\n"),
+      // Detalhe expandido/duplicado como ele colou da tela:
+      // valores repetidos e a frase da campanha entre o rótulo
+      // da bonificação e o valor.
+      [
+        "Recebimento por produto R$ 313,49",
+        "Desconto oferecido por cupom - R$ 16,50",
+        "Tarifa de venda - R$ 22,64",
+        "- R$ 22,64",
+        "Anúncio Premium (13,50%) - R$ 42,32",
+        "- R$ 42,32",
+        "Bonificação na Tarifa de venda (13,50%)",
+        "Aplicamos uma redução de R$ 19,68 na sua tarifa de venda porque você participou de uma campanha comercial.",
+        "R$ 19,68",
+        "Custo de envio - R$ 40,85",
+      ].join("\n"),
+      // OCR: rótulo fragmentado e centavos com ponto.
+      "Tarifa de venda - R$ 22,64\nAnuncio Premium (13.50%) - R$ 42.32\nBonifi cação na Tarifa de venda R$ 19.68\nCusto de envio - R$ 40,85",
+      // Rótulos do detalhe ilegíveis: reserva aritmética do
+      // bloco da tarifa (42,32 - 19,68 = 22,64 líquida).
+      "Tarifa de venda - R$ 22,64\nDetalhe - R$ 42,32\nDetalhe R$ 19,68\nCusto de envio - R$ 40,85",
     ]) {
       const f = parseMlPrintText(text);
       expect(f).toMatchObject({ platformFees: 42.32, bonuses: 19.68, shippingFees: 40.85 });

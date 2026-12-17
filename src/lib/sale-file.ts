@@ -28,12 +28,23 @@ export type PdfTextItem = { str: string; transform?: number[] };
  */
 export function joinPdfTextItems(items: PdfTextItem[]): string {
   const rows: { y: number; parts: { x: number; str: string }[] }[] = [];
-  for (const item of items) {
+  // Processa de cima para baixo: a linha do rótulo existe antes
+  // da linha vizinha de baixo capturar o valor dela.
+  const ordered = [...items].sort((a, b) =>
+    (Number(b.transform?.[5]) || 0) - (Number(a.transform?.[5]) || 0)
+    || (Number(a.transform?.[4]) || 0) - (Number(b.transform?.[4]) || 0));
+  for (const item of ordered) {
     const str = String(item.str ?? "");
     if (!str.trim()) continue;
     const x = Number(item.transform?.[4]) || 0;
     const y = Number(item.transform?.[5]) || 0;
-    const row = rows.find((r) => Math.abs(r.y - y) <= 2);
+    // Linha MAIS PRÓXIMA dentro da tolerância: o valor pode vir
+    // 2pt abaixo do rótulo ("Bonificação..." y508, "R$ 19,68"
+    // y506) e uma linha vizinha de outra coluna não pode capturar
+    // o valor só por aparecer antes na ordem dos itens.
+    const row = rows
+      .filter((r) => Math.abs(r.y - y) <= 2)
+      .sort((a, b) => Math.abs(a.y - y) - Math.abs(b.y - y))[0];
     if (row) row.parts.push({ x, str });
     else rows.push({ y, parts: [{ x, str }] });
   }

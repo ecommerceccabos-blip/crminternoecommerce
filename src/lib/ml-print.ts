@@ -92,6 +92,11 @@ export function normalizeMlPdfText(raw: string): string {
     // linha entrega "Boni fi cação" / "Notas fi scais" / "Bon fi m":
     // cola o fragmento fi/fl/ffi de volta na palavra.
     s = s.replace(/([A-Za-zÀ-ÿ]+) (ffi|ffl|fi|fl|ff) ([a-zà-ÿ]+)/g, "$1$2$3");
+    // OCR/fragmentação também entrega "Bonifi cação",
+    // "Bonifica ção" ou "Bonificacão": fecha o rótulo da
+    // bonificação antes de procurar o valor.
+    s = s.replace(/boni\s*fi\s*ca\s*[çc]\s*[ãa]o/gi, "Bonificação")
+      .replace(/bonificac[ãa]o/gi, "Bonificação");
     s = s.replace(/(\d)\s*,\s*(\d{2})(?!\d)/g, "$1,$2")
       .replace(/recebimentoporproduto/gi, "Recebimento por produto")
       .replace(/descontooferecidoporcupom/gi, "Desconto oferecido por cupom")
@@ -169,11 +174,13 @@ export function normalizeMlPdfText(raw: string): string {
 /** Dinheiro depois do rótulo: prefere valor com R$, ignora
  *  percentual do anúncio ("Bonificação ... (13,50%) R$ 8,27"). */
 function moneyAfterLabel(rest: string): number | undefined {
-  const candidates = [...rest.matchAll(/-?\s*(R\$\s*)?(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})(\s*%)?/g)]
-    .filter((m) => !m[4]);
+  // OCR pode trocar a vírgula dos centavos por ponto
+  // ("R$ 42.32"); com R$ explícito, ponto também é centavo.
+  const candidates = [...rest.matchAll(/-?\s*(R\$\s*)?(\d{1,3}(?:\.\d{3})*|\d+)(?:,(\d{2})|\.(\d{2}))(\s*%)?/g)]
+    .filter((m) => !m[5] && (m[3] != null || m[1]));
   const chosen = candidates.find((m) => m[1]) ?? candidates[0];
   if (!chosen) return undefined;
-  const n = Number(`${chosen[2]!.replace(/\./g, "")}.${chosen[3]}`);
+  const n = Number(`${chosen[2]!.replace(/\./g, "")}.${chosen[3] ?? chosen[4]}`);
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
@@ -462,14 +469,46 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     lines.filter((l) => !/bonifica[çc][ãa]o|an[úu]ncio\s+(?:premium|cl[áa]ssico)/i.test(l)),
     /tarifa\s+de\s+venda|tarifa\s+do\s+mercado\s*livre/i,
   );
-  const premiumFee = moneyAfterPattern(flat, /an[úu]ncio\s+(?:premium|cl[áa]ssico)(?!\s+e\s+envios)/i);
-  let tariffBonus = moneyAfterPattern(flat, /bonifica[çc][ãa]o(?:\s+na\s+tarifa\s+de\s+venda)?/i);
+  let premiumFee = moneyAfterPattern(flat, /an[úu]ncio\s+(?:premium|cl[áa]ssico)(?!\s+e\s+envios)/i)
+    ?? moneyAfterPattern(flat, /\b(?:premium|cl[áa]ssico)\s*\(\s*\d{1,2}[.,]\d{2}\s*%\s*\)/i);
+  let tariffBonus = moneyAfterPattern(flat, /bonifica[çc][ãa]o(?:\s+na\s+tarifa\s+de\s+venda)?/i)
+    // Detalhe expandido do ML explica a bonificação em frase:
+    // "Aplicamos uma redução de R$ 19,68 na sua tarifa de venda
+    // porque você participou de uma campanha comercial."
+    ?? moneyAfterPattern(flat, /redu[çc][ãa]o\s+de/i);
   // Rótulo da bonificação ilegível no PDF (espaçado/ligadura),
   // mas tarifa cheia e líquida legíveis: a diferença é a
   // bonificação (42,32 - 22,64 = 19,68), nunca bônus inventado
   // sem os dois valores do documento.
   if (tariffBonus == null && premiumFee != null && tariffNet != null && premiumFee > tariffNet) {
     tariffBonus = Math.round((premiumFee - tariffNet) * 100) / 100;
+  }
+  // Reserva aritmética do detalhe da tarifa: mesmo com os
+  // rótulos do anúncio/bonificação ilegíveis no navegador
+  // (fragmento de ligadura, OCR, valor duplicado), o bloco
+  // entre "Tarifa de venda" e "Custo de envio" traz líquida,
+  // cheia e bonificação — se cheia - bonificação = líquida
+  // com valores do próprio documento, grava separado.
+  if ((premiumFee == null || tariffBonus == null) && tariffNet != null) {
+    const tariffAt = flat.search(/tarifa\s+de\s+venda/i);
+    if (tariffAt >= 0) {
+      const region = flat.slice(tariffAt, tariffAt + 900);
+      const shipAt = region.search(/custo\s+de\s+envio/i);
+      const block = shipAt > 0 ? region.slice(0, shipAt) : region;
+      const values = [...block.matchAll(/R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)(?:,(\d{2})|\.(\d{2}))/g)]
+        .map((m) => Number(`${m[1]!.replace(/\./g, "")}.${m[2] ?? m[3]}`))
+        .filter((v, i, all) => v > 0 && v !== all[i - 1]);
+      outer: for (const full of values) {
+        if (full <= tariffNet) continue;
+        for (const bonus of values) {
+          if (bonus > 0 && Math.abs(full - bonus - tariffNet) < 0.005) {
+            premiumFee ??= full;
+            tariffBonus ??= bonus;
+            break outer;
+          }
+        }
+      }
+    }
   }
   const tariffFull = tariffBonus != null
     ? premiumFee ?? (tariffNet != null ? Math.round((tariffNet + tariffBonus) * 100) / 100 : undefined)

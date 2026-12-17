@@ -28,6 +28,17 @@ describe("arquivo da venda (PDF 1ª+2ª páginas ou imagem)", () => {
     // O texto juntado alimenta o leitor da plataforma.
     const fields = parseMlPrintText(`Mercado Livre\n${text}`);
     expect(fields.saleNumber).toBe("2000016710015735");
+    // Valor 2pt abaixo do rótulo fica na linha mais próxima,
+    // não numa linha vizinha que apareceu antes nos itens.
+    const bonusText = joinPdfTextItems([
+      { str: "Linha vizinha", transform: [1, 0, 0, 1, 40, 504.5] },
+      { str: "Boni", transform: [1, 0, 0, 1, 424, 508] },
+      { str: "fi", transform: [1, 0, 0, 1, 437, 508] },
+      { str: "cação na Tarifa de venda (13,50%)", transform: [1, 0, 0, 1, 440, 508] },
+      { str: "R$ 19,68", transform: [1, 0, 0, 1, 538, 506] },
+    ]);
+    expect(bonusText).toContain("R$ 19,68");
+    expect(bonusText.split("\n")[0]).toContain("R$ 19,68");
   });
 
   it("lê a 2ª página para pegar o Pedido G3 das Observações", () => {
