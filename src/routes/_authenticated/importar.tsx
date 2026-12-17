@@ -17,6 +17,7 @@ import { errorMessage } from "@/lib/error-message";
 import { existingLockedReason, existingLockedYearOf, lockedDateReason, lockedYearOf, lockedYearReason, saleYear } from "@/lib/locked-years";
 import { cleanYearBlockReason, cleanYearConfirmed, cleanYearOptions, yearRangeUtc } from "@/lib/clean-year";
 import { planRepeatCustomerUpdates, type RepeatOrderRow } from "@/lib/repeat-customers";
+import { mlDaughterIdFromNotes } from "@/lib/ml-pack";
 
 export const Route = createFileRoute("/_authenticated/importar")({
   head: () => ({ meta: [{ title: "Importar planilhas — Ccabos Gestão" }, { name: "description", content: "Importação de vendas Mercado Livre e Shopee." }, { property: "og:title", content: "Importar planilhas — Ccabos Gestão" }, { property: "og:description", content: "Importação de vendas Mercado Livre e Shopee." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
@@ -635,7 +636,12 @@ function Importar() {
       // vendas existentes (2025) reconhecer a venda registrada e
       // barrar atualização/cancelamento/pacote novo. A chave é o nº
       // da venda; a lista fica na ordem dos volumes.
-      const saleIds = [...new Set(rows.map((r) => r.external_id))];
+      // Mãe + filhas: buscar também as filhas já subidas separadas
+      // para reaproveitar a linha como pacote da mãe, sem duplicar.
+      const saleIds = [...new Set(rows.flatMap((r) => {
+        const daughter = mlDaughterIdFromNotes(r.notes);
+        return daughter ? [r.external_id, daughter] : [r.external_id];
+      }))];
       const placeholders = new Map<string, PlaceholderRow[]>();
       for (let i = 0; i < saleIds.length; i += 200) {
         const { data, error } = await supabase.from("orders").select("order_key,channel,external_id,sku,title,gross,is_cancelled,status,refunds,discounts,shipping_fees,platform_fees,bonuses,other_fees,reverse_shipping,sale_date,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes,quantity,doc_type,city,state,purpose,stock_source,is_ad_sale,cancel_invoice_number").in("external_id", saleIds.slice(i, i + 200));
@@ -668,6 +674,7 @@ function Importar() {
         details: [...plan.details.map((d, i) => toReviewDetail(d, i)), ...rejectedDetails.map((d, i) => ({ ...d, idx: plan.details.length + i }))],
       }, ...r]);
       toast.success(`${file.name}: ${plan.created} novas, ${plan.cancelled} cancelamentos${rejected.length ? `, ${rejected.length} rejeitada(s)` : ""}`);
+      if (plan.redundantExisting.length) toast.warning(`${plan.redundantExisting.length} linha(s) redundante(s) de venda mãe/filhas já subidas identificada(s) (${plan.redundantExisting.map((r) => r.external_id).join(", ")}) — nada foi apagado; limpeza só com backup e confirmação.`);
       qc.invalidateQueries({ queryKey: ["orders"] });
     } catch (e) {
       toast.error(errorMessage(e, "Erro ao importar"));

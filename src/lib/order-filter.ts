@@ -1,6 +1,7 @@
 import { formatInvoiceNumber, isMissingG3Cost, lineProfit, type CostMap, type Order } from "./finance";
 import { saleYear } from "./locked-years";
 import { fiscalCouponFromNotes } from "./fiscal-coupon";
+import { mlDaughterIdFromNotes } from "./ml-pack";
 
 /**
  * Busca e filtros da lista de Pedidos.
@@ -21,7 +22,8 @@ export function matchesOrderSearch(o: SearchablePackage, query: string): boolean
     String(o.sku ?? "").toLowerCase().includes(s) ||
     (!!o.invoice_number && formatInvoiceNumber(o.invoice_number, o.channel).toLowerCase().includes(s)) ||
     String(o.internal_order_id ?? "").toLowerCase().includes(s) ||
-    fiscalCouponFromNotes(o.notes).toLowerCase().includes(s) // marcador transitório antigo; cupom = NF-e
+    fiscalCouponFromNotes(o.notes).toLowerCase().includes(s) || // marcador transitório antigo; cupom = NF-e
+    mlDaughterIdFromNotes(o.notes).toLowerCase().includes(s.replace(/^#/, "")) // filha ML abre a mãe
   );
 }
 

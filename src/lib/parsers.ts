@@ -2,6 +2,7 @@ import * as XLSX from "xlsx";
 import { cancelledCleanFields, cleanCancelledRow, dedupeOrderWrites, docType, fmtBRL, orderKeyWithVolume, saleIdentitySegment, type OrderInput } from "./finance";
 import { existingLockedReason, existingLockedYearOf, isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
 import { ALREADY_REGISTERED_REASON, fillOnlyEmpty, isPreserveYear, sheetDateOverride } from "./import-preserve";
+import { mlDaughterIdFromNotes, mlDaughterMarker } from "./ml-pack";
 
 const CANCEL_RE = /cancelad|reembols|devolvid|devolu[cç][aã]o (conclu|finaliz|aprovad)|devolução$/i;
 
@@ -458,6 +459,8 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
     total: ix(["Total (BRL)", "Total a receber (BRL)", "Total"]),
     ads: ix(["Venda por publicidade", "Publicidade"]),
     sku: ix("SKU"), title: ix(["Título do anúncio", "Título", "Produto"]),
+    pack: ix(["Pacote de diversos produtos", "Pacote de vários produtos", "Pacote de varios produtos"]),
+    unitPrice: ix(["Preço unitário de venda do anúncio (BRL)", "Preço unitário de venda do anúncio"], "first", true),
     buyer: ix(["Comprador", "Dados pessoais ou da empresa"]), cpf: ix(["CPF", "CNPJ"]),
     doc: ix("Tipo e número do documento"), city: ix("Cidade"), uf: ix("Estado", "last"), cep: ix("CEP"),
   };
@@ -468,7 +471,66 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
   // chaves distintas (vol1, vol2, …) na ordem das linhas — sem isso,
   // planSync faria dedup por order_key e descartaria os demais pacotes.
   const volCounts = new Map<string, number>();
-  for (const r of rows.slice(hi + 1)) {
+  // Venda mãe ML (pacote de diversos produtos): a linha da mãe traz
+  // Estado "Pacote de N produtos", os valores da venda inteira e
+  // SKU/título vazios; logo abaixo vêm as N filhas, cada uma com nº
+  // próprio, "Pacote de diversos produtos = Sim", SKU/título/
+  // unidades e dinheiro zerado. A mãe concentra as filhas: cada
+  // filha vira um pacote da venda mãe (external_id da mãe), os
+  // valores da mãe entram uma vez só (1º pacote) e o nº da filha
+  // fica em notes como alias de busca. Identificação segura: mãe
+  // sem SKU, filhas Sim/zeradas coladas abaixo e soma preço
+  // unitário × unidades = bruto da mãe; fora disso, linhas normais.
+  type MlRow = { r: unknown[]; daughterId?: string };
+  const dataRows = rows.slice(hi + 1);
+  const expanded: MlRow[] = [];
+  for (let i = 0; i < dataRows.length; i++) {
+    const r = dataRows[i]!;
+    const motherId = str(at(r, c.id)).replace(/\D/g, "");
+    const packMatch = str(at(r, c.state)).match(/^pacote de (\d+) produtos?$/i);
+    const n = packMatch ? Number(packMatch[1]) : 0;
+    const kids = n >= 1 ? dataRows.slice(i + 1, i + 1 + n) : [];
+    const motherGross = num(at(r, c.gross));
+    const kidMoneyZero = (k: unknown[]) =>
+      [c.gross, c.fee, c.ship, c.shipRevenue, c.bonus, c.cancel, c.total].every((col) => num(at(k, col)) === 0);
+    const unitSum = kids.reduce((sum, k) => sum + num(at(k, c.unitPrice)) * (num(at(k, c.units)) || 1), 0);
+    const motherDate = parseDate(at(r, c.date));
+    const kidsOk = n >= 1 && kids.length === n && motherId && !str(at(r, c.sku)) &&
+      kids.every((k) => {
+        const kidId = str(at(k, c.id)).replace(/\D/g, "");
+        const kidDate = parseDate(at(k, c.date));
+        const closeDate = !motherDate || !kidDate ||
+          Math.abs(Date.parse(kidDate) - Date.parse(motherDate)) <= 24 * 60 * 60 * 1000;
+        return kidId && kidId !== motherId && /^sim$/i.test(str(at(k, c.pack))) &&
+          kidMoneyZero(k) && closeDate;
+      }) &&
+      (c.unitPrice < 0 || unitSum === 0 || Math.abs(unitSum - motherGross) <= 0.02);
+    if (!kidsOk) { expanded.push({ r }); continue; }
+    const kidCancelled = kids.map((k) => isCancelledStatus(str(at(k, c.state)), str(at(k, c.desc))));
+    const allCancelled = kidCancelled.every(Boolean);
+    const activeKid = kids.find((_, j) => !kidCancelled[j]) ?? kids[0]!;
+    kids.forEach((k, j) => {
+      const synth = [...r];
+      const set = (col: number, v: unknown) => { if (col >= 0) synth[col] = v; };
+      // Status: todas canceladas = mãe cancelada limpa; parcial não
+      // cancela a mãe (valores da mãe já trazem o estorno parcial).
+      const statusKid = allCancelled ? k : activeKid;
+      set(c.state, at(statusKid, c.state));
+      set(c.desc, at(statusKid, c.desc));
+      set(c.units, at(k, c.units));
+      set(c.sku, at(k, c.sku));
+      set(c.title, at(k, c.title));
+      if (str(at(k, c.ads))) set(c.ads, at(k, c.ads));
+      if (j > 0) {
+        // Dinheiro da mãe uma vez só, no 1º pacote.
+        for (const col of [c.gross, c.fee, c.ship, c.shipRevenue, c.surcharge,
+          c.installmentFee, c.diff, c.bonus, c.cancel, c.coupon, c.total]) set(col, "");
+      }
+      expanded.push({ r: synth, daughterId: str(at(k, c.id)).replace(/\D/g, "") });
+    });
+    i += n;
+  }
+  for (const { r, daughterId } of expanded) {
     const id = str(at(r, c.id)).replace(/\D/g, "");
     if (!id) continue;
     const status = str(at(r, c.state));
@@ -518,6 +580,13 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
     }
     // Título numérico = metragem por unidade → LANCE total da venda.
     const titleMeters = mercadoLivreTitleMeters(at(r, c.title), at(r, c.units));
+    // Filha da venda mãe: título texto traz a metragem ("50 Metros",
+    // "100m") — LANCE do pacote, bitola mm/AWG nunca é metragem.
+    if (daughterId && titleMeters.total_meters === undefined) {
+      const m = str(at(r, c.title)).match(/(\d+(?:[.,]\d+)?)\s*(?:metros?|mts?|mt|m)(?!m)\b/i);
+      const meters = m ? num(m[1]) : 0;
+      if (meters > 0) titleMeters.total_meters = round2(meters * (num(at(r, c.units)) || 1));
+    }
     const row: PlatformOrderInput = {
       order_key: orderKeyWithVolume("mercadolivre", id, sku, vol), channel: "mercadolivre", external_id: id,
       sale_date: saleDate ?? "", status: status || desc, is_cancelled: cancelled,
@@ -528,6 +597,7 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
       bonuses: round2(num(at(r, c.bonus)) + ship.shipping_excess + cancelIncome + Math.max(0, num(at(r, c.surcharge))) + totalBonus), refunds,
       ...(discounts !== undefined ? { discounts } : {}),
       is_ad_sale: /^sim/i.test(str(at(r, c.ads))), buyer_name: "",
+      ...(daughterId ? { notes: mlDaughterMarker(daughterId) } : {}),
       document: "", doc_type: docType(document), city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))),
       cep: "",
     };
@@ -691,6 +761,11 @@ export type SyncDetail = {
 
 export type SyncPlan = {
   toWrite: OrderInput[]; created: number; cancelled: number; updated: number; skipped: number;
+  /** Linhas já no banco identificadas como redundantes do agrupamento
+   *  mãe/filhas (mãe + filhas separadas viram N pacotes, sobra 1 linha).
+   *  Só identificação segura — nada é apagado na importação; limpeza
+   *  exige backup e confirmação. */
+  redundantExisting: { order_key: string; external_id: string; sku: string; reason: string }[];
   /** Um detalhe por linha dedupada, mais um por linha repetida na planilha. */
   details: SyncDetail[]; duplicates: number; dedupedTotal: number;
 };
@@ -751,7 +826,7 @@ export function planSync(
   existing: Map<string, ExistingRow>,
   placeholders?: Map<string, PlaceholderRow[]>,
 ): SyncPlan {
-  const plan: SyncPlan = { toWrite: [], created: 0, cancelled: 0, updated: 0, skipped: 0, details: [], duplicates: 0, dedupedTotal: 0 };
+  const plan: SyncPlan = { toWrite: [], created: 0, cancelled: 0, updated: 0, skipped: 0, details: [], duplicates: 0, dedupedTotal: 0, redundantExisting: [] };
   const seen = new Set<string>();
   // Pré-cadastros já consumidos nesta importação (por order_key): o
   // casamento é pelo SKU do pacote, não pela ordem das linhas.
@@ -833,8 +908,27 @@ export function planSync(
     // venda que ainda não existe, entra normal mais abaixo. Pacote
     // novo de venda existente é informação nova e entra sem tocar
     // nos pacotes cadastrados.
+    // Filha já subida separada (antes do agrupamento): identificação
+    // segura pelo nº da filha no marcador + mesmo SKU + dinheiro
+    // zerado — a linha dela é reaproveitada como pacote da mãe, sem
+    // duplicar nem apagar (external_id vira o da mãe no write).
+    const daughterId = mlDaughterIdFromNotes(o.notes);
+    const aliasRows: PlaceholderRow[] = [];
+    if (daughterId) {
+      for (const [key, list] of placeholders ?? []) {
+        if (key !== daughterId && !key.endsWith(`|${daughterId}`)) continue;
+        for (const x of list) {
+          if ((x.external_id ?? "") !== daughterId) continue;
+          if ((x.channel ?? x.order_key.split("|")[0]) !== o.channel) continue;
+          if (!o.sku || x.sku !== o.sku) continue;
+          if (Number(x.gross) !== 0 || Number(x.refunds) !== 0) continue;
+          if (usedPlaceholders.has(x.order_key)) continue;
+          aliasRows.push(x);
+        }
+      }
+    }
     const preserve = isPreserveYear(o.sale_date, e?.sale_date, ...relevantRows.map((x) => x.sale_date));
-    if (preserve && (e || relevantRows.length)) {
+    if (preserve && (e || relevantRows.length || aliasRows.length)) {
       const segmentNow = saleIdentitySegment(o);
       const sameSale = relevantRows.filter((x) => !usedPlaceholders.has(x.order_key) &&
         saleIdentitySegment({ external_id: x.external_id ?? o.external_id, order_key: x.order_key }) === segmentNow &&
@@ -847,7 +941,8 @@ export function planSync(
           // completar ele (inclusive corrigir o SKU digitado no
           // manual) em vez de duplicar a venda.
           (sameSale.length === 1 && isAwaiting(sameSale[0]!, true) &&
-            (incomingBySale.get(o.external_id) ?? 1) === 1 ? sameSale[0] : undefined);
+            (incomingBySale.get(o.external_id) ?? 1) === 1 ? sameSale[0] : undefined) ??
+          aliasRows[0];
       const saleAlreadyCancelled = !!target?.is_cancelled || sameSale.some((x) => x.is_cancelled);
       // Exceção ao preservar: data/hora da planilha sempre prevalece
       // (todos os pacotes da venda), mesmo quando o resto da linha é
@@ -895,6 +990,24 @@ export function planSync(
           plan.details.push({ ...base, category: "ignorada", reason: `Já cancelada — a planilha antiga não desfaz o cancelamento.${dateApplied ? " Data/hora da planilha aplicada." : ""}` });
           continue;
         }
+        // Mãe + filhas já subidas separadas: N pacotes reaproveitam N
+        // das N+1 linhas; a que sobra é identificada como redundante
+        // (sem apagar — limpeza só com backup/confirmação).
+        if (daughterId) {
+          const leftovers = [
+            ...aliasRows.filter((x) => x.order_key !== target.order_key),
+            ...(aliasRows.some((x) => x.order_key === target.order_key)
+              ? sameSale.filter((x) => !x.sku && Number(x.gross) > 0 && x.order_key !== target.order_key)
+              : []),
+          ];
+          for (const x of leftovers) {
+            if (plan.redundantExisting.some((r) => r.order_key === x.order_key)) continue;
+            plan.redundantExisting.push({
+              order_key: x.order_key, external_id: x.external_id ?? "", sku: x.sku ?? "",
+              reason: `Linha redundante do agrupamento da venda mãe ${o.external_id} (filha ${daughterId}): já concentrada nos pacotes da mãe; não apagar sem backup e confirmação.`,
+            });
+          }
+        }
         const { patch, filled } = fillOnlyEmpty(
           target as unknown as Record<string, unknown>,
           clean as unknown as Record<string, unknown>,
@@ -936,7 +1049,7 @@ export function planSync(
         } as unknown as PlatformOrderInput);
         // Os outros pacotes da mesma venda acompanham a data/hora.
         pushDateOnly(sameSale.filter((x) => x.order_key !== target.order_key));
-        plan.details.push({ ...base, order_key: target.order_key, category: "atualizada", reason: `Completou só campo vazio (${filled.join(", ")}); dado já cadastrado preservado${dateOverride ? ", exceto data/hora da planilha" : ""}.${assumedSuffix}` });
+        plan.details.push({ ...base, order_key: target.order_key, category: "atualizada", reason: `${aliasRows.some((x) => x.order_key === target.order_key) ? `Filha ${daughterId} já subida reaproveitada como pacote da venda mãe, sem duplicar. ` : ""}Completou só campo vazio (${filled.join(", ")}); dado já cadastrado preservado${dateOverride ? ", exceto data/hora da planilha" : ""}.${assumedSuffix}` });
         continue;
       }
     }

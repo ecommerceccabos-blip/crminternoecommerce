@@ -13,6 +13,7 @@ import { saleFinancialSummary } from "@/lib/platform-account";
 import { buildNewPackageRow, buildSaleDate, cancelledGeneralMoney, distributeGeneralMoney, g3TotalFromMeter, grossTotalFromPerPackage, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, perPackageGrossFromTotal, saleDateParts, sumGeneralMoney, totalPackageQuantity, type GeneralMoney } from "@/lib/order-edit";
 import { errorMessage } from "@/lib/error-message";
 import { fiscalCouponFromPackages, notesWithoutFiscalCoupon } from "@/lib/fiscal-coupon";
+import { mlDaughterIdFromNotes, notesWithMlDaughter, notesWithoutMlDaughter } from "@/lib/ml-pack";
 
 /** Destaque dos campos editáveis do Drawer: borda laranja + fundo leve. */
 const editableClass =
@@ -120,7 +121,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
   const [pendenciaNote, setPendenciaNote] = useState("");
   useEffect(() => {
     // Observação exibida sem o marcador transitório antigo do cupom.
-    setNotes(notesWithoutFiscalCoupon(order?.notes));
+    setNotes(notesWithoutMlDaughter(notesWithoutFiscalCoupon(order?.notes)));
     const parts = saleDateParts(order?.sale_date);
     setSale(order ? {
       date: parts.date, time: parts.time,
@@ -483,12 +484,14 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
     }
     if (sale.invoice.trim() !== (order.invoice_number ?? "")) salePatch.invoice_number = sale.invoice.trim();
     if (sale.g3Order.trim() !== (order.internal_order_id ?? "")) salePatch.internal_order_id = sale.g3Order.trim();
-    const notesToSave = notesWithoutFiscalCoupon(notes);
-    if (notesToSave !== (order.notes ?? "")) salePatch.notes = notesToSave;
-    if (Object.keys(salePatch).length) {
+    const notesToSave = notesWithoutMlDaughter(notesWithoutFiscalCoupon(notes));
+    if (Object.keys(salePatch).length || packages.some((p) => notesWithMlDaughter(notesToSave, mlDaughterIdFromNotes(p.notes)) !== (p.notes ?? ""))) {
       for (const p of packages) {
         if (blocked.has(p.id)) continue;
         Object.assign(patchFor(p.id), salePatch);
+        // Alias da filha ML preservado por pacote, fora da observação.
+        const pkgNotes = notesWithMlDaughter(notesToSave, mlDaughterIdFromNotes(p.notes));
+        if (pkgNotes !== (p.notes ?? "")) patchFor(p.id).notes = pkgNotes;
       }
     }
     // Campos de cada pacote: só o que mudou naquele pacote.
@@ -570,7 +573,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
         invoiceNumber: sale.invoice.trim(),
         cancelInvoiceNumber: order.cancel_invoice_number ?? "",
         internalOrderId: sale.g3Order.trim(),
-        notes: notesWithoutFiscalCoupon(notes),
+        notes: notesWithoutMlDaughter(notesWithoutFiscalCoupon(notes)),
         stockSource: order.stock_source ?? "",
         isAdSale: Boolean(order.is_ad_sale),
         isRepeatCustomer: Boolean(order.is_repeat_customer),
@@ -733,7 +736,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
               return (
                 <div key={p.id} className="space-y-2 rounded-md border p-3">
                   <div className="flex items-baseline justify-between">
-                    <span className="font-medium">Pacote {i + 1}</span>
+                    <span className="font-medium">Pacote {i + 1}{mlDaughterIdFromNotes(p.notes) ? <span className="text-xs font-normal text-muted-foreground"> · filha ML {mlDaughterIdFromNotes(p.notes)}</span> : null}</span>
                     <span className="flex items-center gap-2">
                       <span className="text-xs text-muted-foreground">{fmtNum(packageMeters(eff))} m · Custo G3 efetivo: {fmtBRL(lineCmv(eff, costs))}</span>
                       {!locked && <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-destructive" onClick={() => removePackage(p, i)}>Excluir pacote</Button>}

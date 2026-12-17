@@ -1,6 +1,7 @@
 import { consolidateSales, type ConsolidatedSale, type CostMap, type Order } from "./finance";
 import { normalizeSaleNumber } from "./manual-order";
 import { fiscalCouponFromNotes } from "./fiscal-coupon";
+import { mlDaughterIdFromNotes } from "./ml-pack";
 
 /**
  * Busca rápida da Prévia do Mês: ele digita um número (com ou sem #)
@@ -41,6 +42,8 @@ export function saleSearchScore(row: Order, term: string): number {
     fieldScore(row.internal_order_id, t),
     fieldScore(row.invoice_number, t),
     fieldScore(fiscalCouponFromNotes(row.notes), t),
+    // Alias da venda mãe ML: nº de qualquer filha abre a mãe.
+    fieldScore(mlDaughterIdFromNotes(row.notes), t),
   );
 }
 
@@ -58,6 +61,7 @@ export function saleSearchOrFilter(term: string): string {
     `internal_order_id.ilike.*${t}*`,
     `invoice_number.ilike.*${t}*`,
     `notes.ilike.*cupom-fiscal:${t}*`, // marcador transitório antigo
+    `notes.ilike.*ml-filha:${t}*`, // filha da venda mãe ML (alias)
   ];
   if (/^\d{3,}$/.test(t)) {
     const spread = t.split("").join("%");
