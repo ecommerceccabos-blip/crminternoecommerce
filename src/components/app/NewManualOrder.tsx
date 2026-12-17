@@ -15,7 +15,7 @@ import { firstClipboardImage, g3PrintPreview, hasG3PrintFields, parseG3PrintText
 import { hasMlPrintFields, looksLikePlatformPrint, mlPrintPreview, parseMlPrintText } from "@/lib/ml-print";
 
 /** OCR leve no navegador (tesseract.js via CDN, sem chave): a
- *  imagem não sai do aparelho. Carrega só quando ele envia um
+ *  imagem colada não sai do aparelho. Carrega só ao colar um
  *  print, para a abertura do Novo Pedido continuar ágil. */
 type TesseractLike = {
   recognize: (image: File, lang: string, opts?: { logger?: (m: { status: string; progress: number }) => void }) => Promise<{ data: { text: string } }>;
@@ -151,41 +151,42 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       setPrintError("");
     }
   }, [open]);
-  const numberRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (open) numberRef.current?.focus(); }, [open ]);
+  const notesRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (open) notesRef.current?.focus(); }, [open ]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   // Print do G3: prévia do que o OCR reconheceu, para conferir
   // antes de salvar — nunca salva sozinho.
   type PrintSource = "g3" | "plataforma";
-  const [printPreviews, setPrintPreviews] = useState<Partial<Record<PrintSource, { url: string; rows: { label: string; value: string }[] }>>>({});
-  const [lastPrintSource, setLastPrintSource] = useState<PrintSource>("g3");
+  const [printPreviews, setPrintPreviews] = useState<Partial<Record<PrintSource, { url?: string; rows: { label: string; value: string }[] }>>>({});
   const [printError, setPrintError] = useState("");
   const [readingPrint, setReadingPrint] = useState(false);
-  const printInputRef = useRef<HTMLInputElement>(null);
-  const platformInputRef = useRef<HTMLInputElement>(null);
 
-  async function readPrint(file: File, source: PrintSource | "auto") {
+  function applyPastedText(text: string, url?: string) {
     setPrintError("");
-    setReadingPrint(true);
-    const url = URL.createObjectURL(file);
     try {
-      const Tesseract = await loadTesseract();
-      const { data } = await Tesseract.recognize(file, "por+eng");
-      const text = data.text ?? "";
-      // Ctrl+V detecta: Espelho G3 manda para G3; cara de ML/Shopee
-      // para plataforma; sem cara clara, usa o último botão usado.
-      const isG3 = /espelho\s+do\s+pedido|venda\s+n[úu]mero|pedido\s+g3/i.test(text);
-      const resolved: PrintSource = source !== "auto" ? source
-        : isG3 ? "g3"
-        : looksLikePlatformPrint(text) ? "plataforma"
-        : lastPrintSource;
-      setLastPrintSource(resolved);
       const moneyStr = (n?: number) => (n != null ? n.toFixed(2).replace(".", ",") : undefined);
+      // Observações é o único lugar de colar: detecta G3 e/ou
+      // plataforma e mescla no mesmo pedido para conferir.
+      const g3Fields = parseG3PrintText(text);
+      const mlFields = parseMlPrintText(text);
+      const isG3 = /espelho\s+do\s+pedido|venda\s+n[úu]mero|pedido\s+g3|data\s+entrada/i.test(text) && hasG3PrintFields(g3Fields);
+      const isPlatform = looksLikePlatformPrint(text) && hasMlPrintFields(mlFields);
+      const sources: PrintSource[] = [
+        ...(isG3 ? ["g3" as const] : []),
+        ...(isPlatform ? ["plataforma" as const] : []),
+      ];
+      if (!sources.length) {
+        // Sem cara clara, tenta o leitor que reconhecer algo.
+        if (hasG3PrintFields(g3Fields) && (g3Fields.g3Order || g3Fields.invoice || g3Fields.meters != null)) sources.push("g3");
+        else if (hasMlPrintFields(mlFields)) sources.push("plataforma");
+        else if (hasG3PrintFields(g3Fields)) sources.push("g3");
+      }
+      if (!sources.length) throw new Error("empty");
+      for (const resolved of sources) {
       let rows: { label: string; value: string }[];
       if (resolved === "g3") {
-        const fields = parseG3PrintText(text);
-        if (!hasG3PrintFields(fields)) throw new Error("empty");
+        const fields = g3Fields;
         rows = g3PrintPreview(fields);
         setForm((prev) => ({
           ...prev,
@@ -209,8 +210,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
             }, costs)
           : p)));
       } else {
-        const fields = parseMlPrintText(text);
-        if (!hasMlPrintFields(fields)) throw new Error("empty");
+        const fields = mlFields;
         rows = mlPrintPreview(fields);
         setForm((prev) => ({
           ...prev,
@@ -239,26 +239,61 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           : p)));
       }
       setPrintPreviews((prev) => {
-        if (prev[resolved]) URL.revokeObjectURL(prev[resolved]!.url);
+        if (prev[resolved]?.url) URL.revokeObjectURL(prev[resolved]!.url!);
         return { ...prev, [resolved]: { url, rows } };
       });
-      toast.success(resolved === "g3" ? "Print do G3 lido — confira antes de salvar." : "Print da plataforma lido — confira antes de salvar.");
+      }
+      toast.success("Pedido preenchido pelo que foi colado nas Observações — confira antes de salvar.");
+      return true;
     } catch (e) {
-      URL.revokeObjectURL(url);
+      if (url) URL.revokeObjectURL(url);
       const msg = e instanceof Error && e.message === "empty"
-        ? "Não consegui ler os dados desse print. Tente uma imagem mais nítida ou preencha manualmente."
-        : "Não consegui ler o print agora (OCR indisponível). Preencha manualmente ou tente de novo.";
+        ? "Não consegui reconhecer dados no que foi colado. Cole o print/texto de novo ou preencha manualmente."
+        : "Não consegui ler o que foi colado agora. Preencha manualmente ou tente de novo.";
+      setPrintError(msg); toast.error(msg);
+      return false;
+    }
+  }
+
+  async function readPastedImage(file: File) {
+    setPrintError("");
+    setReadingPrint(true);
+    const url = URL.createObjectURL(file);
+    try {
+      const Tesseract = await loadTesseract();
+      const { data } = await Tesseract.recognize(file, "por+eng");
+      applyPastedText(data.text ?? "", url);
+    } catch {
+      URL.revokeObjectURL(url);
+      const msg = "Não consegui ler o print colado agora (OCR indisponível). Cole de novo ou preencha manualmente.";
       setPrintError(msg); toast.error(msg);
     } finally {
       setReadingPrint(false);
     }
+  }
+
+  function handleObservationsPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    if (readingPrint) { e.preventDefault(); return; }
+    const file = firstClipboardImage(e.clipboardData);
+    if (file) {
+      e.preventDefault();
+      void readPastedImage(file);
+      return;
+    }
+    const text = e.clipboardData.getData("text/plain").trim();
+    // Texto reconhecido gera o pedido e não polui as Observações;
+    // texto comum cola normal como observação.
+    const looksLikeOrder = /espelho\s+do\s+pedido|venda\s+n[úu]mero|pedido\s+g3|mercado\s*livre|shopee|tarifa\s+de\s+venda|taxa\s+de\s+comiss/i.test(text)
+      || hasG3PrintFields(parseG3PrintText(text)) && !!(parseG3PrintText(text).g3Order || parseG3PrintText(text).invoice)
+      || hasMlPrintFields(parseMlPrintText(text)) && parseMlPrintText(text).gross != null;
+    if (text && looksLikeOrder && applyPastedText(text)) e.preventDefault();
   }
   const set = (patch: Partial<typeof form>) => setForm((prev) => ({ ...prev, ...patch }));
   const close = () => {
     setForm(initialForm());
     setPkgFields(initialPackages());
     setError("");
-    setPrintPreviews((prev) => { Object.values(prev).forEach((v) => v && URL.revokeObjectURL(v.url)); return {}; });
+    setPrintPreviews((prev) => { Object.values(prev).forEach((v) => v?.url && URL.revokeObjectURL(v.url)); return {}; });
     setPrintError("");
     onOpenChange(false);
   };
@@ -403,53 +438,33 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
 
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
-      <DialogContent
-        className="max-h-[90vh] overflow-y-auto"
-        onPaste={(e) => {
-          // Colar print com Ctrl+V igual ao chat: imagem na área de
-          // transferência lê e preenche para conferir; texto colado
-          // segue normal no campo.
-          const file = firstClipboardImage(e.clipboardData);
-          if (!file) return;
-          e.preventDefault();
-          if (!readingPrint) void readPrint(file, "auto");
-        }}
-      >
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Novo Pedido</DialogTitle>
           <DialogDescription>Só o número do pedido é obrigatório — registre a venda e os pacotes agora e complete depois com a planilha da plataforma.</DialogDescription>
         </DialogHeader>
         <form className="grid grid-cols-2 gap-3 text-sm" onSubmit={(e) => { e.preventDefault(); if (!saving) void save(); }}>
-          <div className="col-span-2 space-y-2 rounded-md border border-dashed p-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" size="sm" variant="outline" disabled={readingPrint} onClick={() => { setLastPrintSource("g3"); printInputRef.current?.click(); }}>
-                {readingPrint ? "Lendo print…" : "1 · Print G3"}
-              </Button>
-              <Button type="button" size="sm" variant="outline" disabled={readingPrint} onClick={() => { setLastPrintSource("plataforma"); platformInputRef.current?.click(); }}>
-                {readingPrint ? "Lendo print…" : "2 · Print plataforma (ML/Shopee)"}
-              </Button>
-              <span className="text-xs text-muted-foreground">Ou cole o print aqui com <strong>Ctrl+V</strong>, igual ao chat — ele detecta se é G3 ou plataforma. <strong>G3:</strong> dados internos (venda, data, SKU, LANCE, NF-e, Pedido G3, cliente). <strong>Plataforma:</strong> bruto, taxas, frete, cupom, bônus, estorno, título e cliente. Os dois mesclam no mesmo pedido. Confira antes de salvar — nada salva sozinho.</span>
+          <div className="col-span-2 space-y-2">
+            <div className="space-y-1">
+              <label className="font-medium">Observações — cole tudo aqui (Ctrl+V)</label>
+              <Textarea
+                ref={notesRef}
+                autoFocus
+                rows={4}
+                value={form.notes}
+                onChange={(e) => set({ notes: e.target.value })}
+                onPaste={handleObservationsPaste}
+                placeholder={readingPrint ? "Lendo o print colado…" : "Cole aqui o print do G3 e/ou da plataforma (ML/Shopee), um de cada vez. O pedido é preenchido para você conferir. Também pode digitar a observação."}
+                className="border-dashed"
+              />
+              <p className="text-xs text-muted-foreground">Sem enviar arquivo: copie o print, clique aqui e aperte <strong>Ctrl+V</strong>. Detecta G3/plataforma, mescla no mesmo pedido e nada salva sozinho.</p>
             </div>
-            <input
-              ref={printInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void readPrint(f, "g3"); }}
-            />
-            <input
-              ref={platformInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void readPrint(f, "plataforma"); }}
-            />
             {printError && <p className="text-sm text-destructive">{printError}</p>}
             {(["g3", "plataforma"] as const).map((src) => printPreviews[src] && (
               <div key={src} className="flex gap-3">
-                <img src={printPreviews[src]!.url} alt={src === "g3" ? "Print do G3 enviado ou colado" : "Print da plataforma enviado ou colado"} className="max-h-28 rounded border object-contain" />
+                {printPreviews[src]!.url && <img src={printPreviews[src]!.url} alt={src === "g3" ? "Print do G3 colado" : "Print da plataforma colado"} className="max-h-28 rounded border object-contain" />}
                 <div className="text-xs">
-                  <p className="font-medium">{src === "g3" ? "Reconhecido no print do G3" : "Reconhecido no print da plataforma"} — confira nos campos abaixo:</p>
+                  <p className="font-medium">{src === "g3" ? "Reconhecido do G3" : "Reconhecido da plataforma"} — confira nos campos abaixo:</p>
                   <ul className="mt-1 space-y-0.5">
                     {printPreviews[src]!.rows.map((r) => (
                       <li key={r.label}>{r.label}: <strong>{r.value}</strong></li>
@@ -461,7 +476,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           </div>
           <div className="col-span-2 space-y-1">
             <label className="font-medium">Nº do Pedido *</label>
-            <Input ref={numberRef} autoFocus value={form.orderNumber} onChange={(e) => set({ orderNumber: e.target.value })} placeholder="#200001... ou só o número" />
+            <Input value={form.orderNumber} onChange={(e) => set({ orderNumber: e.target.value })} placeholder="#200001... ou só o número" />
           </div>
           <div className="space-y-1">
             <label className="font-medium">Pacotes</label>
@@ -600,10 +615,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               <p className="text-xs text-muted-foreground">Valores totais da venda, gravam uma vez só ao salvar. A planilha depois só completa o que estiver vazio.</p>
             </fieldset>
           )}
-          <div className="col-span-2 space-y-1">
-            <label className="font-medium">Observação</label>
-            <Textarea rows={3} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder="Observação (opcional)" />
-          </div>
         </form>
         {error && <p className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
