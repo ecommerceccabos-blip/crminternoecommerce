@@ -11,7 +11,8 @@ import { buildManualOrderRows, normalizeSaleNumber, suggestedManualG3 } from "@/
 import { fetchCosts } from "@/lib/data";
 import { fmtBRL, type CostMap } from "@/lib/finance";
 import { lockedDateReason } from "@/lib/locked-years";
-import { firstClipboardImage, g3PrintPreview, hasG3PrintFields, parseG3PrintText, type G3PrintFields } from "@/lib/g3-print";
+import { firstClipboardImage, g3PrintPreview, hasG3PrintFields, parseG3PrintText } from "@/lib/g3-print";
+import { hasMlPrintFields, looksLikePlatformPrint, mlPrintPreview, parseMlPrintText } from "@/lib/ml-print";
 
 /** OCR leve no navegador (tesseract.js via CDN, sem chave): a
  *  imagem não sai do aparelho. Carrega só quando ele envia um
@@ -83,6 +84,17 @@ const initialForm = () => ({
   city: "",
   state: "",
   cep: "",
+  // Print da plataforma (ML/Shopee): título + dinheiro total da
+  // venda, editáveis para conferir; gravam uma vez só ao salvar.
+  title: "",
+  gross: "",
+  platformFees: "",
+  shippingFees: "",
+  coupon: "",
+  bonuses: "",
+  refunds: "",
+  otherFees: "",
+  reverseShipping: "",
 });
 
 /** Campos de CADA pacote: SKU, quantidade, LANCE e Custo G3.
@@ -135,7 +147,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       setForm(initialForm());
       setPkgFields(initialPackages());
       setError("");
-      setPrintPreview(null);
+      setPrintPreviews({});
       setPrintError("");
     }
   }, [open]);
@@ -145,52 +157,97 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   const [saving, setSaving] = useState(false);
   // Print do G3: prévia do que o OCR reconheceu, para conferir
   // antes de salvar — nunca salva sozinho.
-  const [printPreview, setPrintPreview] = useState<{ url: string; fields: G3PrintFields } | null>(null);
+  type PrintSource = "g3" | "plataforma";
+  const [printPreviews, setPrintPreviews] = useState<Partial<Record<PrintSource, { url: string; rows: { label: string; value: string }[] }>>>({});
+  const [lastPrintSource, setLastPrintSource] = useState<PrintSource>("g3");
   const [printError, setPrintError] = useState("");
   const [readingPrint, setReadingPrint] = useState(false);
   const printInputRef = useRef<HTMLInputElement>(null);
+  const platformInputRef = useRef<HTMLInputElement>(null);
 
-  async function readG3Print(file: File) {
+  async function readPrint(file: File, source: PrintSource | "auto") {
     setPrintError("");
     setReadingPrint(true);
     const url = URL.createObjectURL(file);
     try {
       const Tesseract = await loadTesseract();
       const { data } = await Tesseract.recognize(file, "por+eng");
-      const fields = parseG3PrintText(data.text ?? "");
-      if (!hasG3PrintFields(fields)) {
-        URL.revokeObjectURL(url);
-        const msg = "Não consegui ler os dados desse print. Tente uma imagem mais nítida ou preencha manualmente.";
-        setPrintError(msg); toast.error(msg);
-        return;
+      const text = data.text ?? "";
+      // Ctrl+V detecta: Espelho G3 manda para G3; cara de ML/Shopee
+      // para plataforma; sem cara clara, usa o último botão usado.
+      const isG3 = /espelho\s+do\s+pedido|venda\s+n[úu]mero|pedido\s+g3/i.test(text);
+      const resolved: PrintSource = source !== "auto" ? source
+        : isG3 ? "g3"
+        : looksLikePlatformPrint(text) ? "plataforma"
+        : lastPrintSource;
+      setLastPrintSource(resolved);
+      const moneyStr = (n?: number) => (n != null ? n.toFixed(2).replace(".", ",") : undefined);
+      let rows: { label: string; value: string }[];
+      if (resolved === "g3") {
+        const fields = parseG3PrintText(text);
+        if (!hasG3PrintFields(fields)) throw new Error("empty");
+        rows = g3PrintPreview(fields);
+        setForm((prev) => ({
+          ...prev,
+          ...(fields.saleNumber ? { orderNumber: fields.saleNumber } : {}),
+          ...(fields.date ? { date: fields.date } : {}),
+          ...(fields.invoice ? { invoice: fields.invoice } : {}),
+          ...(fields.g3Order ? { g3Order: fields.g3Order } : {}),
+          ...(fields.customerName ? { customerName: fields.customerName } : {}),
+          ...(fields.document ? { document: fields.document } : {}),
+          ...(fields.address ? { address: fields.address } : {}),
+          ...(fields.neighborhood ? { neighborhood: fields.neighborhood } : {}),
+          ...(fields.city ? { city: fields.city } : {}),
+          ...(fields.state ? { state: fields.state } : {}),
+          ...(fields.cep ? { cep: fields.cep } : {}),
+        }));
+        setPkgFields((prev) => prev.map((p, j) => (j === 0
+          ? withG3Suggestion(p, {
+              ...(fields.sku ? { sku: fields.sku } : {}),
+              ...(fields.quantity != null ? { quantity: String(fields.quantity) } : {}),
+              ...(fields.meters != null ? { meters: String(fields.meters).replace(".", ",") } : {}),
+            }, costs)
+          : p)));
+      } else {
+        const fields = parseMlPrintText(text);
+        if (!hasMlPrintFields(fields)) throw new Error("empty");
+        rows = mlPrintPreview(fields);
+        setForm((prev) => ({
+          ...prev,
+          ...(fields.saleNumber ? { orderNumber: fields.saleNumber } : {}),
+          ...(fields.date ? { date: fields.date } : {}),
+          ...(fields.title ? { title: fields.title } : {}),
+          ...(fields.customerName ? { customerName: fields.customerName } : {}),
+          ...(fields.document ? { document: fields.document } : {}),
+          ...(fields.city ? { city: fields.city } : {}),
+          ...(fields.state ? { state: fields.state } : {}),
+          ...(fields.cep ? { cep: fields.cep } : {}),
+          ...(moneyStr(fields.gross) ? { gross: moneyStr(fields.gross)! } : {}),
+          ...(moneyStr(fields.platformFees) ? { platformFees: moneyStr(fields.platformFees)! } : {}),
+          ...(moneyStr(fields.shippingFees) ? { shippingFees: moneyStr(fields.shippingFees)! } : {}),
+          ...(moneyStr(fields.coupon) ? { coupon: moneyStr(fields.coupon)! } : {}),
+          ...(moneyStr(fields.bonuses) ? { bonuses: moneyStr(fields.bonuses)! } : {}),
+          ...(moneyStr(fields.refunds) ? { refunds: moneyStr(fields.refunds)! } : {}),
+          ...(moneyStr(fields.otherFees) ? { otherFees: moneyStr(fields.otherFees)! } : {}),
+          ...(moneyStr(fields.reverseShipping) ? { reverseShipping: moneyStr(fields.reverseShipping)! } : {}),
+        }));
+        setPkgFields((prev) => prev.map((p, j) => (j === 0
+          ? withG3Suggestion(p, {
+              ...(fields.sku ? { sku: fields.sku } : {}),
+              ...(fields.quantity != null ? { quantity: String(fields.quantity) } : {}),
+            }, costs)
+          : p)));
       }
-      // Preenche só o reconhecido; o resto fica como está.
-      setForm((prev) => ({
-        ...prev,
-        ...(fields.saleNumber ? { orderNumber: fields.saleNumber } : {}),
-        ...(fields.date ? { date: fields.date } : {}),
-        ...(fields.invoice ? { invoice: fields.invoice } : {}),
-        ...(fields.g3Order ? { g3Order: fields.g3Order } : {}),
-        ...(fields.customerName ? { customerName: fields.customerName } : {}),
-        ...(fields.document ? { document: fields.document } : {}),
-        ...(fields.address ? { address: fields.address } : {}),
-        ...(fields.neighborhood ? { neighborhood: fields.neighborhood } : {}),
-        ...(fields.city ? { city: fields.city } : {}),
-        ...(fields.state ? { state: fields.state } : {}),
-        ...(fields.cep ? { cep: fields.cep } : {}),
-      }));
-      setPkgFields((prev) => prev.map((p, j) => (j === 0
-        ? withG3Suggestion(p, {
-            ...(fields.sku ? { sku: fields.sku } : {}),
-            ...(fields.quantity != null ? { quantity: String(fields.quantity) } : {}),
-            ...(fields.meters != null ? { meters: String(fields.meters).replace(".", ",") } : {}),
-          }, costs)
-        : p)));
-      setPrintPreview((prev) => { if (prev) URL.revokeObjectURL(prev.url); return { url, fields }; });
-      toast.success("Print lido — confira os dados antes de salvar.");
-    } catch {
+      setPrintPreviews((prev) => {
+        if (prev[resolved]) URL.revokeObjectURL(prev[resolved]!.url);
+        return { ...prev, [resolved]: { url, rows } };
+      });
+      toast.success(resolved === "g3" ? "Print do G3 lido — confira antes de salvar." : "Print da plataforma lido — confira antes de salvar.");
+    } catch (e) {
       URL.revokeObjectURL(url);
-      const msg = "Não consegui ler o print agora (OCR indisponível). Preencha manualmente ou tente de novo.";
+      const msg = e instanceof Error && e.message === "empty"
+        ? "Não consegui ler os dados desse print. Tente uma imagem mais nítida ou preencha manualmente."
+        : "Não consegui ler o print agora (OCR indisponível). Preencha manualmente ou tente de novo.";
       setPrintError(msg); toast.error(msg);
     } finally {
       setReadingPrint(false);
@@ -201,7 +258,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
     setForm(initialForm());
     setPkgFields(initialPackages());
     setError("");
-    setPrintPreview((prev) => { if (prev) URL.revokeObjectURL(prev.url); return null; });
+    setPrintPreviews((prev) => { Object.values(prev).forEach((v) => v && URL.revokeObjectURL(v.url)); return {}; });
     setPrintError("");
     onOpenChange(false);
   };
@@ -260,7 +317,21 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         const msg = `${label}Custo G3 inválido — informe um valor maior ou igual a 0.`;
         setError(msg); toast.error(msg); return;
       }
-      packages.push({ sku: f.sku.trim(), quantity: qty, totalMeters: meters ?? 0, g3Cost: g3, g3UnitCost: f.g3Auto ? (costs[f.sku.trim()] ?? null) : null });
+      packages.push({ sku: f.sku.trim(), quantity: qty, totalMeters: meters ?? 0, g3Cost: g3, g3UnitCost: f.g3Auto ? (costs[f.sku.trim()] ?? null) : null, title: i === 0 ? form.title.trim() : "" });
+    }
+    const moneyFields = [
+      ["Bruto", form.gross], ["Taxas da plataforma", form.platformFees], ["Frete", form.shippingFees],
+      ["Cupom", form.coupon], ["Bônus", form.bonuses], ["Estorno", form.refunds],
+      ["Outras taxas", form.otherFees], ["Envio reverso", form.reverseShipping],
+    ] as const;
+    const money: Record<string, number> = {};
+    for (const [label, v] of moneyFields) {
+      const n = parseMoney(v);
+      if (Number.isNaN(n) || (n ?? 0) < 0) {
+        const msg = `${label} inválido — informe um valor maior ou igual a 0.`;
+        setError(msg); toast.error(msg); return;
+      }
+      money[label] = n ?? 0;
     }
     setSaving(true);
     try {
@@ -286,6 +357,14 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         city: form.city,
         state: form.state,
         cep: form.cep,
+        gross: money["Bruto"],
+        platformFees: money["Taxas da plataforma"],
+        shippingFees: money["Frete"],
+        discounts: money["Cupom"],
+        bonuses: money["Bônus"],
+        refunds: money["Estorno"],
+        otherFees: money["Outras taxas"],
+        reverseShipping: money["Envio reverso"],
       });
       const { error: insertError } = await supabase.from("orders").insert(rows);
       if (insertError) {
@@ -333,7 +412,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           const file = firstClipboardImage(e.clipboardData);
           if (!file) return;
           e.preventDefault();
-          if (!readingPrint) void readG3Print(file);
+          if (!readingPrint) void readPrint(file, "auto");
         }}
       >
         <DialogHeader>
@@ -343,32 +422,42 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         <form className="grid grid-cols-2 gap-3 text-sm" onSubmit={(e) => { e.preventDefault(); if (!saving) void save(); }}>
           <div className="col-span-2 space-y-2 rounded-md border border-dashed p-3">
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" size="sm" variant="outline" disabled={readingPrint} onClick={() => printInputRef.current?.click()}>
-                {readingPrint ? "Lendo print…" : "Enviar print do G3"}
+              <Button type="button" size="sm" variant="outline" disabled={readingPrint} onClick={() => { setLastPrintSource("g3"); printInputRef.current?.click(); }}>
+                {readingPrint ? "Lendo print…" : "1 · Print G3"}
               </Button>
-              <span className="text-xs text-muted-foreground">Ou cole o print aqui com <strong>Ctrl+V</strong>, igual ao chat. Lê a imagem e preenche Nº da venda, data, SKU, quantidade, LANCE, NF-e, Pedido G3 e os dados do cliente (nome, endereço, bairro, cidade/UF, CEP e CPF/CNPJ). Confira antes de salvar — nada salva sozinho.</span>
+              <Button type="button" size="sm" variant="outline" disabled={readingPrint} onClick={() => { setLastPrintSource("plataforma"); platformInputRef.current?.click(); }}>
+                {readingPrint ? "Lendo print…" : "2 · Print plataforma (ML/Shopee)"}
+              </Button>
+              <span className="text-xs text-muted-foreground">Ou cole o print aqui com <strong>Ctrl+V</strong>, igual ao chat — ele detecta se é G3 ou plataforma. <strong>G3:</strong> dados internos (venda, data, SKU, LANCE, NF-e, Pedido G3, cliente). <strong>Plataforma:</strong> bruto, taxas, frete, cupom, bônus, estorno, título e cliente. Os dois mesclam no mesmo pedido. Confira antes de salvar — nada salva sozinho.</span>
             </div>
             <input
               ref={printInputRef}
               type="file"
               accept="image/*"
               className="hidden"
-              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void readG3Print(f); }}
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void readPrint(f, "g3"); }}
+            />
+            <input
+              ref={platformInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void readPrint(f, "plataforma"); }}
             />
             {printError && <p className="text-sm text-destructive">{printError}</p>}
-            {printPreview && (
-              <div className="flex gap-3">
-                <img src={printPreview.url} alt="Print do G3 enviado ou colado" className="max-h-28 rounded border object-contain" />
+            {(["g3", "plataforma"] as const).map((src) => printPreviews[src] && (
+              <div key={src} className="flex gap-3">
+                <img src={printPreviews[src]!.url} alt={src === "g3" ? "Print do G3 enviado ou colado" : "Print da plataforma enviado ou colado"} className="max-h-28 rounded border object-contain" />
                 <div className="text-xs">
-                  <p className="font-medium">Reconhecido no print — confira nos campos abaixo:</p>
+                  <p className="font-medium">{src === "g3" ? "Reconhecido no print do G3" : "Reconhecido no print da plataforma"} — confira nos campos abaixo:</p>
                   <ul className="mt-1 space-y-0.5">
-                    {g3PrintPreview(printPreview.fields).map((r) => (
+                    {printPreviews[src]!.rows.map((r) => (
                       <li key={r.label}>{r.label}: <strong>{r.value}</strong></li>
                     ))}
                   </ul>
                 </div>
               </div>
-            )}
+            ))}
           </div>
           <div className="col-span-2 space-y-1">
             <label className="font-medium">Nº do Pedido *</label>
@@ -455,7 +544,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               gravam na observação (sem campo próprio no pedido). */}
           {(form.customerName || form.document || form.address || form.neighborhood || form.city || form.state || form.cep) && (
             <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
-              <legend className="px-1 font-medium">Cliente (do print do G3 — confira)</legend>
+              <legend className="px-1 font-medium">Cliente (do print — confira)</legend>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="font-medium">Nome do cliente</label>
@@ -486,6 +575,29 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                   <Input value={form.state} maxLength={2} onChange={(e) => set({ state: e.target.value.toUpperCase() })} placeholder="UF" />
                 </div>
               </div>
+            </fieldset>
+          )}
+          {(form.title || form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.otherFees || form.reverseShipping) && (
+            <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
+              <legend className="px-1 font-medium">Plataforma (do print — confira)</legend>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="col-span-2 space-y-1">
+                  <label className="font-medium">Título do anúncio</label>
+                  <Input value={form.title} onChange={(e) => set({ title: e.target.value })} placeholder="Título" />
+                </div>
+                {([
+                  ["Bruto total (R$)", "gross"], ["Taxas plataforma (R$)", "platformFees"],
+                  ["Frete (R$)", "shippingFees"], ["Cupom/desconto (R$)", "coupon"],
+                  ["Bônus (R$)", "bonuses"], ["Estorno (R$)", "refunds"],
+                  ["Outras taxas (R$)", "otherFees"], ["Envio reverso (R$)", "reverseShipping"],
+                ] as const).map(([label, key]) => (
+                  <div key={key} className="space-y-1">
+                    <label className="font-medium">{label}</label>
+                    <Input inputMode="decimal" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} placeholder="0,00" />
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">Valores totais da venda, gravam uma vez só ao salvar. A planilha depois só completa o que estiver vazio.</p>
             </fieldset>
           )}
           <div className="col-span-2 space-y-1">

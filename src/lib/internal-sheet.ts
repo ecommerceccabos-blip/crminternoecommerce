@@ -481,20 +481,33 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
 
     // Padrão 2026/2027+: importação só inclui informação nova.
     // Venda já cadastrada: só campo vazio/zero é completado, nada é
-    // sobrescrito/alterado/excluído. Cancelamento de venda existente
-    // não altera o cadastro (Ignoradas); cancelada nova entra normal.
+    // sobrescrito/alterado/excluído. EXCEÇÃO: cancelamento de venda
+    // existente a planilha aplica (cancelada limpa); nova entra normal.
     // Pacote adicional (linha além dos pacotes cadastrados) é
     // informação nova e entra sem tocar nos cadastrados.
     const preserve = isPreserveYear(r.sale_date, ...cands.map((x) => x.sale_date));
     if (preserve && identity.existing.length && r.is_cancelled && cands.some((x) => !x.is_cancelled)) {
-      // Exceção: data/hora da planilha prevalece mesmo com o
-      // cancelamento ignorado (data assumida não sobrescreve).
-      let dateApplied = false;
+      // EXCEÇÃO ao preservar (2026-12-17): a planilha PODE cancelar
+      // venda já cadastrada. Cancelada limpa em todos os pacotes:
+      // bruto mantido (sem bruto gravado, entra o da planilha no
+      // pacote casado), estorno = bruto, resto zerado — R$ 0.
+      // Blindados 2024/2025 já saíram acima.
+      cancelledSales.add(identity.key);
+      let totalGross = 0;
       for (const cand of cands) {
+        const grossFinal = Number(cand.gross) || (cand === e ? Number(r.gross) || 0 : 0);
+        totalGross += grossFinal;
         const d = sheetDateOverride(cand.sale_date, r.sale_date, r.date_assumed_note);
-        if (d) { updates.push({ order_key: cand.order_key, channel: cand.channel, external_id: cand.external_id, sale_date: d }); dateApplied = true; }
+        updates.push({
+          order_key: cand.order_key, channel: cand.channel, external_id: cand.external_id, ...cancelExtra,
+          is_cancelled: true, status: r.status || "Cancelado", gross: grossFinal,
+          ...cancelledCleanFields(grossFinal),
+          ...(d ? { sale_date: d } : {}),
+        });
+        if (!cand.is_cancelled) cancelled++;
+        seen.add(cand.order_key);
       }
-      details.push({ ...base(r, e?.order_key ?? cands[0]?.order_key ?? ""), category: "ignorada", reason: `Cancelamento não aplicado: ${ALREADY_REGISTERED_REASON}.${dateApplied ? " Data/hora da planilha aplicada." : ""}`, row: r });
+      details.push({ ...base(r, e?.order_key ?? cands[0]?.order_key ?? ""), category: "cancelada", reason: `Cancelamento da planilha aplicado à venda já cadastrada (exceção ao preservar): cancelada limpa em ${cands.length} pacote(s), estorno ${fmtBRL(totalGross)}, resto zerado — resultado R$ 0.`, row: r });
       continue;
     }
     if (preserve && identity.existing.length && e) {

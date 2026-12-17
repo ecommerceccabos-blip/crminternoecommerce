@@ -143,7 +143,7 @@ describe("parsers", () => {
     expect(r.reduce((s, x) => s + x.gross, 0)).toBe(200);
     expect(r.reduce((s, x) => s + x.shipping_fees, 0)).toBe(20); // CUSTO DE ENVIOS = comissão + serviço
   });
-  it("padrão 2026+: sync não cancela venda cadastrada, nunca descancela", () => {
+  it("padrão 2026+: sync cancela venda cadastrada (exceção), nunca descancela", () => {
     // As duas linhas S1/A são pacotes distintos (vol1 e vol2), não
     // duplicatas: vol1 vira cancelamento, vol2 é criado.
     const base = parseShopeeRows([["ID do pedido","Data de criação do pedido","Status do pedido","Número de referência SKU","Preço original"],["S1","2026-11-02 18:13","Cancelado","A",10],["S1","2026-11-02 18:13","Cancelado","A",10],["S2","2026-11-02 18:13","Concluído","A",5],["S3","2026-11-02 18:13","Concluído","A",5]]);
@@ -152,10 +152,11 @@ describe("parsers", () => {
       ["shopee|S2|A|vol1", { is_cancelled: true, status: "Cancelado", gross: 5, refunds: 5, sale_date: "2026-11-02T18:13:00-03:00" }],
     ]);
     const p = planSync(base, existing);
-    expect(p.cancelled).toBe(0);
-    expect(p.created).toBe(1);
-    expect(p.skipped).toBe(3);
-    expect(p.toWrite.map((x) => x.external_id)).toEqual(["S3"]);
+    expect(p.cancelled).toBe(1);
+    expect(p.created).toBe(2); // vol2 cancelado novo da S1 + S3
+    expect(p.toWrite.some((x) => x.external_id === "S1" && x.is_cancelled)).toBe(true);
+    expect(p.toWrite.some((x) => x.external_id === "S2" && x.is_cancelled === false)).toBe(false); // não descancela
+    expect(p.toWrite.some((x) => x.external_id === "S3")).toBe(true);
   });
 });
 
@@ -163,7 +164,7 @@ describe("relatório de importação: motivo por linha e categorias disjuntas", 
   const mlHeader = ["N.º de venda","Data de venda","Estado","Descrição do status","Unidades","Receita por produtos (BRL)","Tarifa de venda e impostos (BRL)","Tarifas de envio (BRL)","Cancelamentos e reembolsos (BRL)","SKU","CPF","Cidade","Estado","CEP"];
   const mlRow = (id: string, status: string, gross: number, cancel: number): unknown[] =>
     [id, "12 de novembro de 2026 08:21 hs.", status, "", 1, gross, 10, 5, cancel, "A", "", "", "Rio Grande do Norte", ""];
-  it("ML padrão 2026+: nova e ignoradas (cancelamento de cadastrada não altera) somam o total", () => {
+  it("ML padrão 2026+: nova, cancelamento de cadastrada (exceção) e atualizada somam o total", () => {
     const rows = parseMercadoLivreRows([[], [], [], [], [], mlHeader,
       mlRow("100", "Concluída", 100, 0),
       mlRow("200", "Cancelada", 100, -100),
@@ -174,15 +175,15 @@ describe("relatório de importação: motivo por linha e categorias disjuntas", 
     ]);
     const p = planSync(rows, existing);
     expect(p.created).toBe(1);
-    expect(p.cancelled).toBe(0);
-    expect(p.skipped).toBe(1);
+    expect(p.cancelled).toBe(1);
+    expect(p.skipped).toBe(0);
     expect(p.updated).toBe(1); // 300 só completa campo vazio
     expect(p.dedupedTotal).toBe(3);
     expect(p.duplicates).toBe(0);
     expect(p.created + p.cancelled + p.updated + p.skipped).toBe(p.dedupedTotal);
-    expect(p.details.map((d) => d.category)).toEqual(["nova", "ignorada", "atualizada"]);
+    expect(p.details.map((d) => d.category)).toEqual(["nova", "cancelamento", "atualizada"]);
     expect(p.details[0]!.reason).toContain("Venda nova");
-    expect(p.details[1]!.reason).toContain("já cadastrada");
+    expect(p.details[1]!.reason).toContain("exceção ao preservar");
     expect(p.details[2]!.reason).toContain("campo vazio");
   });
   it("ML padrão 2026+: valor cadastrado não muda; só campo vazio completa", () => {

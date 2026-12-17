@@ -6,9 +6,9 @@ import { saleYear } from "./locked-years";
  * Dado já cadastrado nunca é sobrescrito, alterado ou excluído pela
  * importação: campo já preenchido fica como está; campo vazio/zero
  * pode ser completado. Venda nova entra normal (inclusive cancelada
- * nova). Cancelamento de venda que já existe NÃO altera o cadastro —
- * a linha vai para Ignoradas com o motivo abaixo; para cancelar uma
- * venda já registrada, a correção é manual no Drawer.
+ * nova). EXCEÇÃO (2026-12-17): cancelamento de venda que já existe a
+ * planilha APLICA — cancelada limpa (bruto mantido, estorno = bruto,
+ * resto zerado, resultado R$ 0), blindados 2024/2025 intocados.
  * EXCEÇÃO (2026-12-16): DATA E HORA sempre prevalecem da planilha —
  * a importação atualiza sale_date da venda já cadastrada (inclusive
  * pré-cadastro manual) mesmo já preenchida. Data assumida/inválida

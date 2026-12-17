@@ -124,3 +124,23 @@ describe("Novo Pedido manual — número com #", () => {
     expect(rows[0]).toMatchObject({ external_id: "2000012345678901", order_key: "manual|2000012345678901|A|vol1" });
   });
 });
+
+describe("Novo Pedido — dinheiro do print da plataforma", () => {
+  it("grava bruto/taxas/frete/cupom/bônus/estorno uma vez só no 1º pacote", () => {
+    const rows = buildManualOrderRows({
+      ...base,
+      packages: [
+        { sku: "104095", quantity: 1, totalMeters: 100, g3Cost: null, title: "Cabo Flexível" },
+        { sku: "104095", quantity: 1, totalMeters: 100, g3Cost: null },
+      ],
+      gross: 95.06, platformFees: 14.12, shippingFees: 15.05,
+      discounts: 9.51, bonuses: 2.8, refunds: 0, otherFees: 1.5, reverseShipping: 3,
+    });
+    expect(rows[0]).toMatchObject({
+      title: "Cabo Flexível", gross: 95.06, platform_fees: 14.12,
+      shipping_fees: 15.05, discounts: 9.51, bonuses: 2.8,
+      other_fees: 1.5, reverse_shipping: 3,
+    });
+    expect(rows[1]).toMatchObject({ gross: 0, platform_fees: 0, shipping_fees: 0, discounts: 0, bonuses: 0 });
+  });
+});

@@ -803,8 +803,9 @@ export function planSync(
 
     // Padrão 2026/2027+: importação só inclui informação nova.
     // Venda já cadastrada não é sobrescrita/alterada/excluída: só
-    // campo vazio/zero é completado. Cancelamento de venda existente
-    // não altera o cadastro (vai para Ignoradas); cancelada nova, de
+    // campo vazio/zero é completado. EXCEÇÃO: cancelamento de venda
+    // existente a planilha aplica (cancelada limpa, resultado R$ 0);
+    // cancelada nova, de
     // venda que ainda não existe, entra normal mais abaixo. Pacote
     // novo de venda existente é informação nova e entra sem tocar
     // nos pacotes cadastrados.
@@ -838,9 +839,29 @@ export function planSync(
         return applied;
       };
       if (o.is_cancelled && !saleAlreadyCancelled && (target || sameSale.length)) {
-        const dateApplied = pushDateOnly(sameSale.length ? sameSale : [target!]);
-        plan.skipped++;
-        plan.details.push({ ...base, category: "ignorada", reason: `Cancelamento não aplicado: ${ALREADY_REGISTERED_REASON}.${dateApplied ? " Data/hora da planilha aplicada." : ""}` });
+        // EXCEÇÃO ao preservar (2026-12-17): a planilha PODE cancelar
+        // venda já cadastrada. Cancelada limpa em todos os pacotes:
+        // bruto mantido (sem bruto gravado, entra o da planilha),
+        // estorno = bruto, taxas/frete/cupom/bônus/Custo G3 zerados
+        // — resultado R$ 0. Blindados 2024/2025 já saíram acima.
+        const rowsToCancel = sameSale.length ? sameSale : [target!];
+        let totalGross = 0;
+        for (const x of rowsToCancel) {
+          const grossFinal = Number(x.gross) || (target && x.order_key === target.order_key ? Number(o.gross) || 0 : 0);
+          totalGross += grossFinal;
+          const d = sheetDateOverride(x.sale_date, o.sale_date, o.date_assumed_note);
+          plan.toWrite.push({
+            order_key: x.order_key,
+            channel: x.channel ?? x.order_key.split("|")[0],
+            external_id: o.external_id,
+            status: o.status || "Cancelado", is_cancelled: true,
+            gross: grossFinal, ...cancelledCleanFields(grossFinal),
+            ...(d ? { sale_date: d } : {}),
+          } as unknown as PlatformOrderInput);
+          usedPlaceholders.add(x.order_key);
+        }
+        plan.cancelled++;
+        plan.details.push({ ...base, order_key: target?.order_key ?? rowsToCancel[0]!.order_key, category: "cancelamento", reason: `Cancelamento da planilha aplicado à venda já cadastrada (exceção ao preservar): cancelada limpa em ${rowsToCancel.length} pacote(s), estorno ${fmtBRL(totalGross)}, resto zerado — resultado R$ 0.` });
         continue;
       }
       if (target) {
@@ -1053,8 +1074,8 @@ export function planSync(
     // Cupom só compara quando a planilha traz Total/cupom (discounts
     // definido); sem isso, re-subida não apaga cupom já gravado.
     if (o.discounts !== undefined && Number(e.discounts ?? 0) !== Number(o.discounts)) changes.push(`Cupom ${fmtBRL(Number(e.discounts ?? 0))} → ${fmtBRL(Number(o.discounts))}`);
-    // LANCE vindo da planilha: re-subida completa venda já
-    // importada sem metragem (só compara quando a planilha traz).
+    // LANCE: re-subida completa venda já importada sem metragem
+    // (só compara quando a planilha traz).
     if (o.total_meters != null && Number(e.total_meters ?? 0) !== Number(o.total_meters)) changes.push(`LANCE ${Number(e.total_meters ?? 0)} m → ${Number(o.total_meters)} m`);
     // Valores da plataforma (ex.: mapeamento Shopee corrigido):
     // re-subida atualiza venda existente em ano aberto. Só compara

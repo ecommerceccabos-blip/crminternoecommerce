@@ -24,6 +24,8 @@ export type ManualPackage = {
   quantity: number;
   totalMeters: number;
   g3Cost: number | null;
+  /** Título do anúncio (print do Mercado Livre), opcional. */
+  title?: string;
   /** METRO G3 (R$/m) usado na sugestão, quando houver. */
   g3UnitCost?: number | null;
 };
@@ -52,6 +54,18 @@ export type ManualOrderInput = {
   /** Sem campo próprio no pedido: endereço/bairro vão na observação. */
   address?: string;
   neighborhood?: string;
+  /** Dinheiro total da venda vindo do print do Mercado Livre
+   *  (opcional; grava uma vez só, no 1º pacote, como no card).
+   *  Sem print, zero e a planilha completa depois. */
+  gross?: number;
+  platformFees?: number;
+  shippingFees?: number;
+  reverseShipping?: number;
+  otherFees?: number;
+  bonuses?: number;
+  refunds?: number;
+  /** Cupom/desconto (positivo). */
+  discounts?: number;
 };
 
 /** Monta as linhas do pré-cadastro manual: 1 linha por pacote, com
@@ -80,10 +94,11 @@ export function buildManualOrderRows(input: ManualOrderInput) {
     status: "Concluída",
     is_cancelled: false,
     sku: pkg.sku,
-    title: "",
+    title: pkg.title?.trim() ?? "",
     quantity: pkg.quantity,
     total_meters: pkg.totalMeters,
-    gross: 0,
+    // Dinheiro da venda uma vez só (1º pacote); demais zerados.
+    gross: i === 0 ? (input.gross ?? 0) : 0,
     g3_cost: pkg.g3Cost,
     g3_unit_cost: pkg.g3UnitCost ?? null,
     invoice_number: input.invoiceNumber,
@@ -95,13 +110,13 @@ export function buildManualOrderRows(input: ManualOrderInput) {
     state: (input.state ?? "").trim().toUpperCase(),
     cep: input.cep?.trim() ?? "",
     notes,
-    platform_fees: 0,
-    shipping_fees: 0,
-    reverse_shipping: 0,
-    other_fees: 0,
-    discounts: 0,
-    bonuses: 0,
-    refunds: 0,
+    platform_fees: i === 0 ? (input.platformFees ?? 0) : 0,
+    shipping_fees: i === 0 ? (input.shippingFees ?? 0) : 0,
+    reverse_shipping: i === 0 ? (input.reverseShipping ?? 0) : 0,
+    other_fees: i === 0 ? (input.otherFees ?? 0) : 0,
+    discounts: i === 0 ? (input.discounts ?? 0) : 0,
+    bonuses: i === 0 ? (input.bonuses ?? 0) : 0,
+    refunds: i === 0 ? (input.refunds ?? 0) : 0,
     is_ad_sale: false,
     is_repeat_customer: false,
     stock_source: "ccabos",

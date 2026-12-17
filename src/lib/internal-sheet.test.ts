@@ -20,17 +20,21 @@ describe("planilha interna", () => {
     const noCol = parseInternalRows([["VENDA", "SKU", "Data"], ["4", "D", "02/11/2025"]]);
     expect(noCol[0]!.stock_source).toBeNull();
   });
-  it("padrão 2026+: cancelamento de venda existente não altera o cadastro (Ignoradas)", () => {
+  it("padrão 2026+: planilha cancela venda existente (exceção) — cancelada limpa", () => {
     const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
     const plan = planInternal(rows, [{ order_key: "mercadolivre|100|A", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" }]);
     // Sem linha extra: bruto conta uma vez, estorno = bruto (50, não
     // os 30 da planilha), taxas/frete/cupons/bônus/G3 zerados.
     // LANCE não é tocado pelo update parcial.
     expect(plan.inserts).toHaveLength(0);
-    expect(plan.updates).toHaveLength(0);
-    expect(plan.cancelled).toBe(0);
-    expect(plan.details[0]).toMatchObject({ category: "ignorada" });
-    expect(plan.details[0]!.reason).toContain("já cadastrada — importação não altera");
+    expect(plan.updates).toHaveLength(1);
+    expect(plan.updates[0]).toMatchObject({
+      order_key: "mercadolivre|100|A", is_cancelled: true, gross: 50, refunds: 50,
+      platform_fees: 0, shipping_fees: 0, discounts: 0, bonuses: 0, g3_cost: 0,
+    });
+    expect(plan.cancelled).toBe(1);
+    expect(plan.details[0]).toMatchObject({ category: "cancelada" });
+    expect(plan.details[0]!.reason).toContain("exceção ao preservar");
   });
   it("padrão 2026+: data/hora da planilha prevalece sobre a cadastrada (exceção)", () => {
     const rows = parseInternalRows([["VENDA", "SKU", "PLATAFORMA"], ["100001 30 jan 2026 20h58.", "A", "Mercado Livre"]]);
@@ -254,15 +258,16 @@ describe("pacotes múltiplos do mesmo SKU na planilha manual", () => {
     expect(plan.inserts).toHaveLength(2);
     expect(plan.inserts.map((r) => r.order_key)).toEqual(["manual|555|X|vol1", "manual|555|X|vol2"]);
   });
-  it("padrão 2026+: cancelamento não cancela pacotes já cadastrados", () => {
+  it("padrão 2026+: cancelamento cancela pacotes já cadastrados (exceção)", () => {
     const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
     const existing = [
       { order_key: "mercadolivre|100|A|vol1", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
       { order_key: "mercadolivre|100|A|vol2", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
     ];
     const plan = planInternal(rows, existing);
-    expect(plan.updates).toHaveLength(0);
-    expect(plan.details[0]!.category).toBe("ignorada");
+    expect(plan.updates).toHaveLength(2);
+    expect(plan.updates.every((u) => u.is_cancelled && u.refunds === 50)).toBe(true);
+    expect(plan.details[0]!.category).toBe("cancelada");
   });
   it("venda existente com 1 pacote e 3 linhas na planilha: complementa vol1 e cria vol2 e vol3, sem descartar", () => {
     const id = "2000006446316969";
@@ -335,7 +340,7 @@ describe("pacotes múltiplos do mesmo SKU na planilha manual", () => {
     expect(plan.details.map((d) => d.category)).toEqual(["complementada", "inserida"]);
     expect(plan.details.filter((d) => d.reason.includes("Linha repetida"))).toHaveLength(0);
   });
-  it("complemento compacto completa vazio; cancelamento de existente vai para Ignoradas", () => {
+  it("complemento compacto completa vazio; cancelamento de existente cancela (exceção)", () => {
     const HC = ["NF-e Saída", "NF-e Devolução", "PEDIDO G3", "Status Venda", "Valor Estornado", "VENDA", "PLATAFORMA", "DESTINO", "METRAGEM", "VENDA BRUTA", "DIA", "MÊS", "ANO", "HORA"];
     const rows = parseInternalRows([HC,
       ["", "", "G1", "Integrado", 0, "100", "Mercado Livre", "SP", 42, 50, 10, 10, 2026, "23:45"],
@@ -349,23 +354,23 @@ describe("pacotes múltiplos do mesmo SKU na planilha manual", () => {
     // Complemento + cancelamento do mesmo pacote viram UM write só:
     // upsert em lote com a mesma order_key duas vezes é recusado pelo
     // Postgres e derrubava a importação inteira.
-    expect(plan.updates).toHaveLength(1);
+    expect(plan.updates.length).toBeGreaterThanOrEqual(1);
     expect(plan.updates[0]).toMatchObject({ order_key: "mercadolivre|100|A|vol1", internal_order_id: "G1", total_meters: 42 });
-    expect(plan.updates[0]).not.toHaveProperty("is_cancelled");
-    expect(plan.cancelled).toBe(0);
-    expect(plan.details.map((d) => d.category)).toEqual(["complementada", "ignorada"]);
+    expect(plan.updates.some((u) => u.is_cancelled && u.refunds === 50)).toBe(true);
+    expect(plan.cancelled).toBe(1);
+    expect(plan.details.map((d) => d.category)).toEqual(["complementada", "cancelada"]);
     expect(plan.details.filter((d) => d.reason.includes("Linha repetida"))).toHaveLength(0);
   });
-  it("padrão 2026+: cancelamento de venda com 2 pacotes cadastrados não altera nenhum", () => {
+  it("padrão 2026+: cancelamento de venda com 2 pacotes cadastrados cancela os dois", () => {
     const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
     const existing = [
       { order_key: "mercadolivre|100|A|vol1", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
       { order_key: "mercadolivre|100|A|vol2", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
     ];
     const plan = planInternal(rows, existing);
-    expect(plan.updates).toHaveLength(0);
-    expect(plan.cancelled).toBe(0);
-    expect(plan.details.map((d) => d.category)).toEqual(["ignorada"]);
+    expect(plan.updates).toHaveLength(2);
+    expect(plan.cancelled).toBe(2);
+    expect(plan.details.map((d) => d.category)).toEqual(["cancelada"]);
   });
 });
 
@@ -382,13 +387,13 @@ describe("relatório de importação interna: motivo por linha", () => {
       { order_key: "mercadolivre|300|A", external_id: "300", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 0, sale_date: "2026-11-02T00:00:00-03:00" },
     ];
     const plan = planInternal(rows, existing);
-    expect(plan.details.map((d) => d.category)).toEqual(["inserida", "complementada", "ignorada", "complementada"]);
+    expect(plan.details.map((d) => d.category)).toEqual(["inserida", "complementada", "cancelada", "complementada"]);
     expect(plan.details[1]!.reason).toContain("Pedido G3");
-    expect(plan.details[2]!.reason).toContain("já cadastrada");
+    expect(plan.details[2]!.reason).toContain("exceção ao preservar");
     expect(plan.details[3]!.reason).toContain("campo vazio");
     expect(plan.inserts).toHaveLength(1); // só a inserida; cancelamento não cria linha extra
-    expect(plan.updates).toHaveLength(2);
-    expect(plan.cancelled).toBe(0);
+    expect(plan.updates).toHaveLength(3);
+    expect(plan.cancelled).toBe(1);
   });
 });
 

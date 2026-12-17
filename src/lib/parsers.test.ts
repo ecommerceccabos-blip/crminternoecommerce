@@ -482,7 +482,7 @@ describe("mapeamento Shopee confirmado pelo usuário (2026-12-15)", () => {
     for (const f of ["gross", "platform_fees", "other_fees"]) expect(plan.toWrite[0]).not.toHaveProperty(f);
     expect(plan.details[0]!.reason).toContain("campo vazio");
   });
-  it("padrão 2026+: cancelamento de venda cadastrada não cancela; só a data/hora da planilha prevalece", () => {
+  it("padrão 2026+: planilha cancela venda cadastrada (exceção) — cancelada limpa nos pacotes", () => {
     const incoming = [{ ...incomingRow("mercadolivre|900|A|vol1", "900", 100, "A"),
       status: "Cancelada", is_cancelled: true, platform_fees: 20, shipping_fees: 10, refunds: 80 }];
     const existing = new Map([["mercadolivre|900|A|vol1",
@@ -493,14 +493,18 @@ describe("mapeamento Shopee confirmado pelo usuário (2026-12-15)", () => {
       { order_key: "mercadolivre|900#2|C|vol1", channel: "mercadolivre", external_id: "900", sku: "C", title: "Outro", buyer_name: "Outra", is_cancelled: false, status: "Concluída", gross: 50, refunds: 0 },
     ]]]);
     const plan = planSync(incoming as never, existing as never, saleRows as never);
-    expect(plan.cancelled).toBe(0);
-    // Só data/hora nos 2 pacotes da venda (a #2 de outro cliente não).
-    expect(plan.toWrite).toEqual([
-      { order_key: "mercadolivre|900|A|vol1", channel: "mercadolivre", external_id: "900", sale_date: "2026-10-10T23:45:00-03:00" },
-      { order_key: "mercadolivre|900|B|vol2", channel: "mercadolivre", external_id: "900", sale_date: "2026-10-10T23:45:00-03:00" },
-    ]);
-    expect(plan.details[0]).toMatchObject({ category: "ignorada" });
-    expect(plan.details[0]!.reason).toContain("já cadastrada — importação não altera");
+    expect(plan.cancelled).toBe(1);
+    // Cancela os 2 pacotes da venda (a #2 de outro cliente não):
+    // bruto mantido, estorno = bruto, resto zerado, data da planilha.
+    expect(plan.toWrite).toHaveLength(2);
+    expect(plan.toWrite[0]).toMatchObject({
+      order_key: "mercadolivre|900|A|vol1", is_cancelled: true, gross: 100, refunds: 100,
+      platform_fees: 0, shipping_fees: 0, discounts: 0, bonuses: 0, g3_cost: 0,
+      sale_date: "2026-10-10T23:45:00-03:00",
+    });
+    expect(plan.toWrite[1]).toMatchObject({ order_key: "mercadolivre|900|B|vol2", is_cancelled: true, gross: 0, refunds: 0 });
+    expect(plan.details[0]).toMatchObject({ category: "cancelamento" });
+    expect(plan.details[0]!.reason).toContain("exceção ao preservar");
   });
 });
 
