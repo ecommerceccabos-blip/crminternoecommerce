@@ -1,5 +1,6 @@
 import { consolidateSales, type ConsolidatedSale, type CostMap, type Order } from "./finance";
 import { normalizeSaleNumber } from "./manual-order";
+import { fiscalCouponFromNotes } from "./fiscal-coupon";
 
 /**
  * Busca rápida da Prévia do Mês: ele digita um número (com ou sem #)
@@ -39,6 +40,7 @@ export function saleSearchScore(row: Order, term: string): number {
     fieldScore(row.external_id, t),
     fieldScore(row.internal_order_id, t),
     fieldScore(row.invoice_number, t),
+    fieldScore(fiscalCouponFromNotes(row.notes), t),
   );
 }
 
@@ -55,6 +57,7 @@ export function saleSearchOrFilter(term: string): string {
     `external_id.ilike.*${t}*`,
     `internal_order_id.ilike.*${t}*`,
     `invoice_number.ilike.*${t}*`,
+    `notes.ilike.*cupom-fiscal:${t}*`,
   ];
   if (/^\d{3,}$/.test(t)) {
     const spread = t.split("").join("%");

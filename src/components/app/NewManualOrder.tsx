@@ -106,6 +106,8 @@ const initialForm = () => ({
   packages: "1",
   invoice: "",
   g3Order: "",
+  // Cupom fiscal: campo próprio, separado da NF-e e do Pedido G3.
+  fiscalCoupon: "",
   notes: "",
   // Dados do cliente só entram pelo print do G3 (campos aparecem
   // para conferir/corrigir quando o print reconhecer algum).
@@ -225,6 +227,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           ...(fields.date ? { date: fields.date } : {}),
           ...(fields.invoice ? { invoice: fields.invoice } : {}),
           ...(fields.g3Order ? { g3Order: fields.g3Order } : {}),
+          ...(fields.fiscalCoupon ? { fiscalCoupon: fields.fiscalCoupon } : {}),
           ...(fields.customerName ? { customerName: fields.customerName } : {}),
           ...(fields.document ? { document: fields.document } : {}),
           ...(fields.address ? { address: fields.address } : {}),
@@ -250,6 +253,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           ...(fields.time ? { time: fields.time } : {}),
           ...(fields.invoice ? { invoice: fields.invoice } : {}),
           ...(fields.g3Order ? { g3Order: fields.g3Order } : {}),
+          ...(fields.fiscalCoupon ? { fiscalCoupon: fields.fiscalCoupon } : {}),
           ...(fields.customerName ? { customerName: fields.customerName } : {}),
           ...(fields.document ? { document: fields.document } : {}),
           ...(fields.city ? { city: fields.city } : {}),
@@ -448,6 +452,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         packages,
         invoiceNumber: form.invoice.trim(),
         internalOrderId: form.g3Order.trim(),
+        fiscalCouponNumber: form.fiscalCoupon.trim(),
         notes: form.notes.trim(),
         buyerName: form.customerName,
         document: form.document,
@@ -614,6 +619,10 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           <div className="space-y-1">
             <label className="font-medium">Nº Pedido G3</label>
             <Input value={form.g3Order} onChange={(e) => set({ g3Order: e.target.value })} placeholder="Pedido G3 (opcional)" />
+          </div>
+          <div className="space-y-1">
+            <label className="font-medium">Cupom fiscal</label>
+            <Input value={form.fiscalCoupon} onChange={(e) => set({ fiscalCoupon: e.target.value })} placeholder="Nº do cupom fiscal (opcional)" />
           </div>
           <div className="col-span-2 space-y-1">
             <label className="font-medium">NF-e</label>

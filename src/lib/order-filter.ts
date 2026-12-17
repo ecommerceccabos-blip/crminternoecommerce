@@ -1,16 +1,17 @@
 import { formatInvoiceNumber, isMissingG3Cost, lineProfit, type CostMap, type Order } from "./finance";
 import { saleYear } from "./locked-years";
+import { fiscalCouponFromNotes } from "./fiscal-coupon";
 
 /**
  * Busca e filtros da lista de Pedidos.
  *
  * A busca casa por ID da venda, cliente, documento, SKU (parcial, sem
- * diferenciar maiúsculas), NF-e e Pedido G3 — se qualquer pacote da
+ * diferenciar maiúsculas), NF-e, Pedido G3 e cupom fiscal — se qualquer pacote da
  * venda casa, a venda inteira entra. Sozinha ela não isola as vendas
  * com problema: buscar um SKU traz todas as vendas daquele SKU, com e
  * sem custo. Quem isola é o filtro "Sem Custo G3" abaixo.
  */
-export type SearchablePackage = Pick<Order, "channel" | "external_id" | "buyer_name" | "sku" | "document" | "invoice_number" | "internal_order_id">;
+export type SearchablePackage = Pick<Order, "channel" | "external_id" | "buyer_name" | "sku" | "document" | "invoice_number" | "internal_order_id" | "notes">;
 
 export function matchesOrderSearch(o: SearchablePackage, query: string): boolean {
   const s = query.trim().toLowerCase();
@@ -22,7 +23,8 @@ export function matchesOrderSearch(o: SearchablePackage, query: string): boolean
     String(o.sku ?? "").toLowerCase().includes(s) ||
     (digits.length >= 3 && String(o.document ?? "").replace(/\D/g, "").includes(digits)) ||
     (!!o.invoice_number && formatInvoiceNumber(o.invoice_number, o.channel).toLowerCase().includes(s)) ||
-    String(o.internal_order_id ?? "").toLowerCase().includes(s)
+    String(o.internal_order_id ?? "").toLowerCase().includes(s) ||
+    fiscalCouponFromNotes(o.notes).toLowerCase().includes(s)
   );
 }
 

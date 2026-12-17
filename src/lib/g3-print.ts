@@ -4,7 +4,11 @@
  *  (nunca inventa valor) e o usuário confere na prévia antes de
  *  salvar. Nada é salvo automaticamente. */
 
+import { parseFiscalCouponText } from "./fiscal-coupon";
+
 export type G3PrintFields = {
+  /** Nº do cupom fiscal, só quando rotulado no arquivo. */
+  fiscalCoupon?: string;
   saleNumber?: string;
   /** Data de entrada do Espelho G3, em ISO (AAAA-MM-DD). */
   date?: string;
@@ -245,6 +249,9 @@ export function parseG3PrintText(raw: string): G3PrintFields {
     if ((d.length === 11 || d.length === 14) && d !== out.saleNumber) out.document = d;
   }
 
+  const fiscalCoupon = parseFiscalCouponText(flat);
+  if (fiscalCoupon && fiscalCoupon !== out.saleNumber && fiscalCoupon !== out.invoice && fiscalCoupon !== out.g3Order) out.fiscalCoupon = fiscalCoupon;
+
   return out;
 }
 
@@ -272,6 +279,7 @@ export function g3PrintPreview(f: G3PrintFields): { label: string; value: string
   if (f.meters != null) rows.push({ label: "LANCE", value: `${String(f.meters).replace(".", ",")} m` });
   if (f.invoice) rows.push({ label: "NF-e", value: f.invoiceSeries ? `${f.invoice}/${f.invoiceSeries}` : f.invoice });
   if (f.g3Order) rows.push({ label: "Pedido G3", value: f.g3Order });
+  if (f.fiscalCoupon) rows.push({ label: "Cupom fiscal", value: f.fiscalCoupon });
   if (f.customerName) rows.push({ label: "Cliente", value: f.customerName });
   if (f.document) rows.push({ label: f.document.length === 14 ? "CNPJ" : "CPF", value: formatDocument(f.document) });
   if (f.address) rows.push({ label: "Endereço", value: f.address });

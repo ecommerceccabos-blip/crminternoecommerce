@@ -1,4 +1,5 @@
 import { docType, meterPriceTotal, orderKeyWithVolume, type CostMap } from "./finance";
+import { notesWithFiscalCoupon } from "./fiscal-coupon";
 
 /** Sugestão de Custo G3 do pacote manual: preço do metro do SKU
  *  (aba Custo G3) × LANCE × quantidade do pacote. Sem preço
@@ -39,6 +40,10 @@ export type ManualOrderInput = {
   packages: ManualPackage[];
   invoiceNumber: string;
   internalOrderId: string;
+  /** Nº do cupom fiscal da venda (campo próprio, separado da
+   *  NF-e e do Pedido G3; sem schema novo vai estruturado em
+   *  notes, fora da observação exibida). */
+  fiscalCouponNumber?: string;
   notes: string;
   /** Dados do cliente vindos do print do G3 (opcionais; sem print
    *  gravam vazios e a planilha da plataforma completa depois). */
@@ -81,9 +86,10 @@ export function buildManualOrderRows(input: ManualOrderInput) {
     input.address?.trim() ? `Endereço: ${input.address.trim()}` : "",
     input.neighborhood?.trim() ? `Bairro: ${input.neighborhood.trim()}` : "",
   ].filter(Boolean).join(" — ");
-  const notes = addressNote && !input.notes.includes(addressNote)
+  const baseNotes = addressNote && !input.notes.includes(addressNote)
     ? [input.notes.trim(), addressNote].filter(Boolean).join("\n")
     : input.notes;
+  const notes = notesWithFiscalCoupon(baseNotes, input.fiscalCouponNumber ?? "");
   return input.packages.map((pkg, i) => ({
     channel: MANUAL_CHANNEL,
     external_id: externalId,

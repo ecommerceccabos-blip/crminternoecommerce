@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { usePeriod } from "@/lib/hooks";
 import { channelLabel, computeDre, stockSourceLabel, presentChannelOptions, consolidateSales, formatInvoiceNumber, fmtBRL, fmtNum, fmtDate, getWeekdayLabel, type ConsolidatedSale } from "@/lib/finance";
 import { countMissingG3Sales, countNegativeSales, countProblemSales, saleMatchesFilters, saleProblems } from "@/lib/order-filter";
+import { fiscalCouponFromPackages } from "@/lib/fiscal-coupon";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
   head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:title", content: "Pedidos — Ccabos Gestão" }, { property: "og:description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
@@ -112,7 +113,7 @@ function Pedidos() {
       <h1 className="text-lg font-semibold">Pedidos</h1>
       <DreStrip dre={fdre} orders={dreOrders} />
       <div className="flex flex-wrap items-center gap-2">
-        <Input placeholder="Buscar ID, cliente, CPF/CNPJ, SKU, NF-e ou Pedido G3" value={q} onChange={(e) => setQ(e.target.value)} className="w-72" />
+        <Input placeholder="Buscar ID, cliente, CPF/CNPJ, SKU, NF-e, Pedido G3 ou cupom fiscal" value={q} onChange={(e) => setQ(e.target.value)} className="w-72" />
         <Select value={channel} onValueChange={setChannel}>
           <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="all">Todos os canais</SelectItem>
@@ -155,7 +156,7 @@ function Pedidos() {
       <div className="overflow-x-auto rounded-md border bg-card">
         <table className="tabular w-full text-sm">
           <thead className="bg-muted text-left text-xs text-muted-foreground">
-            <tr>{["NF-e", "PEDIDO", "ID DA VENDA", "DATA", "DIA DA SEMANA", "PLATAFORMA", "CLIENTE", "DOCUMENTO", "REGIÃO", "SKU", "LANCE TOTAL (m)", "VENDA BRUTA", "TARIFA PLATAFORMA", "CUPONS", "CUSTOS ENVIO", "ENVIO REVERSO", "OUTRAS TAXAS", "BÔNUS", "VENDA LÍQUIDA", "METRO G3", "TOTAL G3", "GORDURA", "ORIGEM DA VENDA", "PRODUTO", "CIDADE", "UF", "CEP", "STATUS DO PEDIDO", "NF-e Devolução", "ESTORNO", "Estoque", "Recompra", "Qtd"].map((h) => <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>)}</tr>
+            <tr>{["NF-e", "CUPOM FISCAL", "PEDIDO", "ID DA VENDA", "DATA", "DIA DA SEMANA", "PLATAFORMA", "CLIENTE", "DOCUMENTO", "REGIÃO", "SKU", "LANCE TOTAL (m)", "VENDA BRUTA", "TARIFA PLATAFORMA", "CUPONS", "CUSTOS ENVIO", "ENVIO REVERSO", "OUTRAS TAXAS", "BÔNUS", "VENDA LÍQUIDA", "METRO G3", "TOTAL G3", "GORDURA", "ORIGEM DA VENDA", "PRODUTO", "CIDADE", "UF", "CEP", "STATUS DO PEDIDO", "NF-e Devolução", "ESTORNO", "Estoque", "Recompra", "Qtd"].map((h) => <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody>
             {grouped.map((g) => {
@@ -169,6 +170,7 @@ function Pedidos() {
               return (
                 <tr key={g.key} onClick={() => openSale(g)} className={`cursor-pointer border-t ${problems.length ? "bg-destructive/10 hover:bg-destructive/15" : "hover:bg-muted/60"}`}>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{formatInvoiceNumber(g.invoiceNumber, g.channel)}</td>
+                  <td className="whitespace-nowrap px-2 font-mono text-xs">{fiscalCouponFromPackages(g.packages)}</td>
                   <td className="px-2 font-mono text-xs">{o.internal_order_id}</td>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{o.external_id}{g.packageCount > 1 && (
                     <span className="ml-1.5 rounded bg-accent px-1.5 py-0.5 font-sans text-[10px] text-accent-foreground">{g.packageCount} pacotes</span>)}

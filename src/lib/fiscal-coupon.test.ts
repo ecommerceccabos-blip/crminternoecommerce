@@ -1,0 +1,78 @@
+import { describe, it, expect } from "vitest";
+import {
+  fiscalCouponFromNotes, fiscalCouponFromPackages, notesWithFiscalCoupon,
+  notesWithoutFiscalCoupon, parseFiscalCouponText,
+} from "./fiscal-coupon";
+import { buildManualOrderRows } from "./manual-order";
+import { parseMlPrintText, mlPrintPreview } from "./ml-print";
+import { parseG3PrintText, g3PrintPreview } from "./g3-print";
+import { matchesOrderSearch } from "./order-filter";
+import { saleSearchScore } from "./sale-search";
+import type { Order } from "./finance";
+
+describe("cupom fiscal — estruturado em notes, fora da observação", () => {
+  it("grava marcador, lê de volta e a observação exibida não mostra", () => {
+    const notes = notesWithFiscalCoupon("conferir entrega", "123456");
+    expect(notes).toBe("conferir entrega\n[[cupom-fiscal:123456]]");
+    expect(fiscalCouponFromNotes(notes)).toBe("123456");
+    expect(notesWithoutFiscalCoupon(notes)).toBe("conferir entrega");
+  });
+  it("trocar/limpar não duplica marcador", () => {
+    const once = notesWithFiscalCoupon("obs", "111");
+    expect(notesWithFiscalCoupon(once, "222")).toBe("obs\n[[cupom-fiscal:222]]");
+    expect(notesWithFiscalCoupon(once, "")).toBe("obs");
+    expect(notesWithFiscalCoupon("", "")).toBe("");
+  });
+  it("pacotes: primeiro cupom preenchido", () => {
+    expect(fiscalCouponFromPackages([{ notes: "" }, { notes: "[[cupom-fiscal:999]]" }])).toBe("999");
+    expect(fiscalCouponFromPackages([{ notes: null }])).toBe("");
+  });
+  it("Novo Pedido grava o cupom em todos os pacotes sem poluir a observação", () => {
+    const rows = buildManualOrderRows({
+      externalId: "2000012345678901", saleDateIso: "2026-12-17T10:00:00-03:00",
+      packages: [
+        { sku: "104027", quantity: 1, totalMeters: 20, g3Cost: null },
+        { sku: "105030", quantity: 1, totalMeters: 100, g3Cost: null },
+      ],
+      invoiceNumber: "6542", internalOrderId: "62561", fiscalCouponNumber: "123456", notes: "obs dele",
+    });
+    for (const r of rows) {
+      expect(fiscalCouponFromNotes(r.notes)).toBe("123456");
+      expect(notesWithoutFiscalCoupon(r.notes)).toBe("obs dele");
+      expect(r.invoice_number).toBe("6542");
+      expect(r.internal_order_id).toBe("62561");
+    }
+  });
+});
+
+describe("cupom fiscal — extração só rotulada do arquivo", () => {
+  it("cupom fiscal / NFC-e / CF-e SAT rotulados", () => {
+    expect(parseFiscalCouponText("Cupom fiscal nº 123456")).toBe("123456");
+    expect(parseFiscalCouponText("NFC-e #000.123.456")).toBe("000.123.456");
+    expect(parseFiscalCouponText("CF-e SAT: 98765")).toBe("98765");
+    expect(parseFiscalCouponText("Nº do cupom: 555")).toBe("555");
+  });
+  it("cupom de desconto e dinheiro nunca viram cupom fiscal", () => {
+    expect(parseFiscalCouponText("Cupom de desconto R$ 9,51")).toBeUndefined();
+    expect(parseFiscalCouponText("Cupom: -R$ 14,12")).toBeUndefined();
+    expect(parseFiscalCouponText("Total a receber R$ 97,05")).toBeUndefined();
+  });
+  it("print ML/G3 preenche prévia separado de NF-e e Pedido G3", () => {
+    const ml = parseMlPrintText("Mercado Livre Venda #2000016710015735 NF-e #6528/2 Cupom fiscal nº 123456 Observações\n62558");
+    expect(ml.fiscalCoupon).toBe("123456");
+    expect(ml.invoice).toBe("6528");
+    expect(mlPrintPreview(ml)).toContainEqual({ label: "Cupom fiscal", value: "123456" });
+    const g3 = parseG3PrintText("Espelho do Pedido de Venda Venda Número 062528.0 Cupom fiscal: 777 NF-e 6540");
+    expect(g3.fiscalCoupon).toBe("777");
+    expect(g3PrintPreview(g3)).toContainEqual({ label: "Cupom fiscal", value: "777" });
+  });
+  it("busca de Pedidos e busca rápida acham pelo cupom", () => {
+    const notes = notesWithFiscalCoupon("", "123456");
+    const pkg = {
+      channel: "mercadolivre", external_id: "200001", buyer_name: "", sku: "104027",
+      document: "", invoice_number: "6542", internal_order_id: "62561", notes,
+    } as Pick<Order, "channel" | "external_id" | "buyer_name" | "sku" | "document" | "invoice_number" | "internal_order_id" | "notes">;
+    expect(matchesOrderSearch(pkg, "123456")).toBe(true);
+    expect(saleSearchScore({ ...pkg, notes } as Order, "123456")).toBe(3);
+  });
+});
