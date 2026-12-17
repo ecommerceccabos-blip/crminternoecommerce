@@ -110,7 +110,7 @@ function LanceField({ value, onChange }: { value: string; onChange: (meters: str
   );
 }
 
-export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean; onOpenChange: (open: boolean) => void; onSaved?: () => void }) {
   const qc = useQueryClient();
   // Preços do metro por SKU (aba Custo G3) para sugerir o total.
   const costsQuery = useQuery({ queryKey: ["costs"], queryFn: fetchCosts, enabled: open, staleTime: 5 * 60_000 });
@@ -189,7 +189,18 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
     onOpenChange(false);
   };
 
+  // Sucesso (ou número já cadastrado): fecha SEMPRE, limpa tudo e
+  // avisa a tela pai para limpar a busca — nunca fica aberto com os
+  // dados do pedido anterior para misturar com o próximo.
+  const finishAndClose = (msg: string) => {
+    toast.success(msg);
+    close();
+    onSaved?.();
+    void qc.invalidateQueries({ queryKey: ["orders"] });
+  };
+
   async function save() {
+    if (saving) return;
     setError("");
     // Único campo obrigatório: o número do pedido.
     const externalId = normalizeSaleNumber(form.orderNumber);
@@ -235,32 +246,40 @@ export function NewManualOrder({ open, onOpenChange }: { open: boolean; onOpenCh
       packages.push({ sku: f.sku.trim(), quantity: qty, totalMeters: meters ?? 0, g3Cost: g3, g3UnitCost: f.g3Auto ? (costs[f.sku.trim()] ?? null) : null });
     }
     setSaving(true);
-    // Não duplicar: sem seletor de plataforma, o número da venda é a
-    // identidade do pré-cadastro — se já existe venda com esse número
-    // (manual aguardando ou já completada pela planilha), avisa.
-    const { data: clash } = await supabase.from("orders").select("order_key").eq("external_id", externalId).limit(1);
-    if (clash && clash.length > 0) {
+    try {
+      // Não duplicar: se o número já existe, NÃO fica aberto com os
+      // dados na tela (mistura com o próximo) — fecha e limpa.
+      const { data: clash, error: clashError } = await supabase.from("orders").select("order_key").eq("external_id", externalId).limit(1);
+      if (clashError) throw clashError;
+      if (clash && clash.length > 0) {
+        finishAndClose(`Pedido ${externalId} já estava cadastrado — tela fechada e limpa.`);
+        return;
+      }
+      const rows = buildManualOrderRows({
+        externalId,
+        saleDateIso: built.iso,
+        packages,
+        invoiceNumber: form.invoice.trim(),
+        internalOrderId: form.g3Order.trim(),
+        notes: form.notes.trim(),
+      });
+      const { error: insertError } = await supabase.from("orders").insert(rows);
+      if (insertError) {
+        // Duplicidade detectada pelo banco também fecha e limpa.
+        if ((insertError as { code?: string }).code === "23505") {
+          finishAndClose(`Pedido ${externalId} já estava cadastrado — tela fechada e limpa.`);
+          return;
+        }
+        throw insertError;
+      }
+      finishAndClose(pkgCount > 1 ? `Pedido ${externalId} finalizado com ${pkgCount} pacotes` : `Pedido ${externalId} finalizado`);
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : (e as { message?: string })?.message;
+      const msg = detail ? `Erro ao criar o pedido: ${detail}` : "Erro ao criar o pedido. Tente novamente.";
+      setError(msg); toast.error(msg);
+    } finally {
       setSaving(false);
-      const msg = "Esse número de pedido já está cadastrado.";
-      setError(msg); toast.error(msg); return;
     }
-    const rows = buildManualOrderRows({
-      externalId,
-      saleDateIso: built.iso,
-      packages,
-      invoiceNumber: form.invoice.trim(),
-      internalOrderId: form.g3Order.trim(),
-      notes: form.notes.trim(),
-    });
-    const { error: insertError } = await supabase.from("orders").insert(rows);
-    setSaving(false);
-    if (insertError) {
-      const msg = "Erro ao criar o pedido. Tente novamente.";
-      setError(msg); toast.error(msg); return;
-    }
-    toast.success(pkgCount > 1 ? `Pedido ${externalId} finalizado com ${pkgCount} pacotes` : `Pedido ${externalId} finalizado`);
-    close();
-    void qc.invalidateQueries({ queryKey: ["orders"] });
   }
 
   const pkgCount = Math.min(9, Math.max(1, Math.trunc(Number(form.packages) || 1)));

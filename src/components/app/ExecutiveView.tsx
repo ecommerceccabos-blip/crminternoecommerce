@@ -556,7 +556,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       )}
       {/* Mesmo modal ágil de Pedidos: salva, fecha e o mês atualiza
           (NewManualOrder invalida ["orders"], que alimenta usePeriod). */}
-      {newOrderOpen && <NewManualOrder open onOpenChange={setNewOrderOpen} />}
+      {newOrderOpen && <NewManualOrder open onOpenChange={setNewOrderOpen} onSaved={() => setSaleSearch("")} />}
       {/* Drawer da venda buscada na caixinha, igual ao de Pedidos. */}
       <OrderDrawer order={openSale?.representative ?? null} packages={openSale?.packages} costs={costs} onClose={() => setOpenSale(null)} onSaved={() => setSaleSearch("")} />
     </div>
