@@ -251,6 +251,21 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       // Rótulo da bonificação ilegível: bônus sai da tarifa cheia
       // do anúncio menos a líquida (42,32 - 22,64 = 19,68).
       "Tarifa de venda -R$22,64\nAnúncio Premium (13,50%) -R$42,32\nCusto de envio -R$40,85",
+      // pdf.js real parte a ligadura em itens: "Boni fi cação",
+      // valor na linha seguinte, e o cabeçalho "Anúncio Premium e
+      // Envios..." aparece ANTES do detalhe da tarifa.
+      [
+        "Total a receber",
+        "R$ 250,00 79,75%",
+        "Anúncio Premium e Envios no Mercado Livre",
+        "Recebimento por produto R$ 313,49",
+        "Desconto oferecido por cupom - R$ 16,50",
+        "Tarifa de venda - R$ 22,64",
+        "Anúncio Premium (13,50%) - R$ 42,32",
+        "Boni fi cação na Tarifa de venda (13,50%)",
+        "R$ 19,68",
+        "Custo de envio - R$ 40,85",
+      ].join("\n"),
     ]) {
       const f = parseMlPrintText(text);
       expect(f).toMatchObject({ platformFees: 42.32, bonuses: 19.68, shippingFees: 40.85 });
@@ -265,6 +280,74 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       "Custo de envio - R$ 40,85",
     ].join("\n"));
     expect(f.gross).toBe(329.99);
+    expect(f.gross! - f.platformFees! + f.bonuses! - f.shippingFees! - f.coupon!).toBeCloseTo(250, 2);
+  });
+
+  it("PDF real completo 2000019923655818 (texto pdf.js juntado): bônus entra", () => {
+    const f = parseMlPrintText([
+      "17/12/2026, 16:39 (3) Status da venda",
+      "Central de vendedores Buscar seus produtos ou vendas Anunciar Monitor ao vivo",
+      "Anúncios Vendas Promoções Ir para comprar no Mercado Livre",
+      "Vendas Detalhe da venda Informações da venda",
+      "Imprimir dados",
+      "Pagamento 1 dic 20:21",
+      "# 2000019923655818 hs",
+      "Cabo Alarme Incêndio Blindado 2viasx0,75mm2 100m. Com N. F.",
+      "Vermelho",
+      "Total a receber",
+      "#2000019923655818 | #48697763707 | 1 dez 17:21 hs | Reputação não afetada. | Ver histórico da venda",
+      "R$ 250,00 79,75%",
+      "Anúncio Premium e Envios no Mercado Livre",
+      "Recebimento por produto R$ 313,49",
+      "Cabo Alarme Incêndio Blindado",
+      "R$ 329,99",
+      "2viasx0,75mm2 100m. Com N. F.",
+      "Vermelho",
+      "Entregue",
+      "Desconto oferecido por cupom - R$ 16,50",
+      "Chegou em 5 de dezembro",
+      "A caminho",
+      "Tarifa de venda - R$ 22,64",
+      "Entregue",
+      "Anúncio Premium (13,50%) - R$ 42,32",
+      "Ver mais",
+      "Boni fi cação na Tarifa de venda (13,50%)",
+      "R$ 19,68",
+      "Cabo Alarme Incêndio Blindado 2viasx0,75mm2 100m.",
+      "Com N. F. Vermelho R$ 329,99 1 unidade",
+      "Custo de envio - R$ 40,85",
+      "Cor da cobertura: Vermelho | SKU 120002",
+      "Envios no Mercado Livre por sua conta",
+      "Conferir atividade no Mercado Pago",
+      "Dados do envio",
+      "Envio normal",
+      "Conferir detalhe de custos em Faturamento",
+      "sala 308 Referencia: Prime O ffi ces (portaria) - CEP 36492332 - Pioneiros, Ouro Branco, Minas Gerais",
+      "Quem recebe: cliente",
+      "Dados do depósito",
+      "Notas fi scais",
+      "NF-e #6228/2",
+      "Emissão 02/12/2026 - 10:05",
+      "Chave de acesso 35261236199332000194550020000062281605780396",
+      "Observações Adicionar nota",
+      "62031",
+      "2 de dezembro | Adicionada de Vendas por CCABOS COMERCIO DE FIOS E CABO",
+    ].join("\n"));
+    expect(f).toMatchObject({
+      saleNumber: "2000019923655818",
+      invoice: "6228",
+      g3Order: "62031",
+      sku: "120002",
+      quantity: 1,
+      meters: 100,
+      gross: 329.99,
+      platformFees: 42.32,
+      bonuses: 19.68,
+      shippingFees: 40.85,
+      coupon: 16.5,
+      city: "Ouro Branco",
+      state: "MG",
+    });
     expect(f.gross! - f.platformFees! + f.bonuses! - f.shippingFees! - f.coupon!).toBeCloseTo(250, 2);
   });
 

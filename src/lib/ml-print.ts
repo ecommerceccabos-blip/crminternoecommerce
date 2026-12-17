@@ -88,6 +88,10 @@ export function normalizeMlPdfText(raw: string): string {
     s = s.replace(/R\s+\$/gi, "R$").replace(/\$\s+(?=\d)/g, "$");
     // PDF espaçado pode separar os centavos ("R$ 4 3 0 , 0 0")
     // e colar rótulos inteiros ("Recebimentoporproduto").
+    // pdf.js parte a ligadura em itens separados e a junção por
+    // linha entrega "Boni fi cação" / "Notas fi scais" / "Bon fi m":
+    // cola o fragmento fi/fl/ffi de volta na palavra.
+    s = s.replace(/([A-Za-zÀ-ÿ]+) (ffi|ffl|fi|fl|ff) ([a-zà-ÿ]+)/g, "$1$2$3");
     s = s.replace(/(\d)\s*,\s*(\d{2})(?!\d)/g, "$1,$2")
       .replace(/recebimentoporproduto/gi, "Recebimento por produto")
       .replace(/descontooferecidoporcupom/gi, "Desconto oferecido por cupom")
@@ -199,11 +203,17 @@ function labeledMoney(lines: string[], label: RegExp): number | undefined {
  *  (13,50%) R$ 19,68") ou o valor na linha seguinte. Não atravessa
  *  o próximo rótulo de dinheiro conhecido. */
 function moneyAfterPattern(text: string, label: RegExp): number | undefined {
-  const m = text.match(label);
-  if (!m) return undefined;
-  const rest = text.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 160);
-  const cut = rest.search(/bonifica[çc][ãa]o|custo\s+de\s+envio|recebimento\s+por\s+produto|total\s+a\s+receber|desconto\s+oferecido\s+por\s+cupom/i);
-  return moneyAfterLabel(cut >= 0 ? rest.slice(0, cut) : rest);
+  // O rótulo pode aparecer antes sem valor ("Anúncio Premium e
+  // Envios no Mercado Livre" no cabeçalho do total): tenta todas
+  // as ocorrências e fica com a primeira que traz dinheiro.
+  const re = new RegExp(label.source, label.flags.includes("g") ? label.flags : `${label.flags}g`);
+  for (const m of text.matchAll(re)) {
+    const rest = text.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 160);
+    const cut = rest.search(/bonifica[çc][ãa]o|custo\s+de\s+envio|recebimento\s+por\s+produto|total\s+a\s+receber|desconto\s+oferecido\s+por\s+cupom/i);
+    const v = moneyAfterLabel(cut >= 0 ? rest.slice(0, cut) : rest);
+    if (v != null) return v;
+  }
+  return undefined;
 }
 
 const UFS = new Set("AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" "));
@@ -452,7 +462,7 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     lines.filter((l) => !/bonifica[çc][ãa]o|an[úu]ncio\s+(?:premium|cl[áa]ssico)/i.test(l)),
     /tarifa\s+de\s+venda|tarifa\s+do\s+mercado\s*livre/i,
   );
-  const premiumFee = moneyAfterPattern(flat, /an[úu]ncio\s+(?:premium|cl[áa]ssico)/i);
+  const premiumFee = moneyAfterPattern(flat, /an[úu]ncio\s+(?:premium|cl[áa]ssico)(?!\s+e\s+envios)/i);
   let tariffBonus = moneyAfterPattern(flat, /bonifica[çc][ãa]o(?:\s+na\s+tarifa\s+de\s+venda)?/i);
   // Rótulo da bonificação ilegível no PDF (espaçado/ligadura),
   // mas tarifa cheia e líquida legíveis: a diferença é a
