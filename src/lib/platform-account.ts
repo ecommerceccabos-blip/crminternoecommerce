@@ -1,87 +1,56 @@
-/** Conta da plataforma para conferir antes de finalizar:
- *  bruto - taxas - frete - cupom + bônus - outras taxas
- *  - envio reverso - estorno = total a receber.
- *  O total do documento (quando lido) só confere a conta;
- *  nunca substitui o bruto nem é gravado como valor da venda. */
+/** Resumo financeiro simplificado do pedido — somente dois blocos:
+ *  1) TOTAL LÍQUIDO DA VENDA = Bruto + Bônus - Taxas - Frete - Cupom.
+ *  2) SOBRA DA VENDA = Total líquido - Custo total G3.
+ *  Venda com publicidade deduz ainda a Taxa de publicidade (10% do
+ *  bruto), em linha separada dentro da sobra e só aqui dentro do
+ *  pedido: dashboard/DRE 2026+ usa o total lançado na aba ADS, sem
+ *  misturar nem contar duas vezes. Outras taxas, envio reverso,
+ *  estorno e total do documento não entram neste resumo. */
 
-export type PlatformAccountInput = {
+export type SaleFinancialSummaryInput = {
   gross?: number | null;
+  bonuses?: number | null;
   platformFees?: number | null;
   shippingFees?: number | null;
   coupon?: number | null;
-  bonuses?: number | null;
-  otherFees?: number | null;
-  reverseShipping?: number | null;
-  refunds?: number | null;
-  documentTotal?: number | null;
+  packageCosts: (number | null | undefined)[];
+  isAdSale?: boolean;
 };
 
-export type PlatformAccount = {
-  /** Soma de tudo que a plataforma desconta (antes do bônus). */
-  totalDiscounts: number;
-  /** Descontos menos bônus: quanto saiu do bruto no líquido. */
-  netDiscounts: number;
-  /** Resultado da conta: total a receber calculado. */
-  totalToReceive: number;
-  /** Calculado - documento; null sem total do documento. */
-  difference: number | null;
-  /** true/false quando há total do documento; null sem ele. */
-  matchesDocument: boolean | null;
-};
-
-export type SaleProfit = {
+export type SaleFinancialSummary = {
+  gross: number;
+  bonuses: number;
+  platformFees: number;
+  shippingFees: number;
+  coupon: number;
+  /** Bruto + Bônus - Taxas - Frete - Cupom/desconto. */
+  netTotal: number;
+  /** 10% do bruto, só venda com publicidade e só dentro do pedido. */
+  adFee: number;
   /** Soma do Custo G3 de todos os pacotes. */
   g3Total: number;
-  /** Total a receber da plataforma - Custo G3 total. */
-  profit: number;
-  /** Pacotes sem Custo G3 conhecido (conta ainda incompleta). */
+  /** Pacotes sem Custo G3 conhecido (sobra ainda incompleta). */
   missingPackages: number;
+  /** Total líquido - Taxa de publicidade - Custo total G3. */
+  remainder: number;
 };
 
-/** Gordura/prejuízo da venda no Novo Pedido: total a receber da
- *  plataforma menos o Custo G3 total dos pacotes. Pacote sem
- *  custo conhecido entra como faltante (não inventa zero). */
-export function saleProfit(totalToReceive: number, packageCosts: (number | null | undefined)[]): SaleProfit {
-  const known = packageCosts.filter((c): c is number => c != null && Number.isFinite(c));
+const cents = (n: number) => Math.round(n * 100) / 100;
+const value = (n?: number | null) => (n != null && Number.isFinite(n) ? cents(n) : 0);
+
+export function saleFinancialSummary(input: SaleFinancialSummaryInput): SaleFinancialSummary {
+  const gross = value(input.gross);
+  const bonuses = value(input.bonuses);
+  const platformFees = value(input.platformFees);
+  const shippingFees = value(input.shippingFees);
+  const coupon = value(input.coupon);
+  const netTotal = cents(gross + bonuses - platformFees - shippingFees - coupon);
+  const adFee = input.isAdSale ? cents(Math.max(0, gross) * 0.1) : 0;
+  const known = input.packageCosts.filter((c): c is number => c != null && Number.isFinite(c));
   const g3Total = cents(known.reduce((sum, c) => sum + c, 0));
   return {
-    g3Total,
-    profit: cents(totalToReceive - g3Total),
-    missingPackages: packageCosts.length - known.length,
-  };
-}
-
-export type MlSaleSummary = SaleProfit & { adFee: number; remainder: number };
-/** Quadro TOTAL DA VENDA – MERCADO LIVRE (só dentro do pedido):
- *  sobra = total ML após descontos - Taxa de publicidade (10% do
- *  bruto, só venda com publicidade) - Total G3. Os 10% são só
- *  desta conferência do pedido: dashboard/DRE 2026+ usa o total
- *  lançado na aba ADS, sem misturar nem contar duas vezes. */
-export function mlSaleSummary(gross: number, totalMl: number, packageCosts: (number|null|undefined)[], isAdSale?: boolean): MlSaleSummary {
-  const base = saleProfit(totalMl, packageCosts);
-  const adFee = isAdSale ? cents(Math.max(0, gross) * 0.1) : 0;
-  return { ...base, adFee, remainder: cents(totalMl - adFee - base.g3Total) };
-}
-
-const cents = (n: number) => Math.round(n * 100) / 100;
-const value = (n?: number | null) => (n != null && Number.isFinite(n) ? n : 0);
-
-export function platformAccount(input: PlatformAccountInput): PlatformAccount {
-  const totalDiscounts = cents(
-    value(input.platformFees) + value(input.shippingFees) + value(input.coupon)
-    + value(input.otherFees) + value(input.reverseShipping) + value(input.refunds),
-  );
-  const netDiscounts = cents(totalDiscounts - value(input.bonuses));
-  const totalToReceive = cents(value(input.gross) - netDiscounts);
-  const documentTotal = input.documentTotal != null && Number.isFinite(input.documentTotal)
-    ? cents(input.documentTotal)
-    : null;
-  const difference = documentTotal == null ? null : cents(totalToReceive - documentTotal);
-  return {
-    totalDiscounts,
-    netDiscounts,
-    totalToReceive,
-    difference,
-    matchesDocument: difference == null ? null : Math.abs(difference) <= 0.01,
+    gross, bonuses, platformFees, shippingFees, coupon, netTotal, adFee, g3Total,
+    missingPackages: input.packageCosts.length - known.length,
+    remainder: cents(netTotal - adFee - g3Total),
   };
 }

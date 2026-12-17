@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { channelLabel, docType, formatInvoiceNumber, invoiceSeries, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, packageMeters, fmtNum, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { existingLockedBanner, existingLockedYearOf, immutableSaleYearOf, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
-import { mlSaleSummary } from "@/lib/platform-account";
+import { saleFinancialSummary } from "@/lib/platform-account";
 import { buildNewPackageRow, buildSaleDate, cancelledGeneralMoney, distributeGeneralMoney, g3TotalFromMeter, grossTotalFromPerPackage, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, perPackageGrossFromTotal, saleDateParts, sumGeneralMoney, totalPackageQuantity, type GeneralMoney } from "@/lib/order-edit";
 import { errorMessage } from "@/lib/error-message";
 import { fiscalCouponFromPackages, notesWithoutFiscalCoupon } from "@/lib/fiscal-coupon";
@@ -31,6 +31,12 @@ const MONEY_FIELDS = [
   { key: "refunds", column: "refunds", label: "Estorno (R$)" },
 ] as const;
 type MoneyKey = (typeof MONEY_FIELDS)[number]["key"];
+/** Campos monetários que aparecem na tela (resumo simplificado):
+ *  bruto, taxas, frete, cupom e bônus. Envio reverso, outras taxas
+ *  e estorno continuam no estado e gravam como estão, mas fora da
+ *  tela e fora do resumo de dois blocos. */
+const VISIBLE_MONEY_FIELDS = MONEY_FIELDS.filter((f) =>
+  ["gross", "platformFees", "shippingFees", "discounts", "bonuses"].includes(f.key));
 
 /** Edição de um pacote: tudo como texto do input, convertido ao salvar.
  *  meter = METRO G3 (R$/m); g3 = Custo G3 total. Os dois se recalculam:
@@ -234,21 +240,26 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
     ["Faturamento líquido", net, "b"],
     ["Comissões e taxas da plataforma", -sum((o) => isCleanCancelled(o) ? 0 : Number(o.platform_fees))],
     ["Frete", -sum((o) => isCleanCancelled(o) ? 0 : Number(o.shipping_fees))],
-    ["Frete reverso", -sum((o) => isCleanCancelled(o) ? 0 : Number(o.reverse_shipping))],
-    ["Outras taxas / descontos do vendedor", -sum((o) => isCleanCancelled(o) ? 0 : Number(o.other_fees))],
     ["Descontos", -sum((o) => isCleanCancelled(o) ? 0 : Number(o.discounts ?? 0))],
     ["Bonificações", sum((o) => lineBonuses(o))],
     ["Custo G3 total (soma dos pacotes)", -sum((o) => lineCmv(o, costs))],
     ["Lucro da venda", sum((o) => lineProfit(o, costs)), "b"],
   ];
-  // Quadro TOTAL DA VENDA – MERCADO LIVRE (só dentro do pedido):
-  // total ML após descontos, Total G3 e sobra; publicidade deduz
-  // 10% do bruto só aqui — dashboard/DRE 2026+ usa aba ADS.
-  const totalMl = sum((o) => Number(o.gross)) - sum((o) => lineRefunds(o))
-    - sum((o) => isCleanCancelled(o) ? 0 : Number(o.platform_fees) + Number(o.shipping_fees) + Number(o.reverse_shipping) + Number(o.other_fees) + Number(o.discounts ?? 0))
-    + sum((o) => lineBonuses(o));
-  const mlSummary = mlSaleSummary(sum((o) => Number(o.gross)), totalMl,
-    effective.map((o) => lineCmv(o, costs)), Boolean(order.is_ad_sale) && !sale.cancelled);
+  // Resumo financeiro simplificado, só dois blocos (só dentro do
+  // pedido): TOTAL LÍQUIDO = Bruto + Bônus - Taxas - Frete - Cupom;
+  // SOBRA = Total líquido - Custo total G3. Publicidade deduz 10%
+  // do bruto em linha separada dentro da sobra — dashboard/DRE
+  // 2026+ usa o total da aba ADS, sem misturar. Cancelada limpa
+  // não mostra o resumo (resultado R$ 0 pela regra da cancelada).
+  const summary = saleFinancialSummary({
+    gross: sum((o) => Number(o.gross)),
+    bonuses: sum((o) => lineBonuses(o)),
+    platformFees: sum((o) => isCleanCancelled(o) ? 0 : Number(o.platform_fees)),
+    shippingFees: sum((o) => isCleanCancelled(o) ? 0 : Number(o.shipping_fees)),
+    coupon: sum((o) => isCleanCancelled(o) ? 0 : Number(o.discounts ?? 0)),
+    packageCosts: effective.map((o) => lineCmv(o, costs)),
+    isAdSale: Boolean(order.is_ad_sale) && !sale.cancelled,
+  });
   // METRO G3 × LANCE × quantidade = Custo G3 do pacote,
   // recalculando ao digitar: mexer no metro, no LANCE ou na
   // quantidade refaz o total; mexer no total refaz o metro. Metro
@@ -698,7 +709,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
               ? "Bruto digitado é de 1 pacote: o total lá em cima é bruto × quantidade total de pacotes, independente do LANCE de cada rolo. Taxas são uma vez só; Custo G3 soma cada pacote."
               : "Bruto e taxas são únicos para a venda inteira, mesmo com vários produtos. Se editar o bruto, ele passa a ser o bruto de 1 pacote e multiplica pela quantidade total de pacotes. Nos pacotes fica só o básico de cada produto e o Custo G3."}</p>
             <div className="grid grid-cols-2 gap-2">
-              {MONEY_FIELDS.map((f) => (
+              {VISIBLE_MONEY_FIELDS.map((f) => (
                 <div key={f.key} className="space-y-1">
                   <label className="text-xs font-medium text-muted-foreground">{f.key === "gross" && grossPerPackage ? "Bruto por pacote (R$)" : f.label}</label>
                   <Input inputMode="decimal" disabled={locked} value={general[f.key]} onChange={(ev) => { if (f.key === "gross") setGrossEdited(true); setGeneral((prev) => ({ ...prev, [f.key]: ev.target.value })); }} placeholder="0,00" className={`h-8 ${fieldClass}`} />
@@ -832,17 +843,30 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
                 <td className={`text-right ${v < 0 ? "text-destructive" : ""}`}>{fmtBRL(v)}</td></tr>
             ))}</tbody>
           </table>
-          {(order.channel === "mercadolivre" || order.channel === "manual") && (
-            <div className={`rounded-md border p-3 ${mlSummary.remainder < 0 ? "border-destructive bg-destructive/5" : mlSummary.remainder > 0 ? "border-green-600 bg-green-600/5" : ""}`}>
-              <p className="font-medium">TOTAL DA VENDA – MERCADO LIVRE</p>
-              <dl className="mt-2 space-y-1">
-                <div className="flex justify-between"><dt>Total da venda Mercado Livre</dt><dd><strong>{fmtBRL(totalMl)}</strong></dd></div>
-                {mlSummary.adFee > 0 && <div className="flex justify-between"><dt>Taxa de publicidade (10%)</dt><dd>- {fmtBRL(mlSummary.adFee)}</dd></div>}
-                <div className="flex justify-between"><dt>Total G3</dt><dd>- {fmtBRL(mlSummary.g3Total)}</dd></div>
-                <div className="flex justify-between border-t pt-1"><dt className="font-medium">Sobra da venda</dt><dd><strong className={mlSummary.remainder < 0 ? "text-destructive" : mlSummary.remainder > 0 ? "text-green-700" : ""}>{fmtBRL(mlSummary.remainder)}{mlSummary.remainder < 0 ? " (prejuízo)" : ""}</strong></dd></div>
-              </dl>
-              {mlSummary.adFee > 0 && <p className="mt-1 text-xs text-muted-foreground">Taxa de publicidade de 10% só aqui dentro do pedido; no dashboard vale o total lançado na aba ADS.</p>}
-            </div>
+          {(order.channel === "mercadolivre" || order.channel === "manual") && !sale.cancelled && (
+            <>
+              <div className="rounded-md border p-3">
+                <p className="font-medium">1. TOTAL LÍQUIDO DA VENDA</p>
+                <dl className="mt-2 space-y-1">
+                  <div className="flex justify-between"><dt>Bruto (+)</dt><dd>{fmtBRL(summary.gross)}</dd></div>
+                  <div className="flex justify-between"><dt>Bônus (+)</dt><dd>{fmtBRL(summary.bonuses)}</dd></div>
+                  <div className="flex justify-between"><dt>Taxas (−)</dt><dd>- {fmtBRL(summary.platformFees)}</dd></div>
+                  <div className="flex justify-between"><dt>Frete (−)</dt><dd>- {fmtBRL(summary.shippingFees)}</dd></div>
+                  <div className="flex justify-between"><dt>Cupom/desconto (−)</dt><dd>- {fmtBRL(summary.coupon)}</dd></div>
+                  <div className="flex justify-between border-t pt-1"><dt className="font-medium">TOTAL LÍQUIDO</dt><dd><strong>{fmtBRL(summary.netTotal)}</strong></dd></div>
+                </dl>
+              </div>
+              <div className={`rounded-md border p-3 ${summary.remainder < 0 ? "border-destructive bg-destructive/5" : summary.remainder > 0 ? "border-green-600 bg-green-600/5" : ""}`}>
+                <p className="font-medium">2. SOBRA DA VENDA</p>
+                <dl className="mt-2 space-y-1">
+                  <div className="flex justify-between"><dt>Total líquido da venda</dt><dd>{fmtBRL(summary.netTotal)}</dd></div>
+                  {summary.adFee > 0 && <div className="flex justify-between"><dt>Taxa de publicidade (10%) (−)</dt><dd>- {fmtBRL(summary.adFee)}</dd></div>}
+                  <div className="flex justify-between"><dt>Custo total G3 (−)</dt><dd>- {fmtBRL(summary.g3Total)}</dd></div>
+                  <div className="flex justify-between border-t pt-1"><dt className="font-medium">SOBRA DA VENDA</dt><dd><strong className={summary.remainder < 0 ? "text-destructive" : summary.remainder > 0 ? "text-green-700" : ""}>{fmtBRL(summary.remainder)}{summary.remainder < 0 ? " (prejuízo)" : ""}</strong></dd></div>
+                </dl>
+                {summary.adFee > 0 && <p className="mt-1 text-xs text-muted-foreground">Taxa de publicidade de 10% só aqui dentro do pedido; no dashboard vale o total lançado na aba ADS.</p>}
+              </div>
+            </>
           )}
           <div className="space-y-2 rounded-md border p-3">
             <label className="flex items-center gap-2 text-sm font-medium">

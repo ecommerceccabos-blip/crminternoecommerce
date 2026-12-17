@@ -15,7 +15,7 @@ import { g3PrintPreview, hasG3PrintFields, parseG3PrintText } from "@/lib/g3-pri
 import { hasMlPrintFields, looksLikePlatformPrint, mlPrintPreview, parseMlPrintText } from "@/lib/ml-print";
 import { joinPdfTextItems, joinSalePdfPages, saleFileKind, salePdfPageNumbers, type PdfTextItem } from "@/lib/sale-file";
 import { missingReadingFields, readingChecklist, type ReadingChecklistKey } from "@/lib/reading-checklist";
-import { platformAccount, mlSaleSummary } from "@/lib/platform-account";
+import { saleFinancialSummary } from "@/lib/platform-account";
 
 /** OCR leve no navegador (tesseract.js via CDN, sem chave): a
  *  imagem enviada não sai do aparelho. Carrega só ao subir um
@@ -130,11 +130,11 @@ const initialForm = () => ({
   refunds: "",
   otherFees: "",
   reverseShipping: "",
-  // Total a receber do documento: só para bater a conta da
-  // plataforma na conferência; não grava na venda.
+  // Total do documento lido do arquivo: fica guardado na leitura,
+  // fora da tela e fora do resumo financeiro simplificado.
   documentTotal: "",
   // Publicidade lida no arquivo: só para a Taxa de publicidade
-  // (10% do bruto) do quadro do pedido; não grava is_ad_sale
+  // (10% do bruto) dentro da sobra do pedido; não grava is_ad_sale
   // (planilha completa; dashboard usa total da aba ADS).
   isAdSale: false,
 });
@@ -605,21 +605,21 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   };
   const checklist = readingChecklist(checklistValues);
   const missing = missingReadingFields(checklistValues);
-  // Conta completa da plataforma para bater o preço total a
-  // receber antes de finalizar (ex.: 171 - 23,08 - 20,45 = 127,47).
+  // Resumo financeiro simplificado, só dois blocos:
+  // TOTAL LÍQUIDO = Bruto + Bônus - Taxas - Frete - Cupom;
+  // SOBRA = Total líquido - Custo total G3 (publicidade deduz
+  // 10% do bruto em linha separada, só dentro do pedido).
+  // Outras taxas/envio reverso/estorno/total do documento lidos
+  // do arquivo continuam gravando, mas fora da tela e do resumo.
   const accountMoney = {
     gross: parseMoney(form.gross), platformFees: parseMoney(form.platformFees),
     shippingFees: parseMoney(form.shippingFees), coupon: parseMoney(form.coupon),
-    bonuses: parseMoney(form.bonuses), otherFees: parseMoney(form.otherFees),
-    reverseShipping: parseMoney(form.reverseShipping), refunds: parseMoney(form.refunds),
-    documentTotal: parseMoney(form.documentTotal),
+    bonuses: parseMoney(form.bonuses),
   };
   const accountInvalid = Object.values(accountMoney).some((v) => Number.isNaN(v) || (v ?? 0) < 0);
-  const account = platformAccount(accountMoney);
-  // Gordura/prejuízo: total a receber da plataforma menos o
-  // Custo G3 total dos pacotes. Custo de cada pacote = digitado/
-  // sugerido no campo; vazio, tenta preço do metro × LANCE × qtd
-  // do SKU cadastrado; sem isso, pacote fica como faltante.
+  // Custo de cada pacote = digitado/sugerido no campo; vazio,
+  // tenta preço do metro × LANCE × qtd do SKU cadastrado; sem
+  // isso, pacote fica como faltante na sobra.
   const packageCosts = pkgFields.slice(0, pkgCount).map((p) => {
     const typed = parseMoney(p.g3);
     if (typed != null && !Number.isNaN(typed) && typed >= 0) return typed;
@@ -629,7 +629,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       ? suggestedManualG3(p.sku, meters, costs, qty)
       : null;
   });
-  const profit = mlSaleSummary(accountMoney.gross ?? 0, account.totalToReceive, packageCosts, form.isAdSale);
+  const summary = saleFinancialSummary({ ...accountMoney, packageCosts, isAdSale: form.isAdSale });
 
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
@@ -811,14 +811,14 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               </div>
             </fieldset>
           )}
-          {(form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.otherFees || form.reverseShipping || form.documentTotal) && (
+          {(form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses) && (
             <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
               <legend className="px-1 font-medium">Plataforma — confira ou edite</legend>
               <div className="grid grid-cols-2 gap-3">
                 {([
                   ["Bruto total (R$)", "gross"], ["Taxas plataforma (R$)", "platformFees"],
                   ["Frete (R$)", "shippingFees"], ["Cupom/desconto (R$)", "coupon"],
-                  ["Bônus (R$)", "bonuses"], ["Estorno (R$)", "refunds"],
+                  ["Bônus (R$)", "bonuses"],
                 ] as const).map(([label, key]) => (
                   <div key={key} className="space-y-1">
                     <label className="font-medium">{label}</label>
@@ -826,26 +826,36 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                   </div>
                 ))}
               </div>
-              <div className={`rounded-md border p-3 ${profit.remainder < 0 ? "border-destructive bg-destructive/5" : profit.remainder > 0 ? "border-green-600 bg-green-600/5" : ""}`}>
-                <p className="font-medium">TOTAL DA VENDA – MERCADO LIVRE</p>
-                {accountInvalid ? (
-                  <p className="mt-1 text-destructive">Confira os valores: algum está inválido ou negativo.</p>
-                ) : (
-                  <dl className="mt-2 space-y-1">
-                    <div className="flex justify-between"><dt>Total da venda Mercado Livre</dt><dd><strong>{fmtBRL(account.totalToReceive)}</strong></dd></div>
-                    {form.isAdSale && <div className="flex justify-between"><dt>Taxa de publicidade (10%)</dt><dd>- {fmtBRL(profit.adFee)}</dd></div>}
-                    <div className="flex justify-between"><dt>Total G3{pkgCount > 1 ? ` (${packageCosts.map((c, i) => `Pacote ${i + 1}: ${c != null ? fmtBRL(c) : "sem custo"}`).join(" + ")})` : ""}</dt><dd>- {fmtBRL(profit.g3Total)}</dd></div>
-                    <div className="flex justify-between border-t pt-1"><dt className="font-medium">Sobra da venda</dt><dd><strong className={profit.remainder < 0 ? "text-destructive" : profit.remainder > 0 ? "text-green-700" : ""}>{fmtBRL(profit.remainder)}{profit.remainder < 0 ? " (prejuízo)" : ""}</strong></dd></div>
-                  </dl>
-                )}
-                {accountMoney.documentTotal != null && !account.matchesDocument && (
-                  <p className="mt-1 font-bold text-destructive">⚠ DIFERENÇA de {fmtBRL(Math.abs(account.difference ?? 0))} — calculado {fmtBRL(account.totalToReceive)} × documento {fmtBRL(accountMoney.documentTotal)}. Confira bruto, taxas, frete, cupom e bônus antes de finalizar.</p>
-                )}
-                {profit.missingPackages > 0 && (
-                  <p className="mt-1 font-medium text-destructive">⚠ {profit.missingPackages} pacote(s) sem Custo G3 — a sobra acima ainda não desconta esse custo.</p>
-                )}
-                {form.isAdSale && <p className="mt-1 text-xs text-muted-foreground">Taxa de publicidade de 10% só aqui dentro do pedido; no dashboard vale o total lançado na aba ADS.</p>}
-              </div>
+              {accountInvalid ? (
+                <p className="text-destructive">Confira os valores: algum está inválido ou negativo.</p>
+              ) : (
+                <>
+                  <div className="rounded-md border p-3">
+                    <p className="font-medium">1. TOTAL LÍQUIDO DA VENDA</p>
+                    <dl className="mt-2 space-y-1">
+                      <div className="flex justify-between"><dt>Bruto (+)</dt><dd>{fmtBRL(summary.gross)}</dd></div>
+                      <div className="flex justify-between"><dt>Bônus (+)</dt><dd>{fmtBRL(summary.bonuses)}</dd></div>
+                      <div className="flex justify-between"><dt>Taxas (−)</dt><dd>- {fmtBRL(summary.platformFees)}</dd></div>
+                      <div className="flex justify-between"><dt>Frete (−)</dt><dd>- {fmtBRL(summary.shippingFees)}</dd></div>
+                      <div className="flex justify-between"><dt>Cupom/desconto (−)</dt><dd>- {fmtBRL(summary.coupon)}</dd></div>
+                      <div className="flex justify-between border-t pt-1"><dt className="font-medium">TOTAL LÍQUIDO</dt><dd><strong>{fmtBRL(summary.netTotal)}</strong></dd></div>
+                    </dl>
+                  </div>
+                  <div className={`rounded-md border p-3 ${summary.remainder < 0 ? "border-destructive bg-destructive/5" : summary.remainder > 0 ? "border-green-600 bg-green-600/5" : ""}`}>
+                    <p className="font-medium">2. SOBRA DA VENDA</p>
+                    <dl className="mt-2 space-y-1">
+                      <div className="flex justify-between"><dt>Total líquido da venda</dt><dd>{fmtBRL(summary.netTotal)}</dd></div>
+                      {form.isAdSale && <div className="flex justify-between"><dt>Taxa de publicidade (10%) (−)</dt><dd>- {fmtBRL(summary.adFee)}</dd></div>}
+                      <div className="flex justify-between"><dt>Custo total G3 (−){pkgCount > 1 ? ` (${packageCosts.map((c, i) => `Pacote ${i + 1}: ${c != null ? fmtBRL(c) : "sem custo"}`).join(" + ")})` : ""}</dt><dd>- {fmtBRL(summary.g3Total)}</dd></div>
+                      <div className="flex justify-between border-t pt-1"><dt className="font-medium">SOBRA DA VENDA</dt><dd><strong className={summary.remainder < 0 ? "text-destructive" : summary.remainder > 0 ? "text-green-700" : ""}>{fmtBRL(summary.remainder)}{summary.remainder < 0 ? " (prejuízo)" : ""}</strong></dd></div>
+                    </dl>
+                    {summary.missingPackages > 0 && (
+                      <p className="mt-1 font-medium text-destructive">⚠ {summary.missingPackages} pacote(s) sem Custo G3 — a sobra acima ainda não desconta esse custo.</p>
+                    )}
+                    {form.isAdSale && <p className="mt-1 text-xs text-muted-foreground">Taxa de publicidade de 10% só aqui dentro do pedido; no dashboard vale o total lançado na aba ADS.</p>}
+                  </div>
+                </>
+              )}
               <p className="text-xs text-muted-foreground">Valores totais da venda, gravam uma vez só ao salvar. A planilha depois só completa o que estiver vazio.</p>
             </fieldset>
           )}
