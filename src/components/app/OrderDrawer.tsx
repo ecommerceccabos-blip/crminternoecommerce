@@ -83,7 +83,11 @@ function pkgEditFrom(p: Order, costs: CostMap = {}): PkgEdit {
   };
 }
 
-export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: { order: Order | null; packages?: Order[]; costs: CostMap; onClose: () => void }) {
+export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onSaved }: { order: Order | null; packages?: Order[]; costs: CostMap; onClose: () => void; onSaved?: () => void }) {
+  // Fluxo dele: abrir centralizado → editar → salvar → fechar
+  // automaticamente e voltar à tela principal; a tela limpa a
+  // pesquisa no onSaved. Fechar sem salvar (X/Esc/fora) não limpa.
+  const finishSaved = () => { onSaved?.(); onClose(); };
   const qc = useQueryClient();
   const [notes, setNotes] = useState("");
   // Campos da venda (data, cliente, status, NF-e, Pedido G3…).
@@ -321,6 +325,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
         }
         persistPendencias(map);
         toast.success("Pendência salva — venda de ano blindado não foi alterada");
+        finishSaved();
       } else {
         toast.error(existingLocked ? existingLockedBanner(lockedYear!) : lockedYearReason(lockedYear!));
       }
@@ -558,7 +563,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     };
     let newRows = buildNewRows(dbRows.map((r) => r.order_key));
     if (patches.size === 0 && newRows.length === 0 && !pendChanged && removedIds.size === 0) {
-      if (!blocked.size) toast("Nenhuma alteração para salvar");
+      if (!blocked.size) { toast("Nenhuma alteração para salvar"); finishSaved(); }
       return;
     }
     for (const [id, patch] of patches) {
@@ -591,13 +596,16 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose }: {
     }
     toast.success(removedIds.size ? "Pacote excluído e alterações salvas" : isPendencia ? "Alterações salvas — venda marcada como pendência" : "Alterações salvas");
     qc.invalidateQueries({ queryKey: ["orders"] });
-    if (packages.length === 0 && newPkgs.length === 0) onClose();
+    // Salvar fecha e volta à tela principal (inclusive excluindo o
+    // último pacote/venda inteira). Pacote bloqueado por colisão de
+    // chave mantém o card aberto para ele corrigir o SKU.
+    if (!blocked.size) finishSaved();
   }
   const g3OrderNumber = sale.g3Order.trim() || order.internal_order_id?.trim() ||
     packages.map((x) => x.internal_order_id?.trim()).find(Boolean) || "";
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="flex max-h-[92vh] w-[calc(100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+      <DialogContent className="inset-0 m-auto flex h-fit max-h-[92vh] w-[calc(100vw-2rem)] translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl" style={{ animation: "none" }}>
         <DialogHeader className="px-6 pt-6">
           <DialogTitle className="pr-8 font-mono text-base">{channelLabel(order.channel) ? `${channelLabel(order.channel)} · ` : ""}{order.external_id}{totalPackages > 1 ? ` · ${totalPackages} pacotes` : ""}</DialogTitle>
           <p className="text-left text-sm">

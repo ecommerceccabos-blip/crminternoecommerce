@@ -558,7 +558,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
           (NewManualOrder invalida ["orders"], que alimenta usePeriod). */}
       {newOrderOpen && <NewManualOrder open onOpenChange={setNewOrderOpen} />}
       {/* Drawer da venda buscada na caixinha, igual ao de Pedidos. */}
-      <OrderDrawer order={openSale?.representative ?? null} packages={openSale?.packages} costs={costs} onClose={() => setOpenSale(null)} />
+      <OrderDrawer order={openSale?.representative ?? null} packages={openSale?.packages} costs={costs} onClose={() => setOpenSale(null)} onSaved={() => setSaleSearch("")} />
     </div>
   );
 }

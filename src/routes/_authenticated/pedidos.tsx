@@ -211,7 +211,7 @@ function Pedidos() {
           </tbody>
         </table>
       </div>
-      <OrderDrawer order={open?.representative ?? null} packages={open?.packages} costs={costs} onClose={closeSale} />
+      <OrderDrawer order={open?.representative ?? null} packages={open?.packages} costs={costs} onClose={closeSale} onSaved={() => setQ("")} />
       {newOrderOpen && <NewManualOrder open onOpenChange={setNewOrderOpen} />}
     </div>
   );
