@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -53,25 +53,14 @@ function Custos() {
     return true;
   }
 
-  async function saveTitle(row: SkuCostDisplayRow, value: string) {
-    if (value.trim() === row.description) return;
-    await writeSku(row.sku, value, row.unit_cost, value.trim() ? `Título de ${row.sku} salvo` : `Título de ${row.sku} limpo`);
-  }
-
-  async function saveCost(row: SkuCostDisplayRow, value: string) {
-    if (value.trim() === "") {
-      if (row.unit_cost === null) return;
-      await writeSku(row.sku, row.description, null, `Preço do metro de ${row.sku} limpo`);
-      return;
+  /** Só grava no OK: digitar/colar é rascunho local, nada sai da tela antes. */
+  async function saveRow(row: SkuCostDisplayRow, description: string, priceText: string) {
+    let unit_cost: number | null = null;
+    if (priceText.trim() !== "") {
+      unit_cost = parseCostNumber(priceText);
+      if (unit_cost === null || unit_cost < 0) { toast.error("Preço do metro inválido"); return false; }
     }
-    const unit_cost = parseCostNumber(value);
-    if (unit_cost === null || unit_cost <= 0) { toast.error("Preço do metro inválido — para limpar, deixe o campo vazio"); return; }
-    await writeSku(row.sku, row.description, unit_cost, `Preço do metro de ${row.sku} salvo`);
-  }
-
-  async function clearSku(row: SkuCostDisplayRow) {
-    if (!window.confirm(`Limpar preço e título do SKU ${row.sku}? As vendas não mudam.`)) return;
-    await writeSku(row.sku, "", null, `SKU ${row.sku} limpo`);
+    return writeSku(row.sku, description, unit_cost, `SKU ${row.sku} salvo`);
   }
 
   const [clearAllText, setClearAllText] = useState("");
@@ -112,7 +101,7 @@ function Custos() {
     <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
       <section className="space-y-3">
         <h1 className="text-lg font-semibold">Custo G3 — preço do metro por SKU</h1>
-        <p className="text-sm text-muted-foreground">Aqui tu cadastra o TÍTULO do cabo e o valor REAL DO METRO de cada SKU (R$/m). É a base do cálculo: venda sem Custo G3 gravado desconta preço do metro × LANCE. Venda com Custo G3 gravado continua valendo o gravado. 2024 e 2025 estão blindados: mudar título ou preço aqui não altera os números fechados, que usam só o custo gravado em cada venda. SKUs vendidos sem preço aparecem primeiro. Edite o título ou o valor e saia do campo para salvar; campo de preço vazio limpa o preço.</p>
+        <p className="text-sm text-muted-foreground">Aqui tu cadastra o TÍTULO do cabo e o valor REAL DO METRO de cada SKU (R$/m). É a base do cálculo: venda sem Custo G3 gravado desconta preço do metro × LANCE. Venda com Custo G3 gravado continua valendo o gravado. 2024 e 2025 estão blindados: mudar título ou preço aqui não altera os números fechados, que usam só o custo gravado em cada venda. SKUs vendidos sem preço aparecem primeiro. Clique em Editar, cole ou corrija o título e o valor sem pressa, e só aperte OK para gravar.</p>
         <div className="flex flex-wrap gap-2">
           <Input placeholder="Filtrar SKU ou título" value={filter} onChange={(e) => setFilter(e.target.value)} className="w-64" />
           <Input placeholder="Novo SKU" value={newSku.sku} onChange={(e) => setNewSku({ ...newSku, sku: e.target.value })} className="w-32" />
@@ -122,26 +111,8 @@ function Custos() {
         </div>
         <div className="overflow-x-auto rounded-md border bg-card">
           <table className="tabular w-full text-sm">
-            <thead className="bg-muted text-left text-xs text-muted-foreground"><tr><th className="p-2">SKU</th><th>Título do cabo (editável)</th><th className="w-44">Preço do metro (R$/m)</th><th className="w-24"></th></tr></thead>
-            <tbody>{rows.map((r) => (
-              <tr key={r.sku} className="border-t">
-                <td className="p-2 font-mono text-xs">{r.sku}</td>
-                <td className="py-1 pr-2">
-                  <Input key={`${r.sku}-titulo-${r.description}`} defaultValue={r.description}
-                    placeholder={r.soldTitle ? `sem título — vendido como: ${r.soldTitle}` : "sem título"}
-                    title={r.soldTitle || undefined} className="h-8"
-                    onBlur={(e) => void saveTitle(r, e.target.value)} />
-                </td>
-                <td className="py-1 pr-2">
-                  <Input key={`${r.sku}-${r.unit_cost}`} defaultValue={r.unit_cost ?? ""} placeholder="sem preço do metro"
-                    className={`h-8 text-right ${r.unit_cost === null ? "border-destructive" : ""}`}
-                    onBlur={(e) => e.target.value !== String(r.unit_cost ?? "") && void saveCost(r, e.target.value)} />
-                </td>
-                <td className="py-1 pr-2">
-                  {r.hasSaved && <Button size="sm" variant="outline" className="h-8" onClick={() => void clearSku(r)}>Limpar</Button>}
-                </td>
-              </tr>
-            ))}</tbody>
+            <thead className="bg-muted text-left text-xs text-muted-foreground"><tr><th className="p-2">SKU</th><th>Título do cabo (editável)</th><th className="w-44">Preço do metro (R$/m)</th><th className="w-40"></th></tr></thead>
+            <tbody>{rows.map((r) => <SkuRow key={r.sku} row={r} onSave={saveRow} />)}</tbody>
           </table>
           {rows.length === 0 && <p className="p-3 text-sm text-muted-foreground">Nenhum SKU ainda. Importe vendas ou adicione manualmente.</p>}
         </div>
@@ -165,5 +136,35 @@ function Custos() {
         </div>
       </aside>
     </div>
+  );
+}
+
+function SkuRow({ row, onSave }: { row: SkuCostDisplayRow; onSave: (row: SkuCostDisplayRow, description: string, priceText: string) => Promise<boolean> }) {
+  const [editing, setEditing] = useState(!row.hasSaved);
+  const [description, setDescription] = useState(row.description);
+  const [price, setPrice] = useState(row.unit_cost == null ? (row.description.trim().toLowerCase() === "desova" ? "0" : "") : String(row.unit_cost));
+  const [saving, setSaving] = useState(false);
+  const titleRef = useRef<HTMLInputElement>(null);
+  return (
+    <tr className="border-t">
+      <td className="p-2 font-mono text-xs">{row.sku}</td>
+      <td className="py-1 pr-2">
+        <Input ref={titleRef} value={description} disabled={!editing}
+          placeholder={row.soldTitle ? `sem título — vendido como: ${row.soldTitle}` : "sem título"}
+          title={row.soldTitle || undefined} className="h-8"
+          onChange={(e) => setDescription(e.target.value)} />
+      </td>
+      <td className="py-1 pr-2">
+        <Input value={price} disabled={!editing} placeholder="sem preço do metro"
+          className={`h-8 text-right ${price.trim() === "" ? "border-destructive" : ""}`}
+          onChange={(e) => setPrice(e.target.value)} />
+      </td>
+      <td className="py-1 pr-2">
+        <div className="flex gap-1">
+          <Button size="sm" className="h-8" disabled={!editing || saving} onClick={async () => { setSaving(true); try { if (await onSave(row, description, price)) setEditing(false); } finally { setSaving(false); } }}>{saving ? "..." : "OK"}</Button>
+          <Button size="sm" variant="outline" className="h-8" disabled={saving} onClick={() => { setEditing(true); requestAnimationFrame(() => titleRef.current?.focus()); }}>Editar</Button>
+        </div>
+      </td>
+    </tr>
   );
 }
