@@ -129,6 +129,53 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
     expect(mlPrintPreview(f)).toContainEqual({ label: "Pedido G3", value: "62561" });
   });
 
+  it("PDF ML real 2000016378874533: bruto, cliente, endereço, cupom pela chave, data do pagamento e publicidade", () => {
+    const f = parseMlPrintText([
+      "17/12/2026, 12:43 Status da venda",
+      "V e n d a D e ta lh e d a ve n d a Im p rim ir d a d o s I n fo rm a çõ es d a v en d a P a g a m e n to 1 d ic 0 9 :4 8 AP R O V AD #2 0 0 0 0 16 3 7 8 8 7 4 5 3 3 hs",
+      "C a bo M a n g a 2 x2 2 a w g B lin d a do E m M a lh a D e C o b re N u 10 M e tro s",
+      "#2000016378874541 | #48691505523 | 1 dez 06:48 hs",
+      "F e lip e M a pu ru n ga R e ze n de D e S a le s F MR D S In icia r co n v e rsa FEL_MAPURUNGA | CPF 04329744317",
+      "R e ce b im e n to p o r p ro d u to R $ 1 7 1,0 0",
+      "Ta rifa d e v e n d a -R $ 2 3,0 8",
+      "C u sto d e e n v io -R $ 2 0,4 5",
+      "R $ 1 7 1 1 u n id a d e",
+      "S K U 10 4 0 9 5 V e n d a p o r p u b licid a d e",
+      "D a d o s d o e n v io E n vio p rio rita rio",
+      "R u a G o ve rn a d o r Jo ca P ire s 2 0 7 0",
+      "A p t 5 0 3 R e fe re n cia : A p t 5 0 3 -C E P 6 4 0 4 9 5 2 2 -F á tim a, Te re sin a, P ia u í",
+      "D a d o s d o co m p ra d o r N o m e co m p le to F e lip e M a p u ru n ga R e ze n d e d e S a le s CPF 04329744317",
+      "E n d e re ço R u a G o ve rn a d o r Jo ca P ire s, 2 0 7 0 -Te re sin a -P ia u í -C P : 6 4 0 4 9 5 2 2",
+      "N o ta s fi sca is N F-e # 6 2 /2 E m issã o 0 2 /12 /2 0 2 6 -0 8 :5 2",
+      "C h a ve d e a ce sso 3 5 2 6 12 3 6 19 9 3 3 2 0 0 0 19 4 5 5 0 0 2 0 0 0 0 0 6 2 2 2 15 3 7 14 6 8 6 7",
+    ].join("\n"));
+    expect(f).toMatchObject({
+      saleNumber: "2000016378874533",
+      date: "2026-12-01",
+      time: "09:48",
+      sku: "104095",
+      quantity: 1,
+      meters: 10,
+      customerName: "Felipe Mapurunga Rezende de Sales",
+      document: "04329744317",
+      address: "Rua Governador Joca Pires 2070 Apt 503",
+      neighborhood: "Fátima",
+      city: "Teresina",
+      state: "PI",
+      cep: "64049-522",
+      gross: 171,
+      platformFees: 23.08,
+      shippingFees: 20.45,
+      invoice: "6222",
+      invoiceSeries: "02",
+      isAdSale: true,
+      platform: "mercadolivre",
+    });
+    expect(mlPrintPreview(f)).toContainEqual({ label: "Endereço", value: "Rua Governador Joca Pires 2070 Apt 503" });
+    expect(mlPrintPreview(f)).toContainEqual({ label: "Bairro", value: "Fátima" });
+    expect(mlPrintPreview(f)).toContainEqual({ label: "Publicidade", value: "Sim" });
+  });
+
   it("não inventa quando nada é reconhecido", () => {
     const f = parseMlPrintText("imagem borrada");
     expect(hasMlPrintFields(f)).toBe(false);

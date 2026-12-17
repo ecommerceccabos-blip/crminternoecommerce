@@ -65,6 +65,8 @@ export type ManualOrderInput = {
   refunds?: number;
   /** Cupom/desconto (positivo). */
   discounts?: number;
+  /** Venda por publicidade lida no arquivo da plataforma. */
+  isAdSale?: boolean;
 };
 
 /** Monta as linhas do pré-cadastro manual: 1 linha por pacote, com
@@ -119,7 +121,7 @@ export function buildManualOrderRows(input: ManualOrderInput) {
     discounts: i === 0 ? (input.discounts ?? 0) : 0,
     bonuses: i === 0 ? (input.bonuses ?? 0) : 0,
     refunds: i === 0 ? (input.refunds ?? 0) : 0,
-    is_ad_sale: false,
+    is_ad_sale: input.isAdSale ?? false,
     is_repeat_customer: false,
     stock_source: "ccabos",
   }));

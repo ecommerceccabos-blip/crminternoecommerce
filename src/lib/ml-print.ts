@@ -30,6 +30,8 @@ export type MlPrintFields = {
    *  Só a metragem sai do título — o título em si nunca grava. */
   meters?: number;
   customerName?: string;
+  address?: string;
+  neighborhood?: string;
   city?: string;
   state?: string;
   cep?: string;
@@ -46,6 +48,7 @@ export type MlPrintFields = {
   refunds?: number;
   otherFees?: number;
   reverseShipping?: number;
+  isAdSale?: boolean;
   platform?: "mercadolivre" | "shopee";
 };
 
@@ -78,6 +81,9 @@ export function normalizeMlPdfText(raw: string): string {
   return raw.replace(/\r/g, "\n").split("\n").map((line) => {
     let s = line.replace(/[ \t]+/g, " ").trim();
     s = s.replace(/R\s+\$/gi, "R$").replace(/\$\s+(?=\d)/g, "$");
+    // "R$ 1 7 1 1 u n id a d e": o último dígito solto é a
+    // quantidade, não parte do preço — protege antes de juntar.
+    s = s.replace(/(\d) (\d)(?=\s+(?:u\s*n\s*i\s*d\s*a\s*d\s*e|unidades?)\b)/gi, "$1\u0001$2");
     for (let i = 0; i < 4; i++) {
       // Só junta dígito solto com dígito solto ("3 2 8,8 0" ->
       // 328,80); nunca cola número inteiro no próximo
@@ -88,7 +94,7 @@ export function normalizeMlPdfText(raw: string): string {
     }
     const tokens = s.split(" ").filter(Boolean);
     const short = tokens.filter((t) => t.replace(/[^A-Za-zÀ-ÿ]/g, "").length <= 2 && /[A-Za-zÀ-ÿ]/.test(t)).length;
-    if (tokens.length < 4 || short / tokens.length <= 0.5) return s;
+    if (tokens.length < 4 || short / tokens.length <= 0.5) return s.replace(/\u0001/g, " ");
     const words: string[] = [];
     let current = "";
     let lastToken = "";
@@ -114,7 +120,12 @@ export function normalizeMlPdfText(raw: string): string {
     // Palavra curta inteira pode colar no rótulo ao juntar os
     // fragmentos ("Recebimentoporproduto"); separa os rótulos
     // conhecidos da tela do ML.
-    return words.join(" ")
+    return words.join(" ").replace(/\u0001/g, " ")
+      .replace(/dadosdocomprador/gi, "Dados do comprador")
+      .replace(/dadosdoenvio/gi, "Dados do envio")
+      .replace(/nomecompleto/gi, "Nome completo")
+      .replace(/vendaporpublicidade/gi, "Venda por publicidade")
+      .replace(/notasfiscais/gi, "Notas fiscais")
       .replace(/recebimentoporproduto/gi, "Recebimento por produto")
       .replace(/bonificaçãonatarifadevenda/gi, "Bonificação na Tarifa de venda")
       .replace(/tarifadevenda/gi, "Tarifa de venda")
@@ -173,12 +184,19 @@ export function parseMlPrintText(raw: string): MlPrintFields {
 
   // Nº da venda: "Venda #2000..." / "Nº da venda" / # longo; senão
   // a sequência de dígitos mais longa (12+).
+  // PDF ML: o nº da venda pode vir com dígitos espaçados/quebrados
+  // em grupos ("#20000 16 378874533") e há outro # longo na linha
+  // seguinte (pacote). O primeiro # longo do documento é a venda.
+  const hashSales = [...flat.matchAll(/#\s*(\d(?:[\d.\s]*\d)?)/g)]
+    .map((m) => digits(m[1]!))
+    .filter((d) => d.length >= 12 && d.length <= 20);
   const labeledSale = firstMatch(flat, [
     /(?:n[ºo°.]?\s*(?:da\s*)?venda|venda|pedido)\s*[:#]?\s*#\s*(\d[\d.\s]{10,}\d)/i,
     /(?:n[ºo°.]?\s*(?:da\s*)?venda|venda)\s*[:#]\s*(\d[\d.\s]{10,}\d)/i,
     /#\s*(\d{12,})/,
   ]);
-  if (labeledSale) out.saleNumber = digits(labeledSale);
+  if (hashSales[0]) out.saleNumber = hashSales[0];
+  else if (labeledSale) out.saleNumber = digits(labeledSale);
   else {
     const long = flat.match(/\d{12,}/g)?.sort((a, b) => b.length - a.length)[0];
     if (long) out.saleNumber = long;
@@ -189,7 +207,7 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     if (shopee) out.saleNumber = shopee.toUpperCase();
   }
   if (/shopee/i.test(flat)) out.platform = "shopee";
-  else if (/mercado\s*livre/i.test(flat)) out.platform = "mercadolivre";
+  else if (/mercado\s*livre|tarifa\s+de\s+venda|recebimento\s+por\s+produto|venda\s+por\s+publicidade/i.test(flat)) out.platform = "mercadolivre";
 
   const date = flat.match(/(?:data\s+da\s+venda|vendido\s+em|data)\s*[:#]?\s*(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/i);
   if (date) {
@@ -206,8 +224,11 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   // documento (cabeçalho/emissão da NF-e); venda em mês maior que
   // o do documento é do ano anterior.
   if (!out.date) {
-    const months: Record<string, number> = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
-    const saleWhen = flat.match(/\b(\d{1,2})\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\.?\s+(\d{1,2}):(\d{2})\s*(?:hs|h)?\b/i);
+    const months: Record<string, number> = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12, dic: 12 };
+    // "Pagamento 1 dic 09:48" vence o horário do cabeçalho da
+    // venda ("1 dez 06:48 hs") quando os dois aparecem.
+    const saleWhen = flat.match(/pagamento\b[^#]{0,40}?\b(\d{1,2})\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez|dic)\.?\s+(\d{1,2})\s*:\s*(\d{2})\s*(?:hs|h)?\b/i)
+      ?? flat.match(/\b(\d{1,2})\s+(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez|dic)\.?\s+(\d{1,2})\s*:\s*(\d{2})\s*(?:hs|h)?\b/i);
     const docDate = flat.match(/\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b/);
     if (saleWhen && docDate) {
       const d = Number(saleWhen[1]);
@@ -223,14 +244,29 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     }
   }
 
-  // NF-e da tela do ML: "NF-e #6542/2" (número/série).
-  const nf = flat.match(/nf-?e\s*#?\s*([\d.]{3,})\s*\/\s*(\d{1,2})\b/i)
-    ?? flat.match(/nf-?e\s*#?\s*([\d.]{3,})\b/i);
+  // NF-e da tela do ML: "NF-e #6542/2" (número/série), às vezes
+  // espaçado/truncado no PDF ("N F-e # 62 /2"). A chave de acesso
+  // de 44 dígitos traz série (posições 23-25) e número (26-34):
+  // completa/corrige o rótulo truncado sem inventar.
+  const nf = flat.match(/n\s*f\s*-?\s*e\s*#?\s*([\d.]{2,})\s*\/\s*(\d{1,2})\b/i)
+    ?? flat.match(/n\s*f\s*-?\s*e\s*#?\s*([\d.]{3,})\b/i);
   if (nf) {
     const n = digits(nf[1]!).replace(/^0+(?=\d)/, "");
     if (n && n !== out.saleNumber) {
       out.invoice = n;
       if (nf[2]) out.invoiceSeries = nf[2].padStart(2, "0");
+    }
+  }
+  const chaveLabels = [...flat.matchAll(/c\s*h\s*a\s*v\s*e\s+d\s*e\s+a\s*c\s*e\s*s\s*s\s*o/gi)].map((m) => m.index ?? -1);
+  for (const chaveLabel of chaveLabels) {
+    const chave = digits(flat.slice(chaveLabel, chaveLabel + 140)).slice(0, 44);
+    if (chave.length === 44) {
+      const chaveInvoice = chave.slice(25, 34).replace(/^0+(?=\d)/, "");
+      const chaveSeries = chave.slice(22, 25).replace(/^0+(?=\d)/, "").padStart(2, "0");
+      if (!out.invoice || chaveInvoice.startsWith(out.invoice) || out.invoice.length < 4) {
+        out.invoice = chaveInvoice;
+        out.invoiceSeries = chaveSeries;
+      }
     }
   }
 
@@ -248,7 +284,12 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     /\bsku(?:\s+do\s+vendedor)?\s*[:#]?\s*([A-Za-z0-9-]{4,12})\b/i,
     /(?:c[óo]digo\s+do\s+produto|c[óo]digo\s+do\s+vendedor)\s*[:#]\s*(\d{5,7})\b/i,
   ]);
-  if (sku && sku !== out.saleNumber) {
+  // SKU espaçado/quebrado em grupos no PDF: "SKU 10 4095".
+  const spacedSku = flat.match(/\bsku\s*[:#]?\s*(\d(?:[\d\s]*\d)?)(?=\s+(?:venda|quantidade|cor|unidades?)\b|\s*$)/im);
+  const spacedSkuDigits = spacedSku ? digits(spacedSku[1]!) : "";
+  if (spacedSkuDigits.length >= 5 && spacedSkuDigits.length <= 8 && spacedSkuDigits !== out.saleNumber) {
+    out.sku = spacedSkuDigits;
+  } else if (sku && sku !== out.saleNumber) {
     out.sku = sku.replace(/-$/, "");
     // PDF do ML quebra o SKU na coluna: "SKU 12008" e o "3" sozinho
     // na linha seguinte = SKU 120083.
@@ -283,30 +324,86 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     if (m > 0 && m <= 10000) out.meters = m;
   }
 
-  // Cliente: rótulo comprador/cliente/destinatário/nome.
+  // Cliente: "Nome completo Felipe..." (sem dois-pontos no PDF do
+  // ML) ou rótulo comprador/cliente/destinatário/nome.
+  const cleanName = (s: string) => s.replace(/\s+/g, " ")
+    .replace(/([A-Za-zÀ-ÿ]*de)de(?=\s+[A-ZÀ-Þ])/g, "$1 de")
+    .replace(/([a-zà-ÿ])([A-ZÀ-Þ])/g, "$1 $2")
+    .replace(/\bDe\b(?=\s+[A-ZÀ-Þ])/g, "de")
+    .trim();
   const customer = lines
-    .map((l) => l.match(/(?:comprador|cliente|destinat[áa]rio|nome)\s*[:#]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'\-]{2,60}?)(?=\s+(?:cpf|cnpj|cep|cidade|endere[çc]o|telefone|e-?mail)\b|$)/i)?.[1])
+    .map((l) => l.match(/nome\s+completo\s*[:#]?\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'\-]{2,60}?)(?=\s+(?:cpf|cnpj|cep|cidade|endere[çc]o|telefone|e-?mail)\b|$)/i)?.[1]
+      ?? l.match(/(?:comprador|cliente|destinat[áa]rio|nome)\s*[:#]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'\-]{2,60}?)(?=\s+(?:cpf|cnpj|cep|cidade|endere[çc]o|telefone|e-?mail)\b|$)/i)?.[1])
     .find(Boolean);
-  if (customer) out.customerName = customer.replace(/\s+/g, " ").trim();
+  if (customer) out.customerName = cleanName(customer);
   if (!out.customerName) {
     // Bloco do comprador no PDF do ML (empresa): "46.648.858
     // Vinicius Valerio Do 46.648.858 Vinicius Valerio Do" — o nome
     // fica entre o prefixo do CNPJ e o "Do" repetido.
     const buyer = flat.match(/\b\d{2}\.\d{3}\.\d{3}\s+([A-ZÀ-Þ][A-Za-zÀ-ÿ]+(?:\s+[A-ZÀ-Þ][A-Za-zÀ-ÿ]+){1,4}?)\s+Do\b/);
-    if (buyer) out.customerName = buyer[1]!.replace(/\s+/g, " ").trim();
+    if (buyer) out.customerName = cleanName(buyer[1]!);
+  }
+
+  // Endereço/bairro do bloco "Dados do envio": rua + número numa
+  // linha, complemento (Apt) e "- CEP ... - Bairro, Cidade, Estado"
+  // na seguinte. O endereço do depósito (Ccabos) nunca entra.
+  const STATE_NAMES: Record<string, string> = {
+    acre: "AC", alagoas: "AL", amapa: "AP", amazonas: "AM", bahia: "BA", ceara: "CE",
+    "distrito federal": "DF", "espirito santo": "ES", goias: "GO", maranhao: "MA",
+    "mato grosso": "MT", "mato grosso do sul": "MS", "minas gerais": "MG", para: "PA",
+    paraiba: "PB", parana: "PR", pernambuco: "PE", piaui: "PI", "rio de janeiro": "RJ",
+    "rio grande do norte": "RN", "rio grande do sul": "RS", rondonia: "RO", roraima: "RR",
+    "santa catarina": "SC", "sao paulo": "SP", sergipe: "SE", tocantins: "TO",
+  };
+  const noAccent = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const shippingIndex = lines.findIndex((l) => /dados\s+do\s+envio/i.test(l));
+  const shippingLines = shippingIndex >= 0 ? lines.slice(shippingIndex, shippingIndex + 6) : [];
+  const streetLine = shippingLines.find((l) => /^(rua|avenida|av\.?|travessa|alameda|estrada|rodovia|pra[çc]a)\b.*\d+/i.test(l));
+  if (streetLine) {
+    let address = streetLine.replace(/\s+/g, " ").trim();
+    const aptLine = shippingLines.find((l) => /\b(apt|apto|apartamento|bloco|casa|fundos|sala)\b/i.test(l));
+    const apt = aptLine?.match(/\b(apt|apto|apartamento|bloco|casa|fundos|sala)\s*[:#]?\s*([A-Za-z0-9-]+)/i);
+    if (apt && !new RegExp(`\\b${apt[1]}\\s*${apt[2]}\\b`, "i").test(address)) {
+      address = `${address} ${apt[1]![0]!.toUpperCase()}${apt[1]!.slice(1).toLowerCase()} ${apt[2]}`;
+    }
+    out.address = address;
+  }
+  const shippingTail = shippingLines.join(" ").match(/cep\s*[:#]?\s*\d{5}-?\d{3}\s*[-–]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?),\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?),\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?)(?=\s+(?:quem\s+recebe|dados\s+do)\b|$)/i);
+  if (shippingTail) {
+    out.neighborhood = shippingTail[1]!.trim();
+    out.city = shippingTail[2]!.trim();
+    const uf = STATE_NAMES[noAccent(shippingTail[3]!)];
+    if (uf) out.state = uf;
+  }
+  if (!out.address) {
+    const buyerAddress = lines
+      .map((l) => l.match(/endere[çc]o\s*[:#]?\s*((?:rua|avenida|av\.?|travessa|alameda|estrada|rodovia|pra[çc]a)\b.+?)(?=\s*[-–]\s*[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?\s*[-–]\s*(?:[A-Za-zÀ-ÿ]{2,}|[A-Z]{2})\b|\s+cep\b|$)/i)?.[1])
+      .find(Boolean);
+    if (buyerAddress) out.address = buyerAddress.replace(/\s+/g, " ").trim();
+  }
+  if (!out.city || !out.state) {
+    const buyerCityState = flat.match(/endere[çc]o\b.+?[-–]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?)\s*[-–]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?)\s*[-–]\s*(?:cp|cep)\b/i);
+    if (buyerCityState) {
+      out.city ??= buyerCityState[1]!.trim();
+      const uf = STATE_NAMES[noAccent(buyerCityState[2]!)] ?? (UFS.has(buyerCityState[2]!.trim().toUpperCase()) ? buyerCityState[2]!.trim().toUpperCase() : undefined);
+      if (uf) out.state ??= uf;
+    }
   }
 
   // Cidade/UF: "Cidade - UF", "Cidade, UF" ou rótulo cidade.
-  const cityUf = flat.match(/cidade\s*[:#]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?)\s*[-/,]\s*([A-Za-z]{2})\b/i)
-    ?? flat.match(/\b([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]{2,40}?)\s*[-–]\s*([A-Z]{2})\b(?=\s*(?:,?\s*(?:cep|\d{5}-\d{3})|\s*$))/im)
-    ?? flat.match(/\b([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]{2,40}?),\s*([A-Z]{2})\s*,?\s*(?:cep\s*)?\d{5}-\d{3}\b/i);
-  if (cityUf && UFS.has(cityUf[2]!.toUpperCase())) {
-    const city = cityUf[1]!.replace(/^.*[:#]\s*/, "").trim();
-    if (city && !/mercado|envio|coleta/i.test(city)) {
-      out.city = city;
-      out.state = cityUf[2]!.toUpperCase();
+  if (!out.city || !out.state) {
+    const cityUf = flat.match(/cidade\s*[:#]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?)\s*[-/,]\s*([A-Za-z]{2})\b/i)
+      ?? flat.match(/\b([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]{2,40}?)\s*[-–]\s*([A-Z]{2})\b(?=\s*(?:,?\s*(?:cep|\d{5}-\d{3})|\s*$))/im)
+      ?? flat.match(/\b([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]{2,40}?),\s*([A-Z]{2})\s*,?\s*(?:cep\s*)?\d{5}-\d{3}\b/i);
+    if (cityUf && UFS.has(cityUf[2]!.toUpperCase())) {
+      const city = cityUf[1]!.replace(/^.*[:#]\s*/, "").trim();
+      if (city && !/mercado|envio|coleta/i.test(city)) {
+        out.city ??= city;
+        out.state ??= cityUf[2]!.toUpperCase();
+      }
     }
   }
+  if (/venda\s+por\s+publicidade|publicidade\s*[:#]?\s*sim\b/i.test(flat)) out.isAdSale = true;
   const cep = flat.match(/\bcep\s*[:#]?\s*(\d{5})-?(\d{3})\b/i) ?? flat.match(/\b(\d{5})-(\d{3})\b/);
   if (cep) out.cep = `${cep[1]}-${cep[2]}`;
   const doc = firstMatch(flat, [
@@ -382,7 +479,10 @@ export function mlPrintPreview(f: MlPrintFields): { label: string; value: string
   if (f.reverseShipping != null) rows.push({ label: "Envio reverso", value: fmtMoney(f.reverseShipping) });
   if (f.customerName) rows.push({ label: "Cliente", value: f.customerName });
   if (f.document) rows.push({ label: f.document.length === 14 ? "CNPJ" : "CPF", value: formatDocument(f.document) });
+  if (f.address) rows.push({ label: "Endereço", value: f.address });
+  if (f.neighborhood) rows.push({ label: "Bairro", value: f.neighborhood });
   if (f.city || f.state) rows.push({ label: "Cidade/UF", value: [f.city, f.state].filter(Boolean).join("/") });
   if (f.cep) rows.push({ label: "CEP", value: f.cep });
+  if (f.isAdSale) rows.push({ label: "Publicidade", value: "Sim" });
   return rows;
 }
