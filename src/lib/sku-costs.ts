@@ -9,7 +9,28 @@ import type { CostMap } from "./finance";
  * fica fora do mapa de custos, senão venda sem Custo G3 gravado
  * calcularia custo R$ 0 e sumiria do aviso "sem Custo G3".
  * Limpar preço e título apaga a linha inteira.
+ *
+ * Exceção Desova (2026-12-17): "Desova", "Desova/Cabo" e
+ * "Desova/Disjuntor" são o MESMO cadastro — SKU canônico "Desova",
+ * título "Produto de Desova Cabo/Disjuntor" e preço do metro R$ 0
+ * cadastrado de propósito (estoque velho/desova). O alias vale só
+ * para cadastro, custo e exibição: nenhuma venda é alterada (o SKU
+ * gravado na venda continua o que veio, inclusive nas blindadas
+ * 2024/2025, que seguem usando só o custo gravado).
  */
+export const DESOVA_SKU = "Desova";
+export const DESOVA_TITLE = "Produto de Desova Cabo/Disjuntor";
+const DESOVA_ALIASES = new Set(["desova", "desova/cabo", "desova/disjuntor"]);
+
+export function isDesovaSku(sku: string): boolean {
+  return DESOVA_ALIASES.has(String(sku ?? "").trim().toLowerCase());
+}
+
+/** SKU canônico do cadastro: os três nomes de desova viram "Desova". */
+export function canonicalSku(sku: string): string {
+  return isDesovaSku(sku) ? DESOVA_SKU : sku;
+}
+
 export type SkuCostRow = { sku: string; description: string; unit_cost: number };
 
 export type SkuCostDisplayRow = {
@@ -18,54 +39,91 @@ export type SkuCostDisplayRow = {
   description: string;
   /** Título como veio nas vendas — só referência, nunca gravado sozinho. */
   soldTitle: string;
-  /** Preço do metro cadastrado; null = sem preço. */
+  /** Preço do metro cadastrado; null = sem preço. Desova = 0 cadastrado. */
   unit_cost: number | null;
   /** Existe linha em sku_costs (título e/ou preço) para limpar. */
   hasSaved: boolean;
+  /** Cadastro fixo (Desova R$ 0): exibido cadastrado, sem edição. */
+  locked?: boolean;
 };
 
 export type SkuNameMap = Record<string, string>;
 
 /** Nome cadastrado do cabo por SKU (sku_costs.description) — é o
- *  nome exibido; título de print/manual nunca sobe. */
+ *  nome exibido; título de print/manual nunca sobe. Os aliases de
+ *  desova exibem sempre o título canônico, sem tocar na venda. */
 export function buildSkuNameMap(rows: SkuCostRow[]): SkuNameMap {
   const map: SkuNameMap = {};
   for (const r of rows) {
+    if (isDesovaSku(r.sku)) continue;
     const name = (r.description ?? "").trim();
     if (name) map[r.sku] = name;
   }
+  for (const alias of ["Desova", "Desova/Cabo", "Desova/Disjuntor"]) map[alias] = DESOVA_TITLE;
   return map;
 }
 
 export function buildCostMap(rows: SkuCostRow[]): CostMap {
   const map: CostMap = {};
   for (const r of rows) {
+    if (isDesovaSku(r.sku)) continue;
     const price = Number(r.unit_cost);
     if (isFinite(price) && price > 0) map[r.sku] = price;
   }
+  // Desova é R$ 0 cadastrado de propósito: entra no mapa com 0 para
+  // a venda de ano aberto sem custo gravado fechar em R$ 0 e sair
+  // do aviso "sem Custo G3" (blindadas não usam fallback).
+  for (const alias of ["Desova", "Desova/Cabo", "Desova/Disjuntor"]) map[alias] = 0;
   return map;
 }
 
 /** Junta SKUs vendidos com o cadastro salvo. O título da venda não
- *  vira título cadastrado: aparece só como referência (soldTitle). */
+ *  vira título cadastrado: aparece só como referência (soldTitle).
+ *  Desova/Cabo e Desova/Disjuntor juntam na linha única "Desova",
+ *  primeira da lista, já com título e R$ 0 cadastrados — fora da
+ *  lista de sem título/sem preço. */
 export function mergeSkuCostRows(saved: SkuCostRow[], soldTitles: Map<string, string>): SkuCostDisplayRow[] {
-  const savedBySku = new Map(saved.map((r) => [r.sku, r]));
+  const savedBySku = new Map<string, SkuCostRow>();
+  for (const r of saved) {
+    const sku = canonicalSku(r.sku);
+    if (!savedBySku.has(sku)) savedBySku.set(sku, r);
+  }
   const all = new Map<string, SkuCostDisplayRow>();
-  const add = (sku: string) => {
+  const add = (rawSku: string) => {
+    const sku = canonicalSku(rawSku);
+    if (all.has(sku)) {
+      const row = all.get(sku)!;
+      if (!row.soldTitle) row.soldTitle = soldTitles.get(rawSku) ?? "";
+      return;
+    }
+    if (sku === DESOVA_SKU) {
+      all.set(sku, {
+        sku,
+        description: DESOVA_TITLE,
+        soldTitle: soldTitles.get(rawSku) ?? "",
+        unit_cost: 0,
+        hasSaved: true,
+        locked: true,
+      });
+      return;
+    }
     const s = savedBySku.get(sku);
     const price = s ? Number(s.unit_cost) : NaN;
     all.set(sku, {
       sku,
       description: s?.description ?? "",
-      soldTitle: soldTitles.get(sku) ?? "",
+      soldTitle: soldTitles.get(rawSku) ?? "",
       unit_cost: isFinite(price) && price > 0 ? price : null,
       hasSaved: s != null,
     });
   };
   for (const sku of soldTitles.keys()) add(sku);
-  for (const r of saved) if (!all.has(r.sku)) add(r.sku);
+  for (const r of saved) add(r.sku);
   return [...all.values()].sort(
-    (a, b) => (a.unit_cost === null ? -1 : 0) - (b.unit_cost === null ? -1 : 0) || a.sku.localeCompare(b.sku),
+    (a, b) =>
+      (a.sku === DESOVA_SKU ? -1 : 0) - (b.sku === DESOVA_SKU ? -1 : 0) ||
+      (a.unit_cost === null ? -1 : 0) - (b.unit_cost === null ? -1 : 0) ||
+      a.sku.localeCompare(b.sku),
   );
 }
 
@@ -77,8 +135,13 @@ export type SkuCostWrite =
  * O que gravar ao editar título/preço de um SKU: sem título e sem
  * preço a linha some (limpar de verdade); só título grava preço 0
  * (fora do mapa); preço sem título mantém título vazio.
+ * Alias de desova grava sempre no cadastro único "Desova", com o
+ * título canônico e R$ 0 — nunca cria linha separada.
  */
 export function skuCostWrite(sku: string, description: string, unitCost: number | null): SkuCostWrite {
+  if (isDesovaSku(sku)) {
+    return { action: "upsert", row: { sku: DESOVA_SKU, description: DESOVA_TITLE, unit_cost: 0 } };
+  }
   const title = description.trim();
   const price = unitCost != null && isFinite(unitCost) && unitCost > 0 ? unitCost : null;
   if (!title && price === null) return { action: "delete", sku };

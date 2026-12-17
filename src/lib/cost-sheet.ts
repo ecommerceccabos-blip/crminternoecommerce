@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { canonicalSku, DESOVA_TITLE, isDesovaSku } from "./sku-costs";
 
 export type CostRow = { sku: string; description: string; unit_cost: number };
 
@@ -23,10 +24,14 @@ export function parseCostRows(rows: unknown[][]): { items: CostRow[]; skipped: n
   const map = new Map<string, CostRow>();
   let skipped = 0;
   for (const r of rows.slice(1)) {
-    const sku = String(r[iSku] ?? "").trim();
+    const rawSku = String(r[iSku] ?? "").trim();
     const cost = parseCostNumber(r[iCost]);
-    if (!sku || cost === null) { if (sku || r.some((c) => String(c).trim())) skipped++; continue; }
-    map.set(sku, { sku, description: iDesc >= 0 ? String(r[iDesc] ?? "").trim() : "", unit_cost: cost });
+    if (!rawSku || cost === null) { if (rawSku || r.some((c) => String(c).trim())) skipped++; continue; }
+    // Desova/Cabo e Desova/Disjuntor juntam no cadastro único Desova R$ 0.
+    const sku = canonicalSku(rawSku);
+    map.set(sku, isDesovaSku(rawSku)
+      ? { sku, description: DESOVA_TITLE, unit_cost: 0 }
+      : { sku, description: iDesc >= 0 ? String(r[iDesc] ?? "").trim() : "", unit_cost: cost });
   }
   return { items: [...map.values()], skipped };
 }

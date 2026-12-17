@@ -1,21 +1,49 @@
 import { describe, expect, it } from "vitest";
-import { buildCostMap, buildSkuNameMap, mergeSkuCostRows, skuCostWrite } from "./sku-costs";
+import { isMissingG3Cost, lineCmv, meterPriceTotal } from "./finance";
+import { buildCostMap, buildSkuNameMap, canonicalSku, DESOVA_TITLE, isDesovaSku, mergeSkuCostRows, skuCostWrite } from "./sku-costs";
 
 describe("buildCostMap", () => {
   it("preço zerado (linha só com título) fica fora do mapa", () => {
-    expect(buildCostMap([
+    const map = buildCostMap([
       { sku: "104002", description: "Cabo X", unit_cost: 0 },
       { sku: "104003", description: "", unit_cost: 1.07 },
-    ])).toEqual({ "104003": 1.07 });
+    ]);
+    expect(map["104002"]).toBeUndefined();
+    expect(map["104003"]).toBe(1.07);
+  });
+
+  it("Desova e aliases entram com R$ 0 cadastrado e fecham a conta", () => {
+    const map = buildCostMap([
+      { sku: "Desova/Cabo", description: "Desova/Cabo", unit_cost: 0 },
+      { sku: "Desova/Disjuntor", description: "", unit_cost: 0 },
+    ]);
+    expect(map).toMatchObject({ Desova: 0, "Desova/Cabo": 0, "Desova/Disjuntor": 0 });
+    const venda = { sku: "Desova/Cabo", total_meters: 100, quantity: 2 };
+    expect(meterPriceTotal(venda, map)).toBe(0);
+    expect(isMissingG3Cost({ ...venda, g3_cost: null, g3_unit_cost: null }, map)).toBe(false);
+    expect(lineCmv({ ...venda, is_cancelled: false, g3_cost: null, g3_unit_cost: null, sale_date: "2026-12-10T10:00:00-03:00" }, map)).toBe(0);
+    // Blindada continua só com o custo gravado, alias não mexe.
+    expect(lineCmv({ ...venda, is_cancelled: false, g3_cost: 50, g3_unit_cost: null, sale_date: "2025-06-10T10:00:00-03:00" }, map)).toBe(50);
   });
 });
 
 describe("buildSkuNameMap", () => {
   it("nome cadastrado por SKU; sem descrição fica fora", () => {
-    expect(buildSkuNameMap([
+    const map = buildSkuNameMap([
       { sku: "104027", description: "Cabo manga 6x22", unit_cost: 0 },
       { sku: "104095", description: "  ", unit_cost: 2.42 },
-    ])).toEqual({ "104027": "Cabo manga 6x22" });
+    ]);
+    expect(map["104027"]).toBe("Cabo manga 6x22");
+    expect(map["104095"]).toBeUndefined();
+  });
+
+  it("aliases de desova exibem o título canônico único", () => {
+    const map = buildSkuNameMap([{ sku: "Desova/Cabo", description: "outro", unit_cost: 0 }]);
+    expect(map["Desova"]).toBe(DESOVA_TITLE);
+    expect(map["Desova/Cabo"]).toBe(DESOVA_TITLE);
+    expect(map["Desova/Disjuntor"]).toBe(DESOVA_TITLE);
+    expect(canonicalSku(" desova/disjuntor ")).toBe("Desova");
+    expect(isDesovaSku("104027")).toBe(false);
   });
 });
 
@@ -41,12 +69,38 @@ describe("mergeSkuCostRows", () => {
     expect(row!.unit_cost).toBeNull();
     expect(row!.hasSaved).toBe(true);
   });
+
+  it("junta Desova, Desova/Cabo e Desova/Disjuntor numa linha só, primeira, com título e R$ 0", () => {
+    const rows = mergeSkuCostRows(
+      [
+        { sku: "Desova", description: DESOVA_TITLE, unit_cost: 0 },
+        { sku: "Desova/Cabo", description: "Desova/Cabo", unit_cost: 0 },
+        { sku: "Desova/Disjuntor", description: "Desova/Disjuntor", unit_cost: 0 },
+        { sku: "104002", description: "", unit_cost: 0 },
+      ],
+      new Map([["Desova/Cabo", ""], ["Desova/Disjuntor", ""], ["Desova", ""], ["104002", ""]]),
+    );
+    expect(rows.map((r) => r.sku)).toEqual(["Desova", "104002"]);
+    expect(rows[0]).toMatchObject({ description: DESOVA_TITLE, unit_cost: 0, hasSaved: true, locked: true });
+    expect(rows[1]!.unit_cost).toBeNull();
+  });
 });
 
 describe("skuCostWrite", () => {
   it("limpar título e preço apaga a linha", () => {
     expect(skuCostWrite("104002", "  ", null)).toEqual({ action: "delete", sku: "104002" });
     expect(skuCostWrite("104002", "", 0)).toEqual({ action: "delete", sku: "104002" });
+  });
+
+  it("alias de desova grava sempre no cadastro único Desova R$ 0", () => {
+    expect(skuCostWrite("Desova/Cabo", "qualquer", 5)).toEqual({
+      action: "upsert",
+      row: { sku: "Desova", description: DESOVA_TITLE, unit_cost: 0 },
+    });
+    expect(skuCostWrite("Desova/Disjuntor", "", null)).toEqual({
+      action: "upsert",
+      row: { sku: "Desova", description: DESOVA_TITLE, unit_cost: 0 },
+    });
   });
 
   it("só título grava preço zero; preço mantém título editado", () => {

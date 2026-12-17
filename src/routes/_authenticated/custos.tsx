@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fetchCosts } from "@/lib/data";
 import { downloadCostSheet, parseCostNumber, readCostFile } from "@/lib/cost-sheet";
-import { mergeSkuCostRows, skuCostWrite, type SkuCostDisplayRow } from "@/lib/sku-costs";
+import { canonicalSku, isDesovaSku, mergeSkuCostRows, skuCostWrite, type SkuCostDisplayRow } from "@/lib/sku-costs";
 import { errorMessage } from "@/lib/error-message";
 
 export const Route = createFileRoute("/_authenticated/custos")({
@@ -37,7 +37,7 @@ function Custos() {
   const rows = useMemo(() => {
     const all = mergeSkuCostRows(costs.data?.rows ?? [], sold.data ?? new Map());
     const f = filter.toLowerCase();
-    return all.filter((r) => !f || r.sku.toLowerCase().includes(f) || r.description.toLowerCase().includes(f) || r.soldTitle.toLowerCase().includes(f));
+    return all.filter((r) => !f || r.sku.toLowerCase().includes(f) || r.description.toLowerCase().includes(f) || r.soldTitle.toLowerCase().includes(f) || (r.sku === "Desova" && "desova/cabo desova/disjuntor".includes(f)));
   }, [costs.data, sold.data, filter]);
   const savedCount = costs.data?.rows.length ?? 0;
 
@@ -107,7 +107,7 @@ function Custos() {
           <Input placeholder="Novo SKU" value={newSku.sku} onChange={(e) => setNewSku({ ...newSku, sku: e.target.value })} className="w-32" />
           <Input placeholder="Título do cabo" value={newSku.description} onChange={(e) => setNewSku({ ...newSku, description: e.target.value })} className="w-48" />
           <Input placeholder="R$/m" value={newSku.unit_cost} onChange={(e) => setNewSku({ ...newSku, unit_cost: e.target.value })} className="w-24" />
-          <Button size="sm" onClick={async () => { const sku = newSku.sku.trim(); if (!sku) return; const price = newSku.unit_cost.trim() ? parseCostNumber(newSku.unit_cost) : null; if (newSku.unit_cost.trim() && (price === null || price <= 0)) { toast.error("Preço do metro inválido"); return; } if (await writeSku(sku, newSku.description, price, `SKU ${sku} salvo`)) setNewSku({ sku: "", description: "", unit_cost: "" }); }}>Adicionar</Button>
+          <Button size="sm" onClick={async () => { const sku = canonicalSku(newSku.sku.trim()); if (!sku) return; const price = newSku.unit_cost.trim() ? parseCostNumber(newSku.unit_cost) : null; if (newSku.unit_cost.trim() && (price === null || (price <= 0 && !isDesovaSku(sku)))) { toast.error("Preço do metro inválido"); return; } if (await writeSku(sku, newSku.description, price, `SKU ${sku} salvo`)) setNewSku({ sku: "", description: "", unit_cost: "" }); }}>Adicionar</Button>
         </div>
         <div className="overflow-x-auto rounded-md border bg-card">
           <table className="tabular w-full text-sm">
@@ -140,9 +140,9 @@ function Custos() {
 }
 
 function SkuRow({ row, onSave }: { row: SkuCostDisplayRow; onSave: (row: SkuCostDisplayRow, description: string, priceText: string) => Promise<boolean> }) {
-  const [editing, setEditing] = useState(!row.hasSaved);
+  const [editing, setEditing] = useState(!row.hasSaved && !row.locked);
   const [description, setDescription] = useState(row.description);
-  const [price, setPrice] = useState(row.unit_cost == null ? (row.description.trim().toLowerCase() === "desova" ? "0" : "") : String(row.unit_cost));
+  const [price, setPrice] = useState(row.unit_cost == null ? "" : String(row.unit_cost));
   const [saving, setSaving] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
   return (
@@ -160,10 +160,14 @@ function SkuRow({ row, onSave }: { row: SkuCostDisplayRow; onSave: (row: SkuCost
           onChange={(e) => setPrice(e.target.value)} />
       </td>
       <td className="py-1 pr-2">
-        <div className="flex gap-1">
-          <Button size="sm" className="h-8" disabled={!editing || saving} onClick={async () => { setSaving(true); try { if (await onSave(row, description, price)) setEditing(false); } finally { setSaving(false); } }}>{saving ? "..." : "OK"}</Button>
-          <Button size="sm" variant="outline" className="h-8" disabled={saving} onClick={() => { setEditing(true); requestAnimationFrame(() => titleRef.current?.focus()); }}>Editar</Button>
-        </div>
+        {row.locked ? (
+          <span className="text-xs text-muted-foreground">Cadastrado</span>
+        ) : (
+          <div className="flex gap-1">
+            <Button size="sm" className="h-8" disabled={!editing || saving} onClick={async () => { setSaving(true); try { if (await onSave(row, description, price)) setEditing(false); } finally { setSaving(false); } }}>{saving ? "..." : "OK"}</Button>
+            <Button size="sm" variant="outline" className="h-8" disabled={saving} onClick={() => { setEditing(true); requestAnimationFrame(() => titleRef.current?.focus()); }}>Editar</Button>
+          </div>
+        )}
       </td>
     </tr>
   );
