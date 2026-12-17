@@ -545,8 +545,8 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   // ficam só os Dados identificados da leitura para conferir.
   // Resumo financeiro simplificado, só dois blocos:
   // TOTAL LÍQUIDO = Bruto + Bônus - Taxas - Frete - Cupom
-  // (- Estorno e - Frete reverso só quando têm valor: algumas
-  // devoluções têm, não é regra);
+  // - Estorno (linha sempre visível, devolução total/parcial)
+  // e - Frete reverso só quando têm valor;
   // SOBRA = Total líquido - Custo total G3 (sem Taxa de
   // publicidade: publicidade só nos Dados identificados).
   // Outras taxas/total do documento lidos do arquivo continuam
@@ -759,7 +759,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                       <div className="flex justify-between"><dt>Taxas (−)</dt><dd>- {fmtBRL(summary.platformFees)}</dd></div>
                       <div className="flex justify-between"><dt>Frete (−)</dt><dd>- {fmtBRL(summary.shippingFees)}</dd></div>
                       <div className="flex justify-between"><dt>Cupom/desconto (−)</dt><dd>- {fmtBRL(summary.coupon)}</dd></div>
-                      {summary.refunds > 0 && <div className="flex justify-between"><dt>Estorno (−)</dt><dd>- {fmtBRL(summary.refunds)}</dd></div>}
+                      <div className="flex justify-between"><dt>Estorno (−)</dt><dd>- {fmtBRL(summary.refunds)}</dd></div>
                       {summary.reverseShipping > 0 && <div className="flex justify-between"><dt>Frete reverso (−)</dt><dd>- {fmtBRL(summary.reverseShipping)}</dd></div>}
                       <div className="flex justify-between border-t pt-1"><dt className="font-medium">TOTAL LÍQUIDO</dt><dd><strong>{fmtBRL(summary.netTotal)}</strong></dd></div>
                     </dl>

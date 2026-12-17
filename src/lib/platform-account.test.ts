@@ -48,7 +48,7 @@ describe("saleFinancialSummary (resumo simplificado, dois blocos)", () => {
     expect(s.remainder).toBe(30.27);
   });
 
-  it("sem estorno/frete reverso o líquido não muda (não é regra)", () => {
+  it("estorno zerado continua no resumo (linha sempre visível) e não muda o líquido", () => {
     const s = saleFinancialSummary({
       gross: 171, platformFees: 23.08, shippingFees: 20.45,
       refunds: 0, reverseShipping: null, packageCosts: [28.3],

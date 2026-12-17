@@ -248,7 +248,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
   ];
   // Resumo financeiro simplificado, só dois blocos (só dentro do
   // pedido): TOTAL LÍQUIDO = Bruto + Bônus - Taxas - Frete - Cupom
-  // (- Estorno e - Frete reverso só quando têm valor);
+  // - Estorno (linha sempre visível, devolução total/parcial)
+  // e - Frete reverso só quando têm valor;
   // SOBRA = Total líquido - Custo total G3, sem Taxa de
   // publicidade (publicidade é detalhe, não deduz da sobra).
   // Cancelada limpa não mostra o resumo (resultado R$ 0 pela regra da cancelada).
@@ -855,7 +856,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
                   <div className="flex justify-between"><dt>Taxas (−)</dt><dd>- {fmtBRL(summary.platformFees)}</dd></div>
                   <div className="flex justify-between"><dt>Frete (−)</dt><dd>- {fmtBRL(summary.shippingFees)}</dd></div>
                   <div className="flex justify-between"><dt>Cupom/desconto (−)</dt><dd>- {fmtBRL(summary.coupon)}</dd></div>
-                  {summary.refunds > 0 && <div className="flex justify-between"><dt>Estorno (−)</dt><dd>- {fmtBRL(summary.refunds)}</dd></div>}
+                  <div className="flex justify-between"><dt>Estorno (−)</dt><dd>- {fmtBRL(summary.refunds)}</dd></div>
                   {summary.reverseShipping > 0 && <div className="flex justify-between"><dt>Frete reverso (−)</dt><dd>- {fmtBRL(summary.reverseShipping)}</dd></div>}
                   <div className="flex justify-between border-t pt-1"><dt className="font-medium">TOTAL LÍQUIDO</dt><dd><strong>{fmtBRL(summary.netTotal)}</strong></dd></div>
                 </dl>

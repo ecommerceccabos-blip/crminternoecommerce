@@ -1,7 +1,7 @@
 /** Resumo financeiro simplificado do pedido — somente dois blocos:
  *  1) TOTAL LÍQUIDO DA VENDA = Bruto + Bônus - Taxas - Frete - Cupom
- *     (- Estorno e - Frete reverso só quando têm valor: algumas
- *     devoluções têm, não é regra).
+ *     - Estorno (linha sempre visível no bloco 1, mesmo zerada:
+ *     devolução total ou parcial) - Frete reverso só quando tem valor.
  *  2) SOBRA DA VENDA = Total líquido - Custo total G3 (o que sobra
  *  da plataforma menos o G3; negativa = prejuízo, em vermelho).
  *  Publicidade NÃO entra neste resumo nem deduz da sobra — fica só
@@ -14,7 +14,7 @@ export type SaleFinancialSummaryInput = {
   platformFees?: number | null;
   shippingFees?: number | null;
   coupon?: number | null;
-  /** Estorno: só entra no resumo quando tem valor. */
+  /** Estorno: linha sempre visível no bloco 1 (devolução total/parcial). */
   refunds?: number | null;
   /** Frete reverso (devoluções): só entra quando tem valor. */
   reverseShipping?: number | null;
