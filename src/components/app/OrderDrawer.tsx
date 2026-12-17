@@ -249,10 +249,9 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
   // Resumo financeiro simplificado, só dois blocos (só dentro do
   // pedido): TOTAL LÍQUIDO = Bruto + Bônus - Taxas - Frete - Cupom
   // (- Estorno e - Frete reverso só quando têm valor);
-  // SOBRA = Total líquido - Custo total G3. Publicidade deduz 10%
-  // do bruto em linha separada dentro da sobra — dashboard/DRE
-  // 2026+ usa o total da aba ADS, sem misturar. Cancelada limpa
-  // não mostra o resumo (resultado R$ 0 pela regra da cancelada).
+  // SOBRA = Total líquido - Custo total G3, sem Taxa de
+  // publicidade (publicidade é detalhe, não deduz da sobra).
+  // Cancelada limpa não mostra o resumo (resultado R$ 0 pela regra da cancelada).
   const summary = saleFinancialSummary({
     gross: sum((o) => Number(o.gross)),
     bonuses: sum((o) => lineBonuses(o)),
@@ -262,7 +261,6 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
     refunds: sum((o) => lineRefunds(o)),
     reverseShipping: sum((o) => isCleanCancelled(o) ? 0 : Number(o.reverse_shipping ?? 0)),
     packageCosts: effective.map((o) => lineCmv(o, costs)),
-    isAdSale: Boolean(order.is_ad_sale) && !sale.cancelled,
   });
   // METRO G3 × LANCE × quantidade = Custo G3 do pacote,
   // recalculando ao digitar: mexer no metro, no LANCE ou na
@@ -866,11 +864,9 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
                 <p className="font-medium">2. SOBRA DA VENDA</p>
                 <dl className="mt-2 space-y-1">
                   <div className="flex justify-between"><dt>Total líquido da venda</dt><dd>{fmtBRL(summary.netTotal)}</dd></div>
-                  {summary.adFee > 0 && <div className="flex justify-between"><dt>Taxa de publicidade (10%) (−)</dt><dd>- {fmtBRL(summary.adFee)}</dd></div>}
                   <div className="flex justify-between"><dt>Custo total G3 (−)</dt><dd>- {fmtBRL(summary.g3Total)}</dd></div>
                   <div className="flex justify-between border-t pt-1"><dt className="font-medium">SOBRA DA VENDA</dt><dd><strong className={summary.remainder < 0 ? "text-destructive" : summary.remainder > 0 ? "text-green-700" : ""}>{fmtBRL(summary.remainder)}{summary.remainder < 0 ? " (prejuízo)" : ""}</strong></dd></div>
                 </dl>
-                {summary.adFee > 0 && <p className="mt-1 text-xs text-muted-foreground">Taxa de publicidade de 10% só aqui dentro do pedido; no dashboard vale o total lançado na aba ADS.</p>}
               </div>
             </>
           )}

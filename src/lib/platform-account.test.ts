@@ -9,7 +9,7 @@ describe("saleFinancialSummary (resumo simplificado, dois blocos)", () => {
     })).toEqual({
       gross: 171, bonuses: 0, platformFees: 23.08, shippingFees: 20.45, coupon: 0,
       refunds: 0, reverseShipping: 0,
-      netTotal: 127.47, adFee: 0, g3Total: 28.3, missingPackages: 0, remainder: 99.17,
+      netTotal: 127.47, g3Total: 28.3, missingPackages: 0, remainder: 99.17,
     });
   });
 
@@ -23,14 +23,14 @@ describe("saleFinancialSummary (resumo simplificado, dois blocos)", () => {
     expect(s.remainder).toBe(183.4);
   });
 
-  it("publicidade: Taxa de publicidade 10% do bruto separada entra só na sobra", () => {
+  it("sobra = total da plataforma - G3, sem Taxa de publicidade (127,47 - 28,30 = 99,17)", () => {
     const s = saleFinancialSummary({
       gross: 171, platformFees: 23.08, shippingFees: 20.45,
-      packageCosts: [28.3], isAdSale: true,
+      packageCosts: [28.3],
     });
     expect(s.netTotal).toBe(127.47);
-    expect(s.adFee).toBe(17.1);
-    expect(s.remainder).toBe(82.07);
+    expect(s).not.toHaveProperty("adFee");
+    expect(s.remainder).toBe(99.17);
   });
 
   it("custo maior que o líquido = sobra negativa (prejuízo)", () => {

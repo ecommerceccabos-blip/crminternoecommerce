@@ -2,12 +2,11 @@
  *  1) TOTAL LÍQUIDO DA VENDA = Bruto + Bônus - Taxas - Frete - Cupom
  *     (- Estorno e - Frete reverso só quando têm valor: algumas
  *     devoluções têm, não é regra).
- *  2) SOBRA DA VENDA = Total líquido - Custo total G3.
- *  Venda com publicidade deduz ainda a Taxa de publicidade (10% do
- *  bruto), em linha separada dentro da sobra e só aqui dentro do
- *  pedido: dashboard/DRE 2026+ usa o total lançado na aba ADS, sem
- *  misturar nem contar duas vezes. Outras taxas e total do
- *  documento não entram neste resumo. */
+ *  2) SOBRA DA VENDA = Total líquido - Custo total G3 (o que sobra
+ *  da plataforma menos o G3; negativa = prejuízo, em vermelho).
+ *  Publicidade NÃO entra neste resumo nem deduz da sobra — fica só
+ *  nos Dados identificados da leitura, como detalhe. Outras taxas
+ *  e total do documento também não entram neste resumo. */
 
 export type SaleFinancialSummaryInput = {
   gross?: number | null;
@@ -20,7 +19,6 @@ export type SaleFinancialSummaryInput = {
   /** Frete reverso (devoluções): só entra quando tem valor. */
   reverseShipping?: number | null;
   packageCosts: (number | null | undefined)[];
-  isAdSale?: boolean;
 };
 
 export type SaleFinancialSummary = {
@@ -33,13 +31,11 @@ export type SaleFinancialSummary = {
   reverseShipping: number;
   /** Bruto + Bônus - Taxas - Frete - Cupom (- Estorno - Frete reverso). */
   netTotal: number;
-  /** 10% do bruto, só venda com publicidade e só dentro do pedido. */
-  adFee: number;
   /** Soma do Custo G3 de todos os pacotes. */
   g3Total: number;
   /** Pacotes sem Custo G3 conhecido (sobra ainda incompleta). */
   missingPackages: number;
-  /** Total líquido - Taxa de publicidade - Custo total G3. */
+  /** Total líquido - Custo total G3. */
   remainder: number;
 };
 
@@ -55,12 +51,11 @@ export function saleFinancialSummary(input: SaleFinancialSummaryInput): SaleFina
   const refunds = value(input.refunds);
   const reverseShipping = value(input.reverseShipping);
   const netTotal = cents(gross + bonuses - platformFees - shippingFees - coupon - refunds - reverseShipping);
-  const adFee = input.isAdSale ? cents(Math.max(0, gross) * 0.1) : 0;
   const known = input.packageCosts.filter((c): c is number => c != null && Number.isFinite(c));
   const g3Total = cents(known.reduce((sum, c) => sum + c, 0));
   return {
-    gross, bonuses, platformFees, shippingFees, coupon, refunds, reverseShipping, netTotal, adFee, g3Total,
+    gross, bonuses, platformFees, shippingFees, coupon, refunds, reverseShipping, netTotal, g3Total,
     missingPackages: input.packageCosts.length - known.length,
-    remainder: cents(netTotal - adFee - g3Total),
+    remainder: cents(netTotal - g3Total),
   };
 }

@@ -132,10 +132,9 @@ const initialForm = () => ({
   // Total do documento lido do arquivo: fica guardado na leitura,
   // fora da tela e fora do resumo financeiro simplificado.
   documentTotal: "",
-  // Publicidade lida no arquivo: só para a Taxa de publicidade
-  // (10% do bruto) dentro da sobra do pedido; não grava is_ad_sale
-  // (planilha completa; dashboard usa total da aba ADS).
-  isAdSale: false,
+  // Publicidade lida no arquivo fica só nos Dados identificados
+  // da prévia (detalhe, não contabiliza): não entra no resumo/
+  // sobra e não grava is_ad_sale (planilha completa depois).
 });
 
 /** Campos de CADA pacote: SKU, quantidade, LANCE e Custo G3.
@@ -275,7 +274,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           ...(moneyStr(fields.otherFees) ? { otherFees: moneyStr(fields.otherFees)! } : {}),
           ...(moneyStr(fields.reverseShipping) ? { reverseShipping: moneyStr(fields.reverseShipping)! } : {}),
           ...(moneyStr(fields.totalToReceive) ? { documentTotal: moneyStr(fields.totalToReceive)! } : {}),
-          ...(fields.isAdSale ? { isAdSale: true } : {}),
         }));
         setPkgFields((prev) => prev.map((p, j) => (j === 0
           ? withG3Suggestion(p, {
@@ -549,8 +547,8 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   // TOTAL LÍQUIDO = Bruto + Bônus - Taxas - Frete - Cupom
   // (- Estorno e - Frete reverso só quando têm valor: algumas
   // devoluções têm, não é regra);
-  // SOBRA = Total líquido - Custo total G3 (publicidade deduz
-  // 10% do bruto em linha separada, só dentro do pedido).
+  // SOBRA = Total líquido - Custo total G3 (sem Taxa de
+  // publicidade: publicidade só nos Dados identificados).
   // Outras taxas/total do documento lidos do arquivo continuam
   // gravando, mas fora da tela e do resumo.
   const accountMoney = {
@@ -572,7 +570,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       ? suggestedManualG3(p.sku, meters, costs, qty)
       : null;
   });
-  const summary = saleFinancialSummary({ ...accountMoney, packageCosts, isAdSale: form.isAdSale });
+  const summary = saleFinancialSummary({ ...accountMoney, packageCosts });
 
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
@@ -770,14 +768,12 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                     <p className="font-medium">2. SOBRA DA VENDA</p>
                     <dl className="mt-2 space-y-1">
                       <div className="flex justify-between"><dt>Total líquido da venda</dt><dd>{fmtBRL(summary.netTotal)}</dd></div>
-                      {form.isAdSale && <div className="flex justify-between"><dt>Taxa de publicidade (10%) (−)</dt><dd>- {fmtBRL(summary.adFee)}</dd></div>}
                       <div className="flex justify-between"><dt>Custo total G3 (−){pkgCount > 1 ? ` (${packageCosts.map((c, i) => `Pacote ${i + 1}: ${c != null ? fmtBRL(c) : "sem custo"}`).join(" + ")})` : ""}</dt><dd>- {fmtBRL(summary.g3Total)}</dd></div>
                       <div className="flex justify-between border-t pt-1"><dt className="font-medium">SOBRA DA VENDA</dt><dd><strong className={summary.remainder < 0 ? "text-destructive" : summary.remainder > 0 ? "text-green-700" : ""}>{fmtBRL(summary.remainder)}{summary.remainder < 0 ? " (prejuízo)" : ""}</strong></dd></div>
                     </dl>
                     {summary.missingPackages > 0 && (
                       <p className="mt-1 font-medium text-destructive">⚠ {summary.missingPackages} pacote(s) sem Custo G3 — a sobra acima ainda não desconta esse custo.</p>
                     )}
-                    {form.isAdSale && <p className="mt-1 text-xs text-muted-foreground">Taxa de publicidade de 10% só aqui dentro do pedido; no dashboard vale o total lançado na aba ADS.</p>}
                   </div>
                 </>
               )}
