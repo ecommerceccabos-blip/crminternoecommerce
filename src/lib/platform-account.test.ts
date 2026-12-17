@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { saleFinancialSummary } from "./platform-account";
 
-describe("saleFinancialSummary (resumo simplificado, dois blocos)", () => {
+describe("saleFinancialSummary (total da plataforma e sobra)", () => {
   it("total líquido = bruto + bônus - taxas - frete - cupom; sobra = líquido - G3", () => {
     expect(saleFinancialSummary({
       gross: 171, bonuses: 0, platformFees: 23.08, shippingFees: 20.45, coupon: 0,
@@ -48,13 +48,21 @@ describe("saleFinancialSummary (resumo simplificado, dois blocos)", () => {
     expect(s.remainder).toBe(30.27);
   });
 
-  it("estorno zerado continua no resumo (linha sempre visível) e não muda o líquido", () => {
+  it("estorno zerado não muda o total da plataforma", () => {
     const s = saleFinancialSummary({
       gross: 171, platformFees: 23.08, shippingFees: 20.45,
       refunds: 0, reverseShipping: null, packageCosts: [28.3],
     });
     expect(s.netTotal).toBe(127.47);
     expect(s.remainder).toBe(99.17);
+  });
+
+  it("total a receber da plataforma do print: 246,78 - 40,72 - 40,85 = 165,21", () => {
+    const s = saleFinancialSummary({
+      gross: 246.78, platformFees: 40.72, shippingFees: 40.85, coupon: 0,
+      bonuses: 0, refunds: 0, reverseShipping: 0, packageCosts: [0],
+    });
+    expect(s.netTotal).toBe(165.21);
   });
 
   it("pacote sem custo conta como faltante, sem inventar zero", () => {

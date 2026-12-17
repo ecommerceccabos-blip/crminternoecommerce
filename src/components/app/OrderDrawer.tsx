@@ -33,11 +33,11 @@ const MONEY_FIELDS = [
 type MoneyKey = (typeof MONEY_FIELDS)[number]["key"];
 /** Campos monetários que aparecem na tela (resumo simplificado):
  *  bruto, taxas, frete, cupom, bônus, estorno e frete reverso
- *  (algumas devoluções têm frete reverso, não é regra — no resumo
- *  os dois só aparecem/descontam quando têm valor). Outras taxas
+ *  por último, para a caixa Total a receber da plataforma ficar
+ *  ao lado dele. Outras taxas
  *  continua no estado e grava como está, fora da tela/resumo. */
-const VISIBLE_MONEY_FIELDS = MONEY_FIELDS.filter((f) =>
-  ["gross", "platformFees", "shippingFees", "discounts", "bonuses", "refunds", "reverseShipping"].includes(f.key));
+const VISIBLE_MONEY_FIELDS = ["gross", "platformFees", "shippingFees", "discounts", "bonuses", "refunds", "reverseShipping"]
+  .map((key) => MONEY_FIELDS.find((f) => f.key === key)!);
 
 /** Edição de um pacote: tudo como texto do input, convertido ao salvar.
  *  meter = METRO G3 (R$/m); g3 = Custo G3 total. Os dois se recalculam:
@@ -246,11 +246,10 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
     ["Custo G3 total (soma dos pacotes)", -sum((o) => lineCmv(o, costs))],
     ["Lucro da venda", sum((o) => lineProfit(o, costs)), "b"],
   ];
-  // Resumo financeiro simplificado, só dois blocos (só dentro do
-  // pedido): TOTAL LÍQUIDO = Bruto + Bônus - Taxas - Frete - Cupom
-  // - Estorno (linha sempre visível, devolução total/parcial)
-  // e - Frete reverso só quando têm valor;
-  // SOBRA = Total líquido - Custo total G3, sem Taxa de
+  // Total a receber da plataforma = Bruto + Bônus - Taxas - Frete
+  // - Cupom - Estorno - Frete reverso, numa caixa ao lado do campo
+  // Frete reverso (sem repetir a soma das taxas em bloco abaixo);
+  // SOBRA = Total da plataforma - Custo total G3, sem Taxa de
   // publicidade (publicidade é detalhe, não deduz da sobra).
   // Cancelada limpa não mostra o resumo (resultado R$ 0 pela regra da cancelada).
   const summary = saleFinancialSummary({
@@ -718,6 +717,12 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
                   <Input inputMode="decimal" disabled={locked} value={general[f.key]} onChange={(ev) => { if (f.key === "gross") setGrossEdited(true); setGeneral((prev) => ({ ...prev, [f.key]: ev.target.value })); }} placeholder="0,00" className={`h-8 ${fieldClass}`} />
                 </div>
               ))}
+              {(order.channel === "mercadolivre" || order.channel === "manual") && !sale.cancelled && (
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-muted-foreground">Total a receber da plataforma</label>
+                  <div className="flex h-8 items-center rounded-md border bg-muted/40 px-3 text-sm font-semibold tabular-nums">{fmtBRL(summary.netTotal)}</div>
+                </div>
+              )}
             </div>
             {grossPerPackage && (
               <p className="text-xs font-medium">
@@ -848,23 +853,10 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
           </table>
           {(order.channel === "mercadolivre" || order.channel === "manual") && !sale.cancelled && (
             <>
-              <div className="rounded-md border p-3">
-                <p className="font-medium">1. TOTAL LÍQUIDO DA VENDA</p>
-                <dl className="mt-2 space-y-1">
-                  <div className="flex justify-between"><dt>Bruto (+)</dt><dd>{fmtBRL(summary.gross)}</dd></div>
-                  <div className="flex justify-between"><dt>Bônus (+)</dt><dd>{fmtBRL(summary.bonuses)}</dd></div>
-                  <div className="flex justify-between"><dt>Taxas (−)</dt><dd>- {fmtBRL(summary.platformFees)}</dd></div>
-                  <div className="flex justify-between"><dt>Frete (−)</dt><dd>- {fmtBRL(summary.shippingFees)}</dd></div>
-                  <div className="flex justify-between"><dt>Cupom/desconto (−)</dt><dd>- {fmtBRL(summary.coupon)}</dd></div>
-                  <div className="flex justify-between"><dt>Estorno (−)</dt><dd>- {fmtBRL(summary.refunds)}</dd></div>
-                  {summary.reverseShipping > 0 && <div className="flex justify-between"><dt>Frete reverso (−)</dt><dd>- {fmtBRL(summary.reverseShipping)}</dd></div>}
-                  <div className="flex justify-between border-t pt-1"><dt className="font-medium">TOTAL LÍQUIDO</dt><dd><strong>{fmtBRL(summary.netTotal)}</strong></dd></div>
-                </dl>
-              </div>
               <div className={`rounded-md border p-3 ${summary.remainder < 0 ? "border-destructive bg-destructive/5" : summary.remainder > 0 ? "border-green-600 bg-green-600/5" : ""}`}>
-                <p className="font-medium">2. SOBRA DA VENDA</p>
+                <p className="font-medium">SOBRA DA VENDA</p>
                 <dl className="mt-2 space-y-1">
-                  <div className="flex justify-between"><dt>Total líquido da venda</dt><dd>{fmtBRL(summary.netTotal)}</dd></div>
+                  <div className="flex justify-between"><dt>Total a receber da plataforma</dt><dd>{fmtBRL(summary.netTotal)}</dd></div>
                   <div className="flex justify-between"><dt>Custo total G3 (−)</dt><dd>- {fmtBRL(summary.g3Total)}</dd></div>
                   <div className="flex justify-between border-t pt-1"><dt className="font-medium">SOBRA DA VENDA</dt><dd><strong className={summary.remainder < 0 ? "text-destructive" : summary.remainder > 0 ? "text-green-700" : ""}>{fmtBRL(summary.remainder)}{summary.remainder < 0 ? " (prejuízo)" : ""}</strong></dd></div>
                 </dl>

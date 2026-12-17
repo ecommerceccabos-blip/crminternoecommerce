@@ -1,9 +1,9 @@
-/** Resumo financeiro simplificado do pedido — somente dois blocos:
- *  1) TOTAL LÍQUIDO DA VENDA = Bruto + Bônus - Taxas - Frete - Cupom
- *     - Estorno (linha sempre visível no bloco 1, mesmo zerada:
- *     devolução total ou parcial) - Frete reverso só quando tem valor.
- *  2) SOBRA DA VENDA = Total líquido - Custo total G3 (o que sobra
- *  da plataforma menos o G3; negativa = prejuízo, em vermelho).
+/** Conta do pedido sem repetir a soma das taxas em bloco abaixo:
+ *  Total a receber da plataforma = Bruto + Bônus - Taxas - Frete
+ *  - Cupom - Estorno (devolução total ou parcial) - Frete reverso,
+ *  mostrado numa caixa ao lado do campo Frete reverso.
+ *  SOBRA DA VENDA = Total da plataforma - Custo total G3 (o que
+ *  sobra da plataforma menos o G3; negativa = prejuízo, vermelho).
  *  Publicidade NÃO entra neste resumo nem deduz da sobra — fica só
  *  nos Dados identificados da leitura, como detalhe. Outras taxas
  *  e total do documento também não entram neste resumo. */
@@ -14,9 +14,9 @@ export type SaleFinancialSummaryInput = {
   platformFees?: number | null;
   shippingFees?: number | null;
   coupon?: number | null;
-  /** Estorno: linha sempre visível no bloco 1 (devolução total/parcial). */
+  /** Estorno (devolução total/parcial): desconta do total da plataforma. */
   refunds?: number | null;
-  /** Frete reverso (devoluções): só entra quando tem valor. */
+  /** Frete reverso (devoluções): desconta do total da plataforma. */
   reverseShipping?: number | null;
   packageCosts: (number | null | undefined)[];
 };
@@ -35,7 +35,7 @@ export type SaleFinancialSummary = {
   g3Total: number;
   /** Pacotes sem Custo G3 conhecido (sobra ainda incompleta). */
   missingPackages: number;
-  /** Total líquido - Custo total G3. */
+  /** Total da plataforma - Custo total G3. */
   remainder: number;
 };
 

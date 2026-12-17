@@ -543,11 +543,10 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
 
   // Sem bloco de conferência/faltantes na tela (pedido dele):
   // ficam só os Dados identificados da leitura para conferir.
-  // Resumo financeiro simplificado, só dois blocos:
-  // TOTAL LÍQUIDO = Bruto + Bônus - Taxas - Frete - Cupom
-  // - Estorno (linha sempre visível, devolução total/parcial)
-  // e - Frete reverso só quando têm valor;
-  // SOBRA = Total líquido - Custo total G3 (sem Taxa de
+  // Total a receber da plataforma = Bruto + Bônus - Taxas - Frete
+  // - Cupom - Estorno - Frete reverso, numa caixa ao lado do campo
+  // Frete reverso (sem repetir a soma das taxas em bloco abaixo);
+  // SOBRA = Total da plataforma - Custo total G3 (sem Taxa de
   // publicidade: publicidade só nos Dados identificados).
   // Outras taxas/total do documento lidos do arquivo continuam
   // gravando, mas fora da tela e do resumo.
@@ -746,28 +745,21 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                     <Input inputMode="decimal" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} placeholder="0,00" />
                   </div>
                 ))}
+                <div className="space-y-1">
+                  <label className="font-medium">Total a receber da plataforma</label>
+                  <div className="flex h-10 items-center rounded-md border bg-muted/40 px-3 font-semibold tabular-nums">
+                    {accountInvalid ? "—" : fmtBRL(summary.netTotal)}
+                  </div>
+                </div>
               </div>
               {accountInvalid ? (
                 <p className="text-destructive">Confira os valores: algum está inválido ou negativo.</p>
               ) : (
                 <>
-                  <div className="rounded-md border p-3">
-                    <p className="font-medium">1. TOTAL LÍQUIDO DA VENDA</p>
-                    <dl className="mt-2 space-y-1">
-                      <div className="flex justify-between"><dt>Bruto (+)</dt><dd>{fmtBRL(summary.gross)}</dd></div>
-                      <div className="flex justify-between"><dt>Bônus (+)</dt><dd>{fmtBRL(summary.bonuses)}</dd></div>
-                      <div className="flex justify-between"><dt>Taxas (−)</dt><dd>- {fmtBRL(summary.platformFees)}</dd></div>
-                      <div className="flex justify-between"><dt>Frete (−)</dt><dd>- {fmtBRL(summary.shippingFees)}</dd></div>
-                      <div className="flex justify-between"><dt>Cupom/desconto (−)</dt><dd>- {fmtBRL(summary.coupon)}</dd></div>
-                      <div className="flex justify-between"><dt>Estorno (−)</dt><dd>- {fmtBRL(summary.refunds)}</dd></div>
-                      {summary.reverseShipping > 0 && <div className="flex justify-between"><dt>Frete reverso (−)</dt><dd>- {fmtBRL(summary.reverseShipping)}</dd></div>}
-                      <div className="flex justify-between border-t pt-1"><dt className="font-medium">TOTAL LÍQUIDO</dt><dd><strong>{fmtBRL(summary.netTotal)}</strong></dd></div>
-                    </dl>
-                  </div>
                   <div className={`rounded-md border p-3 ${summary.remainder < 0 ? "border-destructive bg-destructive/5" : summary.remainder > 0 ? "border-green-600 bg-green-600/5" : ""}`}>
-                    <p className="font-medium">2. SOBRA DA VENDA</p>
+                    <p className="font-medium">SOBRA DA VENDA</p>
                     <dl className="mt-2 space-y-1">
-                      <div className="flex justify-between"><dt>Total líquido da venda</dt><dd>{fmtBRL(summary.netTotal)}</dd></div>
+                      <div className="flex justify-between"><dt>Total a receber da plataforma</dt><dd>{fmtBRL(summary.netTotal)}</dd></div>
                       <div className="flex justify-between"><dt>Custo total G3 (−){pkgCount > 1 ? ` (${packageCosts.map((c, i) => `Pacote ${i + 1}: ${c != null ? fmtBRL(c) : "sem custo"}`).join(" + ")})` : ""}</dt><dd>- {fmtBRL(summary.g3Total)}</dd></div>
                       <div className="flex justify-between border-t pt-1"><dt className="font-medium">SOBRA DA VENDA</dt><dd><strong className={summary.remainder < 0 ? "text-destructive" : summary.remainder > 0 ? "text-green-700" : ""}>{fmtBRL(summary.remainder)}{summary.remainder < 0 ? " (prejuízo)" : ""}</strong></dd></div>
                     </dl>
