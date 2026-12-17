@@ -133,7 +133,9 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       meters: 30,
       docType: "CNPJ",
       gross: 328.8,
-      platformFees: 36.12,
+      // Tarifa cheia do detalhe (36,12 líquida + 8,27 de
+      // bonificação), bônus separado — sem dobrar na conta.
+      platformFees: 44.39,
       bonuses: 8.27,
       shippingFees: 27.05,
       invoice: "6542",
@@ -222,6 +224,39 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
         shippingFees: 32.45,
       });
     }
+  });
+
+  it("bonificação na tarifa entra separada: taxas 42,32 e bônus 19,68", () => {
+    for (const text of [
+      [
+        "Mercado Livre Detalhe da venda",
+        "Recebimento por produto R$ 313,49",
+        "Desconto oferecido por cupom - R$ 16,50",
+        "Tarifa de venda - R$ 22,64",
+        "Anúncio Premium (13,50%) - R$ 42,32",
+        "Bonificação na Tarifa de venda (13,50%) R$ 19,68",
+        "Custo de envio - R$ 40,85",
+      ].join("\n"),
+      // Rótulo quebrado entre linhas / colado, como o PDF entrega.
+      "Tarifa de venda -R$ 22,64\nAnúncio Premium (13,50%) -R$ 42,32\nBonificação na Tarifa de\nvenda (13,50%) R$ 19,68\nCusto de envio -R$ 40,85",
+      "Tarifadevenda -R$ 22,64 AnúncioPremium (13,50%) -R$ 42,32 BonificaçãonaTarifadevenda (13,50%) R$ 19,68 Custodeenvio -R$ 40,85",
+      // Sem a linha do anúncio, a tarifa cheia sai da líquida + bônus.
+      "Tarifa de venda -R$ 22,64\nBonificação na Tarifa de venda (13,50%) R$ 19,68\nCusto de envio -R$ 40,85",
+    ]) {
+      const f = parseMlPrintText(text);
+      expect(f).toMatchObject({ platformFees: 42.32, bonuses: 19.68, shippingFees: 40.85 });
+    }
+    // Conta dele fecha: 329,99 - 42,32 + 19,68 - 40,85 - 16,50.
+    const f = parseMlPrintText([
+      "Recebimento por produto R$ 313,49",
+      "Desconto oferecido por cupom - R$ 16,50",
+      "Tarifa de venda - R$ 22,64",
+      "Anúncio Premium (13,50%) - R$ 42,32",
+      "Bonificação na Tarifa de venda (13,50%) R$ 19,68",
+      "Custo de envio - R$ 40,85",
+    ].join("\n"));
+    expect(f.gross).toBe(329.99);
+    expect(f.gross! - f.platformFees! + f.bonuses! - f.shippingFees! - f.coupon!).toBeCloseTo(250, 2);
   });
 
   it("Pedido G3 das Observações da 2ª página mesmo com título colado/espaçado (62019)", () => {

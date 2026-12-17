@@ -86,6 +86,9 @@ export function normalizeMlPdfText(raw: string): string {
       .replace(/recebimentoporproduto/gi, "Recebimento por produto")
       .replace(/descontooferecidoporcupom/gi, "Desconto oferecido por cupom")
       .replace(/descontooferecidoporcupom/gi, "Desconto oferecido por cupom")
+      .replace(/bonifica[çc][ãa]onatarifadevenda/gi, "Bonificação na Tarifa de venda")
+      .replace(/an[úu]nciopremium/gi, "Anúncio Premium")
+      .replace(/an[úu]nciocl[áa]ssico/gi, "Anúncio Clássico")
       .replace(/tarifadevenda/gi, "Tarifa de venda")
       .replace(/custodeenvio/gi, "Custo de envio");
     // "R$ 1 7 1 1 u n id a d e": o último dígito solto é a
@@ -183,6 +186,18 @@ function labeledMoney(lines: string[], label: RegExp): number | undefined {
     }
   }
   return undefined;
+}
+
+/** Dinheiro de um rótulo no texto corrido, mesmo com o rótulo
+ *  quebrado entre linhas ("Bonificação na Tarifa de\nvenda
+ *  (13,50%) R$ 19,68") ou o valor na linha seguinte. Não atravessa
+ *  o próximo rótulo de dinheiro conhecido. */
+function moneyAfterPattern(text: string, label: RegExp): number | undefined {
+  const m = text.match(label);
+  if (!m) return undefined;
+  const rest = text.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 160);
+  const cut = rest.search(/bonifica[çc][ãa]o|custo\s+de\s+envio|recebimento\s+por\s+produto|total\s+a\s+receber|desconto\s+oferecido\s+por\s+cupom/i);
+  return moneyAfterLabel(cut >= 0 ? rest.slice(0, cut) : rest);
 }
 
 const UFS = new Set("AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" "));
@@ -422,9 +437,23 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   out.gross = recebimentoProduto
     ?? labeledMoney(lines, /pre[çc]o\s+original|pre[çc]o\s+do\s+produto|valor\s+do\s+produto|subtotal|pre[çc]o\s+unit[áa]rio/i)
     ?? labeledMoney(lines, /total\s+da\s+venda|valor\s+da\s+venda|total\s+do\s+pedido/i);
+  // Detalhe da tarifa ML: "Tarifa de venda -R$ 22,64" já vem
+  // líquida da bonificação ("Anúncio Premium -R$ 42,32" +
+  // "Bonificação na Tarifa de venda R$ 19,68"). Grava separado:
+  // taxas = tarifa cheia 42,32 e bônus = 19,68 (nunca 22,64 com
+  // bônus por cima, que dobraria a bonificação na conta).
+  const tariffNet = labeledMoney(
+    lines.filter((l) => !/bonifica[çc][ãa]o|an[úu]ncio\s+(?:premium|cl[áa]ssico)/i.test(l)),
+    /tarifa\s+de\s+venda|tarifa\s+do\s+mercado\s*livre/i,
+  );
+  const premiumFee = moneyAfterPattern(flat, /an[úu]ncio\s+(?:premium|cl[áa]ssico)/i);
+  const tariffBonus = moneyAfterPattern(flat, /bonifica[çc][ãa]o(?:\s+na\s+tarifa\s+de\s+venda)?/i);
+  const tariffFull = tariffBonus != null
+    ? premiumFee ?? (tariffNet != null ? Math.round((tariffNet + tariffBonus) * 100) / 100 : undefined)
+    : tariffNet;
   // Shopee separa comissão/serviço/transação: soma as que aparecerem.
   const feeParts = [
-    labeledMoney(lines, /tarifa\s+de\s+venda|tarifa\s+do\s+mercado\s*livre/i),
+    tariffFull,
     labeledMoney(lines, /taxa\s+de\s+comiss[ãa]o/i),
     labeledMoney(lines, /taxa\s+de\s+servi[çc]o/i),
     labeledMoney(lines, /taxa\s+de\s+transa[çc][ãa]o/i),
@@ -440,7 +469,8 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   if (recebimentoProduto != null && out.coupon) {
     out.gross = Math.round((recebimentoProduto + out.coupon) * 100) / 100;
   }
-  out.bonuses = labeledMoney(lines, /b[ôo]nus|bonifica[çc][ãa]o|incentivo|descontos\s+e\s+b[ôo]nus/i);
+  out.bonuses = tariffBonus
+    ?? labeledMoney(lines, /b[ôo]nus|bonifica[çc][ãa]o|incentivo|descontos\s+e\s+b[ôo]nus/i);
   out.refunds = labeledMoney(lines, /estorno|reembolso|cancelamentos\s+e\s+reembolsos/i);
   out.otherFees = labeledMoney(lines, /outras\s+taxas|custo\s+por\s+diferen[çc]as|taxa\s+de\s+parcelamento/i);
   out.totalToReceive = labeledMoney(lines, /total\s+a\s+receber|voc[êe]\s+recebe|este\s+dinheiro\s+j[áa]\s+est[áa]\s+dispon[íi]vel|dinheiro\s+dispon[íi]vel\s+na\s+sua\s+conta/i);
