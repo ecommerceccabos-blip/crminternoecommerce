@@ -81,6 +81,26 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
     expect(parseMlPrintText("Mercado Livre Cabo 2,5mm Preto").meters).toBeUndefined();
   });
 
+  it("título 100mts com 4 unidades: LANCE 100 e quantidade 4", () => {
+    for (const title of [
+      "Cabo 3 Vias Instrumentação 1,00mm Nbr-10300 Shieldado 100mts | 4 unidades",
+      "Cabo 3 Vias Instrumentação 1,00mm Nbr-10300 Shieldado 100 mts | 4 unidades",
+      "Cabo 100-metros | 4 unidades",
+      "Cabo 1 0 0 m t s | 4 unidades",
+    ]) {
+      expect(parseMlPrintText(`Mercado Livre\n${title}`)).toMatchObject({ meters: 100, quantity: 4 });
+    }
+    // Formas gerais do título em todas as vendas.
+    for (const [title, meters] of [
+      ["Cabo Rolo 20mt Preto", 20],
+      ["Cabo 50m Vermelho", 50],
+      ["Cabo 10 Metros", 10],
+      ["C a bo M a n g a 10 M e tro s", 10],
+    ] as const) {
+      expect(parseMlPrintText(`Mercado Livre\n${title}`).meters).toBe(meters);
+    }
+  });
+
   it("PDF ML real 2000020263620654: texto espaçado, SKU quebrado, NF-e e G3 das observações", () => {
     const f = parseMlPrintText([
       "17/12/2026, 12:23 Status da venda",

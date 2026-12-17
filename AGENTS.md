@@ -88,3 +88,4 @@ use the editor.
 - Tipo de cliente só B2B/B2C (2026-12-17): em todas as telas (Novo Pedido, card da venda, Pedidos, dashboard B2C x B2B e prévias/relatórios) aparece somente "B2B" ou "B2C", sem explicar CPF/CNPJ ao lado; doc_type interno continua CPF/CNPJ sem número.
 - Sem campo Observação no topo do Novo Pedido (2026-12-17): excesso de tela riscado por ele; subir arquivo e Nº do Pedido vêm direto, sem caixa de observação opcional.
 - Ordem Cupom fiscal/Pedido G3 no Novo Pedido (2026-12-17): Cupom fiscal (NF-e) vem antes do Nº Pedido G3, na ordem do documento que ele manda (NF-e na 1ª página do PDF, Pedido G3 nas Observações da 2ª) — ele confere olhando o documento.
+- LANCE no título do PDF ML (2026-12-17): "100mts" (e "100 mts") é LANCE 100 m, igual a "100mt"/"100 Metros"; "| 4 unidades" é quantidade 4 — custo soma metro × LANCE × quantidade.

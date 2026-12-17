@@ -346,14 +346,14 @@ export function parseMlPrintText(raw: string): MlPrintFields {
 
   // Título NUNCA sobe pelo print: o nome do cabo é o cadastrado
   // no sistema por SKU (sku_costs.description). Do título só sai
-  // a metragem da venda: "Rolo 20mt"/"20 m"/"100 Metros" = LANCE.
-  // Bitola (mm/AWG) não é metragem; rótulo LANCE/metragem vence.
+  // a metragem da venda: "Rolo 20mt"/"20 m"/"100mts"/"100 Metros"
+  // = LANCE. Bitola (mm/AWG) não é metragem; rótulo vence.
   const labeledMeters = firstMatch(flat, [
-    /(?:lance|metragem|comprimento)\s*[:#]?\s*(\d+(?:[.,]\d+)?)\s*(?:m\b|mt\b|metros?\b)?/i,
+    /(?:lance|metragem|comprimento)\s*[:#]?\s*(\d+(?:[.,]\d+)?)\s*(?:mts?|metros?|m)?\b/i,
   ]);
   const titleMeters = labeledMeters ?? firstMatch(flat, [
-    /\brolo\s*(?:de\s*)?(\d+(?:[.,]\d+)?)\s*(?:mt|m|metros?)\b/i,
-    /\b(\d+(?:[.,]\d+)?)\s*(?:mt|metros?)\b/i,
+    /\brolo\s*(?:de\s*)?(\d+(?:[.,]\d+)?)\s*[-/]?\s*(?:m\s*t\s*s?|m\s*e\s*t\s*r\s*o\s*s?|m)?\b/i,
+    /\b(\d+(?:[.,]\d+)?)\s*[-/]?\s*(?:m\s*t\s*s?|m\s*e\s*t\s*r\s*o\s*s?)\b/i,
     /\b(\d+(?:[.,]\d+)?)\s*m\b(?!m)/i,
   ]);
   if (titleMeters) {
