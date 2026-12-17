@@ -8,6 +8,7 @@ describe("saleFinancialSummary (resumo simplificado, dois blocos)", () => {
       packageCosts: [28.3],
     })).toEqual({
       gross: 171, bonuses: 0, platformFees: 23.08, shippingFees: 20.45, coupon: 0,
+      refunds: 0, reverseShipping: 0,
       netTotal: 127.47, adFee: 0, g3Total: 28.3, missingPackages: 0, remainder: 99.17,
     });
   });
@@ -34,6 +35,26 @@ describe("saleFinancialSummary (resumo simplificado, dois blocos)", () => {
 
   it("custo maior que o líquido = sobra negativa (prejuízo)", () => {
     expect(saleFinancialSummary({ gross: 100, platformFees: 10, packageCosts: [95] }).remainder).toBe(-5);
+  });
+
+  it("estorno e frete reverso descontam do líquido quando têm valor (devolução)", () => {
+    const s = saleFinancialSummary({
+      gross: 171, platformFees: 23.08, shippingFees: 20.45,
+      refunds: 50, reverseShipping: 18.9, packageCosts: [28.3],
+    });
+    expect(s.refunds).toBe(50);
+    expect(s.reverseShipping).toBe(18.9);
+    expect(s.netTotal).toBe(58.57);
+    expect(s.remainder).toBe(30.27);
+  });
+
+  it("sem estorno/frete reverso o líquido não muda (não é regra)", () => {
+    const s = saleFinancialSummary({
+      gross: 171, platformFees: 23.08, shippingFees: 20.45,
+      refunds: 0, reverseShipping: null, packageCosts: [28.3],
+    });
+    expect(s.netTotal).toBe(127.47);
+    expect(s.remainder).toBe(99.17);
   });
 
   it("pacote sem custo conta como faltante, sem inventar zero", () => {

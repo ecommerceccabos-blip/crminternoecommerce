@@ -24,7 +24,7 @@ const MONEY_FIELDS = [
   { key: "gross", column: "gross", label: "Bruto (R$)" },
   { key: "platformFees", column: "platform_fees", label: "Taxas da plataforma (R$)" },
   { key: "shippingFees", column: "shipping_fees", label: "Frete (R$)" },
-  { key: "reverseShipping", column: "reverse_shipping", label: "Envio reverso (R$)" },
+  { key: "reverseShipping", column: "reverse_shipping", label: "Frete reverso (R$)" },
   { key: "otherFees", column: "other_fees", label: "Outras taxas (R$)" },
   { key: "discounts", column: "discounts", label: "Cupons/descontos (R$)" },
   { key: "bonuses", column: "bonuses", label: "Bônus (R$)" },
@@ -32,11 +32,12 @@ const MONEY_FIELDS = [
 ] as const;
 type MoneyKey = (typeof MONEY_FIELDS)[number]["key"];
 /** Campos monetários que aparecem na tela (resumo simplificado):
- *  bruto, taxas, frete, cupom e bônus. Envio reverso, outras taxas
- *  e estorno continuam no estado e gravam como estão, mas fora da
- *  tela e fora do resumo de dois blocos. */
+ *  bruto, taxas, frete, cupom, bônus, estorno e frete reverso
+ *  (algumas devoluções têm frete reverso, não é regra — no resumo
+ *  os dois só aparecem/descontam quando têm valor). Outras taxas
+ *  continua no estado e grava como está, fora da tela/resumo. */
 const VISIBLE_MONEY_FIELDS = MONEY_FIELDS.filter((f) =>
-  ["gross", "platformFees", "shippingFees", "discounts", "bonuses"].includes(f.key));
+  ["gross", "platformFees", "shippingFees", "discounts", "bonuses", "refunds", "reverseShipping"].includes(f.key));
 
 /** Edição de um pacote: tudo como texto do input, convertido ao salvar.
  *  meter = METRO G3 (R$/m); g3 = Custo G3 total. Os dois se recalculam:
@@ -246,7 +247,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
     ["Lucro da venda", sum((o) => lineProfit(o, costs)), "b"],
   ];
   // Resumo financeiro simplificado, só dois blocos (só dentro do
-  // pedido): TOTAL LÍQUIDO = Bruto + Bônus - Taxas - Frete - Cupom;
+  // pedido): TOTAL LÍQUIDO = Bruto + Bônus - Taxas - Frete - Cupom
+  // (- Estorno e - Frete reverso só quando têm valor);
   // SOBRA = Total líquido - Custo total G3. Publicidade deduz 10%
   // do bruto em linha separada dentro da sobra — dashboard/DRE
   // 2026+ usa o total da aba ADS, sem misturar. Cancelada limpa
@@ -257,6 +259,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
     platformFees: sum((o) => isCleanCancelled(o) ? 0 : Number(o.platform_fees)),
     shippingFees: sum((o) => isCleanCancelled(o) ? 0 : Number(o.shipping_fees)),
     coupon: sum((o) => isCleanCancelled(o) ? 0 : Number(o.discounts ?? 0)),
+    refunds: sum((o) => lineRefunds(o)),
+    reverseShipping: sum((o) => isCleanCancelled(o) ? 0 : Number(o.reverse_shipping ?? 0)),
     packageCosts: effective.map((o) => lineCmv(o, costs)),
     isAdSale: Boolean(order.is_ad_sale) && !sale.cancelled,
   });
@@ -853,6 +857,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
                   <div className="flex justify-between"><dt>Taxas (−)</dt><dd>- {fmtBRL(summary.platformFees)}</dd></div>
                   <div className="flex justify-between"><dt>Frete (−)</dt><dd>- {fmtBRL(summary.shippingFees)}</dd></div>
                   <div className="flex justify-between"><dt>Cupom/desconto (−)</dt><dd>- {fmtBRL(summary.coupon)}</dd></div>
+                  {summary.refunds > 0 && <div className="flex justify-between"><dt>Estorno (−)</dt><dd>- {fmtBRL(summary.refunds)}</dd></div>}
+                  {summary.reverseShipping > 0 && <div className="flex justify-between"><dt>Frete reverso (−)</dt><dd>- {fmtBRL(summary.reverseShipping)}</dd></div>}
                   <div className="flex justify-between border-t pt-1"><dt className="font-medium">TOTAL LÍQUIDO</dt><dd><strong>{fmtBRL(summary.netTotal)}</strong></dd></div>
                 </dl>
               </div>

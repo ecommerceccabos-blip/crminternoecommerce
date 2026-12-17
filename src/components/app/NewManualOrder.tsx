@@ -14,7 +14,6 @@ import { lockedDateReason } from "@/lib/locked-years";
 import { g3PrintPreview, hasG3PrintFields, parseG3PrintText } from "@/lib/g3-print";
 import { hasMlPrintFields, looksLikePlatformPrint, mlPrintPreview, parseMlPrintText } from "@/lib/ml-print";
 import { joinPdfTextItems, joinSalePdfPages, saleFileKind, salePdfPageNumbers, type PdfTextItem } from "@/lib/sale-file";
-import { missingReadingFields, readingChecklist, type ReadingChecklistKey } from "@/lib/reading-checklist";
 import { saleFinancialSummary } from "@/lib/platform-account";
 
 /** OCR leve no navegador (tesseract.js via CDN, sem chave): a
@@ -192,8 +191,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       setError("");
       setPrintPreviews({});
       setPrintError("");
-      setReadKeys(new Set());
-      setManualKeys(new Set());
     }
   }, [open]);
   const [error, setError] = useState("");
@@ -204,12 +201,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   const [printPreviews, setPrintPreviews] = useState<Partial<Record<PrintSource, { url?: string; rows: { label: string; value: string }[] }>>>({});
   const [printError, setPrintError] = useState("");
   const [readingPrint, setReadingPrint] = useState(false);
-  // Conferência da leitura: campos reconhecidos no arquivo e
-  // campos de data/quantidade mexidos na mão (os dois já vêm
-  // pré-preenchidos, então só contam se lidos ou editados).
-  const [readKeys, setReadKeys] = useState<Set<ReadingChecklistKey>>(new Set());
-  const [manualKeys, setManualKeys] = useState<Set<ReadingChecklistKey>>(new Set());
-  const markManual = (key: ReadingChecklistKey) => setManualKeys((prev) => new Set(prev).add(key));
 
   function applySaleText(text: string, url?: string) {
     setPrintError("");
@@ -232,30 +223,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         else if (hasG3PrintFields(g3Fields)) sources.push("g3");
       }
       if (!sources.length) throw new Error("empty");
-      const recognized = new Set<ReadingChecklistKey>();
-      const mark = (key: ReadingChecklistKey, value: unknown) => { if (value != null && value !== "") recognized.add(key); };
-      if (sources.includes("g3")) {
-        mark("saleNumber", g3Fields.saleNumber); mark("date", g3Fields.date);
-        mark("sku", g3Fields.sku); mark("quantity", g3Fields.quantity);
-        mark("meters", g3Fields.meters); mark("g3Order", g3Fields.g3Order);
-        mark("invoice", g3Fields.invoice); mark("customerName", g3Fields.customerName);
-        mark("document", g3Fields.document); mark("address", g3Fields.address);
-        mark("neighborhood", g3Fields.neighborhood); mark("city", g3Fields.city);
-        mark("state", g3Fields.state); mark("cep", g3Fields.cep);
-      }
-      if (sources.includes("plataforma")) {
-        mark("saleNumber", mlFields.saleNumber); mark("date", mlFields.date);
-        mark("sku", mlFields.sku); mark("quantity", mlFields.quantity);
-        mark("meters", mlFields.meters); mark("g3Order", mlFields.g3Order);
-        mark("invoice", mlFields.invoice); mark("customerName", mlFields.customerName);
-        mark("document", mlFields.document); mark("address", mlFields.address);
-        mark("neighborhood", mlFields.neighborhood); mark("city", mlFields.city);
-        mark("state", mlFields.state); mark("cep", mlFields.cep);
-        mark("gross", mlFields.gross); mark("platformFees", mlFields.platformFees);
-        mark("shippingFees", mlFields.shippingFees); mark("coupon", mlFields.coupon);
-        mark("bonuses", mlFields.bonuses);
-      }
-      setReadKeys((prev) => new Set([...prev, ...recognized]));
       for (const resolved of sources) {
       let rows: { label: string; value: string }[];
       if (resolved === "g3") {
@@ -435,8 +402,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
     setError("");
     setPrintPreviews((prev) => { Object.values(prev).forEach((v) => v?.url && URL.revokeObjectURL(v.url)); return {}; });
     setPrintError("");
-    setReadKeys(new Set());
-    setManualKeys(new Set());
     onOpenChange(false);
   };
 
@@ -499,7 +464,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
     const moneyFields = [
       ["Bruto", form.gross], ["Taxas da plataforma", form.platformFees], ["Frete", form.shippingFees],
       ["Cupom", form.coupon], ["Bônus", form.bonuses], ["Estorno", form.refunds],
-      ["Outras taxas", form.otherFees], ["Envio reverso", form.reverseShipping],
+      ["Outras taxas", form.otherFees], ["Frete reverso", form.reverseShipping],
     ] as const;
     const money: Record<string, number> = {};
     for (const [label, v] of moneyFields) {
@@ -541,7 +506,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         bonuses: money["Bônus"],
         refunds: money["Estorno"],
         otherFees: money["Outras taxas"],
-        reverseShipping: money["Envio reverso"],
+        reverseShipping: money["Frete reverso"],
       });
       const { error: insertError } = await supabase.from("orders").insert(rows);
       if (insertError) {
@@ -578,43 +543,21 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
     set({ packages: String(pkgCount - 1) });
   };
 
-  // Conferência campo a campo de qualquer leitura (G3/plataforma):
-  // o que está faltando fica destacado em vermelho antes de
-  // finalizar; preencher/editar o campo tira ele dos faltantes.
-  const hasReading = Object.keys(printPreviews).length > 0;
-  const checklistValues = {
-    saleNumber: form.orderNumber,
-    date: !!form.date && (readKeys.has("date") || manualKeys.has("date")),
-    sku: pkgFields[0]?.sku,
-    quantity: (readKeys.has("quantity") || manualKeys.has("quantity")) ? pkgFields[0]?.quantity : "",
-    meters: pkgFields[0]?.meters,
-    g3Order: form.g3Order,
-    invoice: form.invoice,
-    customerName: form.customerName,
-    document: form.document,
-    address: form.address,
-    neighborhood: form.neighborhood,
-    city: form.city,
-    state: form.state,
-    cep: form.cep,
-    gross: form.gross,
-    platformFees: form.platformFees,
-    shippingFees: form.shippingFees,
-    coupon: form.coupon,
-    bonuses: form.bonuses,
-  };
-  const checklist = readingChecklist(checklistValues);
-  const missing = missingReadingFields(checklistValues);
+  // Sem bloco de conferência/faltantes na tela (pedido dele):
+  // ficam só os Dados identificados da leitura para conferir.
   // Resumo financeiro simplificado, só dois blocos:
-  // TOTAL LÍQUIDO = Bruto + Bônus - Taxas - Frete - Cupom;
+  // TOTAL LÍQUIDO = Bruto + Bônus - Taxas - Frete - Cupom
+  // (- Estorno e - Frete reverso só quando têm valor: algumas
+  // devoluções têm, não é regra);
   // SOBRA = Total líquido - Custo total G3 (publicidade deduz
   // 10% do bruto em linha separada, só dentro do pedido).
-  // Outras taxas/envio reverso/estorno/total do documento lidos
-  // do arquivo continuam gravando, mas fora da tela e do resumo.
+  // Outras taxas/total do documento lidos do arquivo continuam
+  // gravando, mas fora da tela e do resumo.
   const accountMoney = {
     gross: parseMoney(form.gross), platformFees: parseMoney(form.platformFees),
     shippingFees: parseMoney(form.shippingFees), coupon: parseMoney(form.coupon),
-    bonuses: parseMoney(form.bonuses),
+    bonuses: parseMoney(form.bonuses), refunds: parseMoney(form.refunds),
+    reverseShipping: parseMoney(form.reverseShipping),
   };
   const accountInvalid = Object.values(accountMoney).some((v) => Number.isNaN(v) || (v ?? 0) < 0);
   // Custo de cada pacote = digitado/sugerido no campo; vazio,
@@ -669,27 +612,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                 </div>
               </div>
             ))}
-            {hasReading && (
-              <div className={`rounded-md border p-3 ${missing.length ? "border-destructive bg-destructive/5" : "border-green-600 bg-green-600/5"}`}>
-                <p className={`font-medium ${missing.length ? "text-destructive" : "text-green-700"}`}>
-                  {missing.length
-                    ? `Conferência da leitura — FALTANDO ${missing.length}: ${missing.map((f) => f.label).join(", ")}`
-                    : "Conferência da leitura — todos os campos preenchidos"}
-                </p>
-                <ul className="mt-2 flex flex-wrap gap-1.5 text-xs">
-                  {checklist.map((f) => (
-                    <li key={f.key} className={f.present
-                      ? "rounded-full border border-green-600/40 bg-green-600/10 px-2 py-0.5 text-green-800"
-                      : "rounded-full border border-destructive bg-destructive px-2 py-0.5 font-bold text-destructive-foreground"}>
-                      {f.present ? `✓ ${f.label}` : `⚠ FALTA ${f.label}`}
-                    </li>
-                  ))}
-                </ul>
-                {missing.length > 0 && (
-                  <p className="mt-2 text-xs text-destructive">Confira os faltantes em vermelho e preencha/edite nos campos abaixo antes de finalizar.</p>
-                )}
-              </div>
-            )}
           </div>
           <div className="col-span-2 space-y-1">
             <label className="font-medium">Nº do Pedido *</label>
@@ -701,7 +623,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           </div>
           <div className="space-y-1">
             <label className="font-medium">Data</label>
-            <Input type="date" value={form.date} onChange={(e) => { markManual("date"); set({ date: e.target.value }); }} />
+            <Input type="date" value={form.date} onChange={(e) => set({ date: e.target.value })} />
           </div>
           <div className="space-y-1">
             <label className="font-medium">Hora (automática)</label>
@@ -716,7 +638,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               </div>
               <div className="space-y-1">
                 <label className="font-medium">Quantidade</label>
-                <Input type="number" min={1} step={1} value={pkgFields[0]!.quantity} onChange={(e) => { markManual("quantity"); setPackage(0, { quantity: e.target.value }); }} />
+                <Input type="number" min={1} step={1} value={pkgFields[0]!.quantity} onChange={(e) => setPackage(0, { quantity: e.target.value })} />
               </div>
               <LanceField value={pkgFields[0]!.meters} onChange={(meters) => setPackage(0, { meters })} />
               <div className="space-y-1">
@@ -746,7 +668,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                     </div>
                     <div className="space-y-1">
                       <label className="font-medium">Quantidade</label>
-                      <Input type="number" min={1} step={1} value={pkgFields[i]!.quantity} onChange={(e) => { if (i === 0) markManual("quantity"); setPackage(i, { quantity: e.target.value }); }} />
+                      <Input type="number" min={1} step={1} value={pkgFields[i]!.quantity} onChange={(e) => setPackage(i, { quantity: e.target.value })} />
                     </div>
                     <LanceField value={pkgFields[i]!.meters} onChange={(meters) => setPackage(i, { meters })} />
                     <div className="space-y-1">
@@ -811,14 +733,15 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               </div>
             </fieldset>
           )}
-          {(form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses) && (
+          {(form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.reverseShipping) && (
             <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
               <legend className="px-1 font-medium">Plataforma — confira ou edite</legend>
               <div className="grid grid-cols-2 gap-3">
                 {([
                   ["Bruto total (R$)", "gross"], ["Taxas plataforma (R$)", "platformFees"],
                   ["Frete (R$)", "shippingFees"], ["Cupom/desconto (R$)", "coupon"],
-                  ["Bônus (R$)", "bonuses"],
+                  ["Bônus (R$)", "bonuses"], ["Estorno (R$)", "refunds"],
+                  ["Frete reverso (R$)", "reverseShipping"],
                 ] as const).map(([label, key]) => (
                   <div key={key} className="space-y-1">
                     <label className="font-medium">{label}</label>
@@ -838,6 +761,8 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                       <div className="flex justify-between"><dt>Taxas (−)</dt><dd>- {fmtBRL(summary.platformFees)}</dd></div>
                       <div className="flex justify-between"><dt>Frete (−)</dt><dd>- {fmtBRL(summary.shippingFees)}</dd></div>
                       <div className="flex justify-between"><dt>Cupom/desconto (−)</dt><dd>- {fmtBRL(summary.coupon)}</dd></div>
+                      {summary.refunds > 0 && <div className="flex justify-between"><dt>Estorno (−)</dt><dd>- {fmtBRL(summary.refunds)}</dd></div>}
+                      {summary.reverseShipping > 0 && <div className="flex justify-between"><dt>Frete reverso (−)</dt><dd>- {fmtBRL(summary.reverseShipping)}</dd></div>}
                       <div className="flex justify-between border-t pt-1"><dt className="font-medium">TOTAL LÍQUIDO</dt><dd><strong>{fmtBRL(summary.netTotal)}</strong></dd></div>
                     </dl>
                   </div>
