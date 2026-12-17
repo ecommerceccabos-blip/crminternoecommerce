@@ -513,6 +513,16 @@ export function computeDre(orders: Order[], costs: CostMap, adExpenses: AdExpens
   };
 }
 
+/** Meta mensal (2026-12-17): conta TODA venda bruta, inclusive
+ * cancelada (bruto mantido, estorno = bruto). % atingido e faltam
+ * saem do bruto total; gordura negativa só aparece no % quando
+ * ainda não há bruto no mês (ex.: só ADS lançado). */
+export function monthlyGoalProgress(gross: number, profit: number, goal: number) {
+  const g = Number(gross) || 0;
+  const pct = goal > 0 ? (g > 0 ? g / goal : profit < 0 ? profit / goal : 0) : 0;
+  return { pct, left: Math.max(goal - g, 0) };
+}
+
 const brl = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 export const fmtBRL = (n: number) => brl.format(n || 0);
 export const fmtPct = (n: number) => `${(n * 100).toFixed(1).replace(".", ",")}%`;

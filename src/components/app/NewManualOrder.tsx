@@ -581,12 +581,12 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
 
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[92vh] flex-col overflow-hidden">
+        <DialogHeader className="shrink-0">
           <DialogTitle>NOVO PEDIDO</DialogTitle>
           <DialogDescription>Suba o arquivo da venda (PDF ou imagem). Confira ou edite os campos antes de finalizar — nada é salvo automaticamente.</DialogDescription>
         </DialogHeader>
-        <form className="grid grid-cols-2 gap-3 text-sm" onSubmit={(e) => { e.preventDefault(); if (!saving) void save(); }}>
+        <form className="grid min-h-0 flex-1 grid-cols-2 content-start gap-3 overflow-y-auto pr-1 text-sm" onSubmit={(e) => { e.preventDefault(); if (!saving) void save(); }}>
           <div className="col-span-2 space-y-2">
             <div className="space-y-1">
               <label className="font-medium">NOVO PEDIDO — suba o arquivo da venda</label>
@@ -702,7 +702,8 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               <div className="space-y-1"><label className="font-medium">UF</label><Input value={form.state} maxLength={2} onChange={(e) => set({ state: e.target.value.toUpperCase() })} placeholder="UF" /></div>
             </div>
           </fieldset>
-          {(form.cancelled || form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.reverseShipping) && (
+          {/* Plataforma/Sobra sempre visíveis, mesmo antes de subir arquivo. */}
+          {(
             <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
               <legend className="px-1 font-medium">Plataforma — confira ou edite</legend>
               <div className="grid grid-cols-2 gap-3">
@@ -746,7 +747,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           )}
         </form>
         {error && <p className="text-sm text-destructive">{error}</p>}
-        <DialogFooter>
+        <DialogFooter className="shrink-0 border-t bg-background pt-3">
           <Button variant="outline" onClick={close}>Cancelar</Button>
           <Button onClick={save} disabled={saving}>{saving ? "Finalizando…" : "Finalizar cadastro"}</Button>
         </DialogFooter>

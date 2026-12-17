@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { fmtBRL, fmtNum, fmtPct, isCleanCancelled, type Dre, type Order } from "@/lib/finance";
+import { fmtBRL, fmtNum, fmtPct, isCleanCancelled, monthlyGoalProgress, type Dre, type Order } from "@/lib/finance";
 
 function Cell({ label, value, sub, tone }: { label: string; value: string; sub?: string | undefined; tone?: string | undefined }) {
   return (
@@ -16,10 +16,9 @@ function Goal({ gross, profit, goalKey }: { gross: number; profit: number; goalK
   const [goal, setGoal] = useState(0);
   useEffect(() => { setGoal(Number(localStorage.getItem(`meta:${goalKey}`) ?? 0)); }, [goalKey]);
   const save = (v: string) => { const n = Number(v.replace(/\./g, "").replace(",", ".")) || 0; setGoal(n); localStorage.setItem(`meta:${goalKey}`, String(n)); };
-  // Meta negativa: gordura < 0 (ex. ADS com bruto ainda 0) mostra %
-  // negativo = gordura/meta, nunca 0,0% neutro. Faltam segue meta-bruto.
-  const pct = goal > 0 ? (profit < 0 ? profit / goal : gross / goal) : 0;
-  const left = Math.max(goal - gross, 0);
+  // Meta conta toda venda bruta, inclusive canceladas (dre.gross já
+  // soma o bruto delas). Gordura negativa só vira % sem bruto no mês.
+  const { pct, left } = monthlyGoalProgress(gross, profit, goal);
   return (
     <div className="bg-accent px-3 py-2.5">
       <div className="text-[11px] uppercase tracking-wide text-muted-foreground">Meta Mensal</div>

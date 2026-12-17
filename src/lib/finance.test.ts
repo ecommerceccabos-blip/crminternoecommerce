@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { channelLabel, computeDre, formatInvoiceNumber, invoiceSeries, consolidateSales, dedupeOrderWrites, groupOrderWritesByShape, isMissingG3Cost, lineCmv, lineMeterCost, meterPriceTotal, presentChannelOptions, sanitizeOrderWrite, type Order } from "./finance";
+import { channelLabel, computeDre, formatInvoiceNumber, invoiceSeries, consolidateSales, dedupeOrderWrites, groupOrderWritesByShape, isMissingG3Cost, lineCmv, lineMeterCost, meterPriceTotal, monthlyGoalProgress, presentChannelOptions, sanitizeOrderWrite, type Order } from "./finance";
 import { parseDate, parseMercadoLivreRows, parseShopeeRows, planSync } from "./parsers";
 
 const o = (p: Partial<Order>): Order => ({
@@ -79,6 +79,21 @@ describe("DRE", () => {
     expect(d.cmv).toBe(7240);
     expect(d.profit).toBe(608.5);
     expect(d.salesCount).toBe(4);
+  });
+});
+
+describe("meta mensal", () => {
+  it("conta toda venda bruta, inclusive cancelada", () => {
+    const d = computeDre([
+      o({ external_id: "1", gross: 1000, sale_date: "2026-12-01T10:00:00-03:00" }),
+      o({ external_id: "2", gross: 500, refunds: 500, is_cancelled: true, sale_date: "2026-12-02T10:00:00-03:00" }),
+    ], {}, [{ month: "2026-12-01", amount: 2000 }]);
+    expect(d.gross).toBe(1500);
+    expect(d.profit).toBeLessThan(0);
+    expect(monthlyGoalProgress(d.gross, d.profit, 10000)).toEqual({ pct: 0.15, left: 8500 });
+  });
+  it("sem bruto e gordura negativa, % continua negativo", () => {
+    expect(monthlyGoalProgress(0, -11000, 100000).pct).toBeCloseTo(-0.11);
   });
 });
 
