@@ -25,6 +25,7 @@ export function usePeriod(from?: string, to?: string) {
   return {
     orders: orders.data ?? [],
     costs: costs.data?.map ?? {},
+    costNames: costs.data?.names ?? {},
     adExpenses,
     dre,
     loading: orders.isLoading || costs.isLoading || (needsAds && ads.isLoading),

@@ -291,6 +291,11 @@ describe("pacotes múltiplos do mesmo SKU (índice de volume na order_key)", () 
     expect(sale!.skuLabel).toBe("A +1");
     expect(sale!.titleLabel).toBe("Cabo A +1");
   });
+  it("nome exibido é o cadastrado por SKU; título da venda só sem cadastro", () => {
+    const pkgs = [o({ external_id: "14", order_key: "manual|14|104027|vol1", sku: "104027", title: "Título do anúncio" })];
+    expect(consolidateSales(pkgs, {}, { "104027": "Cabo manga 6x22" })[0]!.titleLabel).toBe("Cabo manga 6x22");
+    expect(consolidateSales(pkgs, {})[0]!.titleLabel).toBe("Título do anúncio");
+  });
   it("venda consolidada reflete cancelamento de qualquer pacote", () => {
     const pkgs = [
       o({ external_id: "12", order_key: "mercadolivre|12|A|vol1", import_position: 1, status: "Entregue", gross: 100 }),

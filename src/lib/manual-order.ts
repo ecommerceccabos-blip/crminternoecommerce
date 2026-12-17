@@ -24,8 +24,6 @@ export type ManualPackage = {
   quantity: number;
   totalMeters: number;
   g3Cost: number | null;
-  /** Título do anúncio (print do Mercado Livre), opcional. */
-  title?: string;
   /** METRO G3 (R$/m) usado na sugestão, quando houver. */
   g3UnitCost?: number | null;
 };
@@ -94,7 +92,9 @@ export function buildManualOrderRows(input: ManualOrderInput) {
     status: "Concluída",
     is_cancelled: false,
     sku: pkg.sku,
-    title: pkg.title?.trim() ?? "",
+    // Título nunca sobe pelo manual/print: nome é o cadastrado
+    // por SKU (sku_costs.description), só exibição.
+    title: "",
     quantity: pkg.quantity,
     total_meters: pkg.totalMeters,
     // Dinheiro da venda uma vez só (1º pacote); demais zerados.

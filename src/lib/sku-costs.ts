@@ -24,6 +24,19 @@ export type SkuCostDisplayRow = {
   hasSaved: boolean;
 };
 
+export type SkuNameMap = Record<string, string>;
+
+/** Nome cadastrado do cabo por SKU (sku_costs.description) — é o
+ *  nome exibido; título de print/manual nunca sobe. */
+export function buildSkuNameMap(rows: SkuCostRow[]): SkuNameMap {
+  const map: SkuNameMap = {};
+  for (const r of rows) {
+    const name = (r.description ?? "").trim();
+    if (name) map[r.sku] = name;
+  }
+  return map;
+}
+
 export function buildCostMap(rows: SkuCostRow[]): CostMap {
   const map: CostMap = {};
   for (const r of rows) {

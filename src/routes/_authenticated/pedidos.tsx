@@ -47,13 +47,13 @@ function Pedidos() {
   useEffect(() => { if (busca) setQ(busca); }, [busca]);
   const from = fromD ? `${fromD}T00:00:00-03:00` : undefined;
   const to = toD ? new Date(new Date(`${toD}T00:00:00-03:00`).getTime() + 86400000).toISOString() : undefined;
-  const { orders, costs, adExpenses, dre, loading } = usePeriod(from, to);
+  const { orders, costs, costNames, adExpenses, dre, loading } = usePeriod(from, to);
 
   // Uma linha por venda: agrupa os pacotes pela identidade da venda e
   // filtra por venda — se qualquer pacote casa com a busca, a venda
   // inteira entra (todos os pacotes). O DreStrip continua calculado a
   // partir das linhas individuais (filtered), não do agrupado.
-  const allSales = useMemo(() => consolidateSales(orders, costs), [orders, costs]);
+  const allSales = useMemo(() => consolidateSales(orders, costs, costNames), [orders, costs, costNames]);
   const missingG3Count = useMemo(() => countMissingG3Sales(allSales, costs), [allSales, costs]);
   const negativeSaleCount = useMemo(() => countNegativeSales(allSales, costs), [allSales, costs]);
   const problemCount = useMemo(() => countProblemSales(allSales, costs), [allSales, costs]);
@@ -96,7 +96,7 @@ function Pedidos() {
   useEffect(() => {
     if (!venda || loading || handledVenda.current === venda) return;
     handledVenda.current = venda;
-    const all = consolidateSales(orders, costs);
+    const all = consolidateSales(orders, costs, costNames);
     const sale = all.find((g) => g.key === venda) ??
       all.find((g) => g.packages.some((p) => p.order_key === venda));
     if (sale) {
@@ -105,7 +105,7 @@ function Pedidos() {
       toast.error(`Venda ${venda.split("|").pop() ?? venda} não encontrada no banco — sem venda registrada para abrir.`);
       void navigate({ search: {}, replace: true });
     }
-  }, [venda, loading, orders, costs, navigate]);
+  }, [venda, loading, orders, costs, costNames, navigate]);
 
   return (
     <div className="space-y-4">

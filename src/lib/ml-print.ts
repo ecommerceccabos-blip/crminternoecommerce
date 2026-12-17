@@ -17,7 +17,9 @@ export type MlPrintFields = {
   date?: string;
   sku?: string;
   quantity?: number;
-  title?: string;
+  /** LANCE (m) tirado do título do anúncio (ex.: "Rolo 20mt" = 20).
+   *  Só a metragem sai do título — o título em si nunca grava. */
+  meters?: number;
   customerName?: string;
   city?: string;
   state?: string;
@@ -129,23 +131,21 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     if (q >= 1 && q <= 999) out.quantity = q;
   }
 
-  // Título: rótulo explícito, senão a linha "de produto" mais
-  // longa (letras, sem rótulo de tela/dinheiro) — ele confere na
-  // prévia; sem candidata clara, fica de fora.
-  const labeledTitle = firstMatch(flat, [
-    /(?:t[íi]tulo(?:\s+do\s+an[úu]ncio)?|produto|an[úu]ncio)\s*[:#]\s*(.{10,120}?)(?=\s+(?:sku|quantidade|pre[çc]o|venda|comprador)\b|$)/i,
+  // Título NUNCA sobe pelo print: o nome do cabo é o cadastrado
+  // no sistema por SKU (sku_costs.description). Do título só sai
+  // a metragem da venda: "Rolo 20mt"/"20 m"/"100 Metros" = LANCE.
+  // Bitola (mm/AWG) não é metragem; rótulo LANCE/metragem vence.
+  const labeledMeters = firstMatch(flat, [
+    /(?:lance|metragem|comprimento)\s*[:#]?\s*(\d+(?:[.,]\d+)?)\s*(?:m\b|mt\b|metros?\b)?/i,
   ]);
-  if (labeledTitle && /[A-Za-zÀ-ÿ]{3,}/.test(labeledTitle)) {
-    out.title = labeledTitle.replace(/\s+/g, " ").trim();
-  } else {
-    const skip = /mercado|venda|pedido|comprador|envio|entrega|tarifa|frete|cupom|desconto|total|recebe|pagamento|endere[çc]o|cep|cpf|cnpj|sku|quantidade|data|status|cancelad|conclu[íi]d|preparando|etiqueta|rastreio/i;
-    const candidates = lines
-      .map((l) => l.replace(/\s+/g, " ").trim())
-      .filter((l) => l.length >= 15 && l.length <= 160 && /[A-Za-zÀ-ÿ]{3,}/.test(l) && !skip.test(l) && !/R\$/.test(l) && !/^\d+$/.test(l));
-    // Prefere linha com cara de cabo/produto; senão a mais longa.
-    const productish = candidates.filter((l) => /cabo|fio|disjuntor|kit|rolo|flex[íi]vel|awg|mm\b|metros?\b/i.test(l));
-    const pool = productish.length ? productish : candidates;
-    if (pool.length) out.title = pool.sort((a, b) => b.length - a.length)[0];
+  const titleMeters = labeledMeters ?? firstMatch(flat, [
+    /\brolo\s*(?:de\s*)?(\d+(?:[.,]\d+)?)\s*(?:mt|m|metros?)\b/i,
+    /\b(\d+(?:[.,]\d+)?)\s*(?:mt|metros?)\b/i,
+    /\b(\d+(?:[.,]\d+)?)\s*m\b(?!m)/i,
+  ]);
+  if (titleMeters) {
+    const m = Number(titleMeters.replace(",", "."));
+    if (m > 0 && m <= 10000) out.meters = m;
   }
 
   // Cliente: rótulo comprador/cliente/destinatário/nome.
@@ -220,9 +220,9 @@ export function mlPrintPreview(f: MlPrintFields): { label: string; value: string
     const [y, mo, d] = f.date.split("-");
     rows.push({ label: "Data", value: `${d}/${mo}/${y}` });
   }
-  if (f.title) rows.push({ label: "Título", value: f.title });
   if (f.sku) rows.push({ label: "SKU", value: f.sku });
   if (f.quantity != null) rows.push({ label: "Quantidade", value: String(f.quantity) });
+  if (f.meters != null) rows.push({ label: "LANCE (do título)", value: `${String(f.meters).replace(".", ",")} m` });
   if (f.gross != null) rows.push({ label: "Bruto (total da venda)", value: fmtMoney(f.gross) });
   if (f.platformFees != null) rows.push({ label: "Taxas plataforma", value: fmtMoney(f.platformFees) });
   if (f.shippingFees != null) rows.push({ label: "Frete", value: fmtMoney(f.shippingFees) });

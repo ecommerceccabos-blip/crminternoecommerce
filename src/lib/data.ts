@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { CostMap, Order } from "./finance";
-import { buildCostMap } from "./sku-costs";
+import { buildCostMap, buildSkuNameMap, type SkuNameMap } from "./sku-costs";
 
 export async function fetchOrders(from?: string, to?: string): Promise<Order[]> {
   const all: Order[] = [];
@@ -16,12 +16,12 @@ export async function fetchOrders(from?: string, to?: string): Promise<Order[]> 
   return all;
 }
 
-export async function fetchCosts(): Promise<{ rows: { sku: string; description: string; unit_cost: number }[]; map: CostMap }> {
+export async function fetchCosts(): Promise<{ rows: { sku: string; description: string; unit_cost: number }[]; map: CostMap; names: SkuNameMap }> {
   const { data, error } = await supabase.from("sku_costs").select("*").order("sku");
   if (error) throw error;
   // Preço zerado = linha só com título: fora do mapa, senão a venda
   // sem Custo G3 gravado calcularia custo R$ 0 e sairia do aviso.
-  return { rows: data, map: buildCostMap(data) };
+  return { rows: data, map: buildCostMap(data), names: buildSkuNameMap(data) };
 }
 
 export async function fetchAds(from?: string, to?: string) {

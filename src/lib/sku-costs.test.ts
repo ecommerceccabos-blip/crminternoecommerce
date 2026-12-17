@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCostMap, mergeSkuCostRows, skuCostWrite } from "./sku-costs";
+import { buildCostMap, buildSkuNameMap, mergeSkuCostRows, skuCostWrite } from "./sku-costs";
 
 describe("buildCostMap", () => {
   it("preço zerado (linha só com título) fica fora do mapa", () => {
@@ -7,6 +7,15 @@ describe("buildCostMap", () => {
       { sku: "104002", description: "Cabo X", unit_cost: 0 },
       { sku: "104003", description: "", unit_cost: 1.07 },
     ])).toEqual({ "104003": 1.07 });
+  });
+});
+
+describe("buildSkuNameMap", () => {
+  it("nome cadastrado por SKU; sem descrição fica fora", () => {
+    expect(buildSkuNameMap([
+      { sku: "104027", description: "Cabo manga 6x22", unit_cost: 0 },
+      { sku: "104095", description: "  ", unit_cost: 2.42 },
+    ])).toEqual({ "104027": "Cabo manga 6x22" });
   });
 });
 

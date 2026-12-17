@@ -84,9 +84,9 @@ const initialForm = () => ({
   city: "",
   state: "",
   cep: "",
-  // Print da plataforma (ML/Shopee): título + dinheiro total da
-  // venda, editáveis para conferir; gravam uma vez só ao salvar.
-  title: "",
+  // Print da plataforma (ML/Shopee): dinheiro total da venda,
+  // editável para conferir; grava uma vez só ao salvar. Título
+  // nunca sobe: nome é o cadastrado por SKU (sku_costs.description).
   gross: "",
   platformFees: "",
   shippingFees: "",
@@ -136,6 +136,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   // Preços do metro por SKU (aba Custo G3) para sugerir o total.
   const costsQuery = useQuery({ queryKey: ["costs"], queryFn: fetchCosts, enabled: open, staleTime: 5 * 60_000 });
   const costs: CostMap = costsQuery.data?.map ?? {};
+  const skuNames = costsQuery.data?.names ?? {};
   const [form, setForm] = useState(initialForm);
   const [pkgFields, setPkgFields] = useState<PackageFields[]>(initialPackages);
   const setPackage = (i: number, patch: Partial<PackageFields>) =>
@@ -216,7 +217,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           ...prev,
           ...(fields.saleNumber ? { orderNumber: fields.saleNumber } : {}),
           ...(fields.date ? { date: fields.date } : {}),
-          ...(fields.title ? { title: fields.title } : {}),
           ...(fields.customerName ? { customerName: fields.customerName } : {}),
           ...(fields.document ? { document: fields.document } : {}),
           ...(fields.city ? { city: fields.city } : {}),
@@ -235,6 +235,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           ? withG3Suggestion(p, {
               ...(fields.sku ? { sku: fields.sku } : {}),
               ...(fields.quantity != null ? { quantity: String(fields.quantity) } : {}),
+              ...(fields.meters != null ? { meters: String(fields.meters).replace(".", ",") } : {}),
             }, costs)
           : p)));
       }
@@ -352,7 +353,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         const msg = `${label}Custo G3 inválido — informe um valor maior ou igual a 0.`;
         setError(msg); toast.error(msg); return;
       }
-      packages.push({ sku: f.sku.trim(), quantity: qty, totalMeters: meters ?? 0, g3Cost: g3, g3UnitCost: f.g3Auto ? (costs[f.sku.trim()] ?? null) : null, title: i === 0 ? form.title.trim() : "" });
+      packages.push({ sku: f.sku.trim(), quantity: qty, totalMeters: meters ?? 0, g3Cost: g3, g3UnitCost: f.g3Auto ? (costs[f.sku.trim()] ?? null) : null, });
     }
     const moneyFields = [
       ["Bruto", form.gross], ["Taxas da plataforma", form.platformFees], ["Frete", form.shippingFees],
@@ -495,6 +496,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               <div className="space-y-1">
                 <label className="font-medium">SKU</label>
                 <Input value={pkgFields[0]!.sku} onChange={(e) => setPackage(0, { sku: e.target.value })} placeholder="SKU do produto" />
+                {skuNames[pkgFields[0]!.sku.trim()] && <p className="text-xs text-muted-foreground">{skuNames[pkgFields[0]!.sku.trim()]}</p>}
               </div>
               <div className="space-y-1">
                 <label className="font-medium">Quantidade</label>
@@ -524,6 +526,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                     <div className="space-y-1">
                       <label className="font-medium">SKU</label>
                       <Input value={pkgFields[i]!.sku} onChange={(e) => setPackage(i, { sku: e.target.value })} placeholder="SKU deste pacote" />
+                      {skuNames[pkgFields[i]!.sku.trim()] && <p className="text-xs text-muted-foreground">{skuNames[pkgFields[i]!.sku.trim()]}</p>}
                     </div>
                     <div className="space-y-1">
                       <label className="font-medium">Quantidade</label>
@@ -592,14 +595,10 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               </div>
             </fieldset>
           )}
-          {(form.title || form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.otherFees || form.reverseShipping) && (
+          {(form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.otherFees || form.reverseShipping) && (
             <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
               <legend className="px-1 font-medium">Plataforma — confira ou edite</legend>
               <div className="grid grid-cols-2 gap-3">
-                <div className="col-span-2 space-y-1">
-                  <label className="font-medium">Título do anúncio</label>
-                  <Input value={form.title} onChange={(e) => set({ title: e.target.value })} placeholder="Título" />
-                </div>
                 {([
                   ["Bruto total (R$)", "gross"], ["Taxas plataforma (R$)", "platformFees"],
                   ["Frete (R$)", "shippingFees"], ["Cupom/desconto (R$)", "coupon"],

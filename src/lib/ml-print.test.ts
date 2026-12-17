@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { hasMlPrintFields, looksLikePlatformPrint, mlPrintPreview, parseMlPrintText } from "./ml-print";
 
 describe("parseMlPrintText — tela Mercado Livre", () => {
-  it("extrai venda, título, SKU, qtd, cliente e dinheiro visível", () => {
+  it("extrai venda, SKU (título nunca sobe), qtd, cliente e dinheiro visível", () => {
     const f = parseMlPrintText([
       "Mercado Livre — Detalhe da venda",
       "Venda #2000016673922173",
@@ -23,9 +23,9 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
     expect(f).toMatchObject({
       saleNumber: "2000016673922173",
       date: "2026-12-16",
-      title: "Cabo Flexível 2,5mm 100 Metros Preto Cobre",
       sku: "104095",
       quantity: 2,
+      meters: 100,
       customerName: "Leandro Silva",
       city: "Maringá",
       state: "PR",
@@ -38,6 +38,8 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       bonuses: 2.8,
       platform: "mercadolivre",
     });
+    expect(f).not.toHaveProperty("title");
+    expect(mlPrintPreview(f).some((r) => r.label === "Título")).toBe(false);
     expect(mlPrintPreview(f)).toContainEqual({ label: "Bruto (total da venda)", value: "R$ 95,06" });
     expect(looksLikePlatformPrint("Mercado Livre tarifa de venda")).toBe(true);
   });
@@ -62,6 +64,23 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       platform: "shopee",
     });
     expect(f.refunds).toBeUndefined();
+  });
+
+  it("do título só sai a metragem: Rolo 20mt = LANCE 20, título não grava", () => {
+    const f = parseMlPrintText([
+      "Mercado Livre — Detalhe da venda",
+      "Venda #2000016710015735",
+      "Cabo Conducab 6x22 awg Flexível Cobre Sem Blindagem Rolo 20mt Preto",
+      "SKU: 104027",
+      "1 unidade",
+      "Preço do produto R$ 131,19",
+      "Tarifa de venda -R$ 13,86",
+    ].join("\n"));
+    expect(f.meters).toBe(20);
+    expect(f).not.toHaveProperty("title");
+    expect(mlPrintPreview(f)).toContainEqual({ label: "LANCE (do título)", value: "20 m" });
+    // Bitola em mm não vira metragem.
+    expect(parseMlPrintText("Mercado Livre Cabo 2,5mm Preto").meters).toBeUndefined();
   });
 
   it("não inventa quando nada é reconhecido", () => {

@@ -394,7 +394,7 @@ export type ConsolidatedSale = {
  * cabeçalho vêm do primeiro pacote; se algum pacote estiver cancelado, o
  * status consolidado reflete o cancelamento.
  */
-export function consolidateSale(packages: Order[], costs: CostMap): ConsolidatedSale {
+export function consolidateSale(packages: Order[], costs: CostMap, skuNames: Record<string, string> = {}): ConsolidatedSale {
   const sorted = sortPackages(packages);
   const first = sorted[0]!;
   const sum = (f: (o: Order) => number) => sorted.reduce((s, o) => s + f(o), 0);
@@ -403,13 +403,16 @@ export function consolidateSale(packages: Order[], costs: CostMap): Consolidated
   const totalG3 = sum((o) => lineCmv(o, costs));
   const cancelled = sorted.find((o) => o.is_cancelled);
   const distinctSkus = [...new Set(sorted.map((o) => o.sku).filter(Boolean))];
-  const distinctTitles = [...new Set(sorted.map((o) => o.title).filter(Boolean))];
+  // Nome exibido = cadastrado por SKU (sku_costs.description);
+  // título gravado na venda (planilha) só entra sem cadastro.
+  const displayNames = sorted.map((o) => skuNames[o.sku]?.trim() || o.title || "").filter(Boolean);
+  const distinctTitles = [...new Set(displayNames)];
   return {
     key: saleIdentityKey(first),
     channel: first.channel, external_id: first.external_id,
     packages: sorted, representative: first, packageCount: sorted.length,
     skuLabel: distinctSkus.length <= 1 ? (first.sku || "") : `${first.sku} +${distinctSkus.length - 1}`,
-    titleLabel: distinctTitles.length <= 1 ? (first.title || "") : `${first.title} +${distinctTitles.length - 1}`,
+    titleLabel: distinctTitles.length <= 1 ? (distinctTitles[0] ?? "") : `${distinctTitles[0]} +${distinctTitles.length - 1}`,
     totalMeters, quantity: sum((o) => Number(o.quantity) || 0),
     gross: sum((o) => Number(o.gross) || 0),
     platformFees: sum((o) => isCleanCancelled(o) ? 0 : Number(o.platform_fees) || 0),
@@ -439,8 +442,8 @@ export function groupSales(orders: Order[]): Order[][] {
   return [...groups.values()].map(sortPackages);
 }
 
-export function consolidateSales(orders: Order[], costs: CostMap): ConsolidatedSale[] {
-  return groupSales(orders).map((pkgs) => consolidateSale(pkgs, costs));
+export function consolidateSales(orders: Order[], costs: CostMap, skuNames: Record<string, string> = {}): ConsolidatedSale[] {
+  return groupSales(orders).map((pkgs) => consolidateSale(pkgs, costs, skuNames));
 }
 
 export type Dre = {

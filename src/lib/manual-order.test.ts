@@ -130,17 +130,18 @@ describe("Novo Pedido — dinheiro do print da plataforma", () => {
     const rows = buildManualOrderRows({
       ...base,
       packages: [
-        { sku: "104095", quantity: 1, totalMeters: 100, g3Cost: null, title: "Cabo Flexível" },
+        { sku: "104095", quantity: 1, totalMeters: 100, g3Cost: null },
         { sku: "104095", quantity: 1, totalMeters: 100, g3Cost: null },
       ],
       gross: 95.06, platformFees: 14.12, shippingFees: 15.05,
       discounts: 9.51, bonuses: 2.8, refunds: 0, otherFees: 1.5, reverseShipping: 3,
     });
+    // Título nunca sobe pelo manual/print: nome é o cadastrado por SKU.
     expect(rows[0]).toMatchObject({
-      title: "Cabo Flexível", gross: 95.06, platform_fees: 14.12,
+      title: "", gross: 95.06, platform_fees: 14.12,
       shipping_fees: 15.05, discounts: 9.51, bonuses: 2.8,
       other_fees: 1.5, reverse_shipping: 3,
     });
-    expect(rows[1]).toMatchObject({ gross: 0, platform_fees: 0, shipping_fees: 0, discounts: 0, bonuses: 0 });
+    expect(rows[1]).toMatchObject({ title: "", gross: 0, platform_fees: 0, shipping_fees: 0, discounts: 0, bonuses: 0 });
   });
 });
