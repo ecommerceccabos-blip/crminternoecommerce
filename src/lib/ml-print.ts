@@ -87,6 +87,10 @@ export function normalizeMlPdfText(raw: string): string {
     // "R$ 1 7 1 1 u n id a d e": o último dígito solto é a
     // quantidade, não parte do preço — protege antes de juntar.
     s = s.replace(/(\d) (\d)(?=\s+(?:u\s*n\s*i\s*d\s*a\s*d\s*e|unidades?)\b)/gi, "$1\u0001$2");
+    // "6 2 0 1 9 2 de dezembro": o último dígito solto é o dia da
+    // data da anotação (Pedido G3 nas Observações), não parte do
+    // número — protege igual à quantidade.
+    s = s.replace(/(\d) (\d)(?=\s+de\s+(?:janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b)/gi, "$1\u0001$2");
     for (let i = 0; i < 4; i++) {
       // Só junta dígito solto com dígito solto ("3 2 8,8 0" ->
       // 328,80); nunca cola número inteiro no próximo
@@ -136,6 +140,7 @@ export function normalizeMlPdfText(raw: string): string {
       .replace(/totalareceber/gi, "Total a receber")
       .replace(/detalhedavenda/gi, "Detalhe da venda")
       .replace(/statusdavenda/gi, "Status da venda")
+      .replace(/observa[çc][õo]esadicionar/gi, "Observações Adicionar")
       .replace(/observa[çc][õo]es/gi, "Observações");
   }).join("\n");
 }
@@ -275,14 +280,32 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   }
 
   // Pedido G3 anotado nas Observações da venda no ML: número curto
-  // sozinho logo depois do título "Observações" (ex.: 62561).
-  // Pode haver "Observações" vazia na 1ª página e a anotação de
-  // verdade na 2ª: procura em todas, na ordem.
-  for (let obsIndex = 0; obsIndex < lines.length && !out.g3Order; obsIndex++) {
-    if (!/^observa[çc][õo]es\b/i.test(lines[obsIndex]!)) continue;
-    for (const line of lines.slice(obsIndex, obsIndex + 5)) {
-      const m = line.match(/^(?:observa[çc][õo]es(?:\s+adicionar\s+nota)?\s*)?(\d{5,7})(?:\s+(?:\d{1,2}\s+de\s+\w+|adicionada\b).*)?$/i);
-      if (m && m[1] !== out.saleNumber && m[1] !== out.invoice) { out.g3Order = m[1]; break; }
+  // sozinho logo depois do título "Observações" (ex.: 62019 na 2ª
+  // página do PDF). Pode haver "Observações" vazia na 1ª página e
+  // a anotação de verdade na 2ª: procura em todas, na ordem. No
+  // navegador o pdf.js/OCR pode colar o título ("Observações
+  // Adicionar nota" sem quebra, "ObservaçõesAdicionar"), pôr data/
+  // autor na mesma linha ou espaçar os dígitos ("6 2 0 1 9") —
+  // por isso a busca é no texto corrido depois de cada
+  // "Observações", não só linha começando com o título.
+  for (const obs of flat.matchAll(/observa[çc][õo]es/gi)) {
+    if (out.g3Order) break;
+    const after = flat.slice((obs.index ?? 0) + obs[0].length, (obs.index ?? 0) + obs[0].length + 260)
+      .replace(/^\s*adicionar\s+nota\b/i, " ");
+    for (const m of after.matchAll(/(?<!\d)(\d{5,7}|\d(?: \d){4,6})(?!\d)/g)) {
+      const candidate = digits(m[1]!);
+      if (candidate.length < 5 || candidate.length > 7) continue;
+      if (candidate === out.saleNumber || candidate === out.invoice) continue;
+      // Só aceita com cara de anotação: número logo no começo do
+      // bloco ou seguido da data/autor da nota ("2 de dezembro |
+      // 08:52 Adicionada de Vendas por..."). CEP/telefone soltos
+      // mais adiante no rodapé não viram Pedido G3.
+      const before = after.slice(0, m.index ?? 0);
+      const around = after.slice(m.index ?? 0, (m.index ?? 0) + 120);
+      if (before.trim().length <= 2 || /adicionada|de\s+(?:janeiro|fevereiro|mar[çc]o|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b/i.test(around)) {
+        out.g3Order = candidate;
+        break;
+      }
     }
   }
 

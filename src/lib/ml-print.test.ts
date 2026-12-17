@@ -129,7 +129,7 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
     expect(mlPrintPreview(f)).toContainEqual({ label: "Pedido G3", value: "62561" });
   });
 
-  it("PDF ML real 2000016378874533: bruto, cliente, endereço, cupom pela chave, data do pagamento e publicidade", () => {
+  it("PDF ML real 2000016378874533: bruto, cliente, endereço, cupom pela chave, data do pagamento", () => {
     const f = parseMlPrintText([
       "17/12/2026, 12:43 Status da venda",
       "V e n d a D e ta lh e d a ve n d a Im p rim ir d a d o s I n fo rm a çõ es d a v en d a P a g a m e n to 1 d ic 0 9 :4 8 AP R O V AD #2 0 0 0 0 16 3 7 8 8 7 4 5 3 3 hs",
@@ -177,6 +177,23 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
     expect(mlPrintPreview(f)).toContainEqual({ label: "Bairro", value: "Fátima" });
     expect(mlPrintPreview(f)).toContainEqual({ label: "Publicidade", value: "Sim" });
     expect(mlPrintPreview(f)).toContainEqual({ label: "Total a receber (documento)", value: "R$ 127,47" });
+  });
+
+  it("Pedido G3 das Observações da 2ª página mesmo com título colado/espaçado (62019)", () => {
+    // Como o pdf.js/OCR entrega no navegador: título colado no
+    // botão, cabeçalho na mesma linha e dígitos espaçados.
+    for (const page2 of [
+      "17/12/2026, 12:43 Status da venda\nObservaçõesAdicionar nota\n62019\n2 de dezembro | 08:52 Adicionada de Vendas por CCABOS",
+      "O b se rv a çõ e s Adicionar nota 6 2 0 1 9 2 de dezembro Adicionada de Vendas por CCABOS",
+      "Observações Adicionar nota 62019 2 de dezembro | 08:52 Adicionada de Vendas por CCABOS COMERCIO DE FIOS",
+    ]) {
+      const f = parseMlPrintText(`Mercado Livre\nNF-e #6222/2\n${page2}`);
+      expect(f.g3Order).toBe("62019");
+      expect(f.invoice).toBe("6222");
+    }
+    // Observações vazia não pega número do rodapé.
+    const empty = parseMlPrintText("Mercado Livre\nObservações Adicionar nota\nTrabalhe conosco CEP 06233-903 Copyright 1999-2026");
+    expect(empty.g3Order).toBeUndefined();
   });
 
   it("não inventa quando nada é reconhecido", () => {

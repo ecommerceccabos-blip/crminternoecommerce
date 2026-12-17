@@ -15,7 +15,7 @@ import { g3PrintPreview, hasG3PrintFields, parseG3PrintText } from "@/lib/g3-pri
 import { hasMlPrintFields, looksLikePlatformPrint, mlPrintPreview, parseMlPrintText } from "@/lib/ml-print";
 import { joinPdfTextItems, joinSalePdfPages, saleFileKind, salePdfPageNumbers, type PdfTextItem } from "@/lib/sale-file";
 import { missingReadingFields, readingChecklist, type ReadingChecklistKey } from "@/lib/reading-checklist";
-import { platformAccount } from "@/lib/platform-account";
+import { platformAccount, saleProfit } from "@/lib/platform-account";
 
 /** OCR leve no navegador (tesseract.js via CDN, sem chave): a
  *  imagem enviada não sai do aparelho. Carrega só ao subir um
@@ -368,8 +368,32 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       const pdfjs = await loadPdfJs();
       const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
       const pages = await Promise.all(salePdfPageNumbers(doc.numPages).map((n) => doc.getPage(n)));
-      const text = joinSalePdfPages(await Promise.all(pages.map(async (page) => joinPdfTextItems((await page.getTextContent()).items))));
+      let text = joinSalePdfPages(await Promise.all(pages.map(async (page) => joinPdfTextItems((await page.getTextContent()).items))));
       const recognized = hasG3PrintFields(parseG3PrintText(text)) || hasMlPrintFields(parseMlPrintText(text));
+      // Texto da 1ª página legível mas Pedido G3 não veio (a
+      // anotação fica nas Observações da 2ª página e o texto dela
+      // pode vir quebrado): renderiza SÓ a 2ª página e lê no OCR,
+      // juntando ao texto antes de preencher — sem isso o G3 fica
+      // vazio mesmo com o resto todo lido.
+      if (text.length >= 40 && recognized && pages.length > 1 && !parseMlPrintText(text).g3Order) {
+        try {
+          const page = pages[1]!;
+          const viewport = page.getViewport({ scale: 2 });
+          const canvas = document.createElement("canvas");
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            await page.render({ canvasContext: ctx, viewport }).promise;
+            const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png"));
+            if (blob) {
+              const Tesseract = await loadTesseract();
+              const { data } = await Tesseract.recognize(new File([blob], "venda-pagina-2.png", { type: "image/png" }), "por+eng");
+              if (data.text?.trim()) text = joinSalePdfPages([text, data.text]);
+            }
+          }
+        } catch { /* OCR da 2ª página é reserva: segue com o texto */ }
+      }
       if (text.length >= 40 && recognized && applySaleText(text)) return;
       // Sem texto legível (PDF escaneado/print): renderiza as
       // páginas lidas e lê com o mesmo OCR da imagem.
@@ -593,6 +617,20 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
     ["Bônus", accountMoney.bonuses, "+"], ["Outras taxas", accountMoney.otherFees, "-"],
     ["Envio reverso", accountMoney.reverseShipping, "-"], ["Estorno", accountMoney.refunds, "-"],
   ];
+  // Gordura/prejuízo: total a receber da plataforma menos o
+  // Custo G3 total dos pacotes. Custo de cada pacote = digitado/
+  // sugerido no campo; vazio, tenta preço do metro × LANCE × qtd
+  // do SKU cadastrado; sem isso, pacote fica como faltante.
+  const packageCosts = pkgFields.slice(0, pkgCount).map((p) => {
+    const typed = parseMoney(p.g3);
+    if (typed != null && !Number.isNaN(typed) && typed >= 0) return typed;
+    const meters = parseDecimal(p.meters);
+    const qty = parseDecimal(p.quantity);
+    return meters != null && !Number.isNaN(meters)
+      ? suggestedManualG3(p.sku, meters, costs, qty)
+      : null;
+  });
+  const profit = saleProfit(account.totalToReceive, packageCosts);
 
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
@@ -822,6 +860,24 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                   </>
                 )}
               </div>
+              {!accountInvalid && (
+                <div className={`rounded-md border p-3 ${profit.profit < 0 ? "border-destructive bg-destructive/5" : profit.profit > 0 ? "border-green-600 bg-green-600/5" : ""}`}>
+                  <p className="font-medium">Gordura da venda</p>
+                  <p className="mt-1">
+                    Total a receber {fmtBRL(account.totalToReceive)} - Custo G3 total {fmtBRL(profit.g3Total)}
+                    {pkgCount > 1 && <> ({packageCosts.map((c, i) => `Pacote ${i + 1}: ${c != null ? fmtBRL(c) : "sem custo"}`).join(" + ")})</>}
+                    {" = "}
+                    <strong className={profit.profit < 0 ? "text-destructive" : profit.profit > 0 ? "text-green-700" : ""}>
+                      {profit.profit < 0 ? `Prejuízo de ${fmtBRL(Math.abs(profit.profit))}` : profit.profit > 0 ? `Gordura de ${fmtBRL(profit.profit)}` : "Sem gordura nem prejuízo: R$ 0,00"}
+                    </strong>
+                  </p>
+                  {profit.missingPackages > 0 && (
+                    <p className="mt-1 font-medium text-destructive">
+                      ⚠ {profit.missingPackages} pacote(s) sem Custo G3 — a gordura acima ainda não desconta esse custo. Cadastre o preço do metro do SKU ou preencha o Custo G3 do pacote.
+                    </p>
+                  )}
+                </div>
+              )}
               <p className="text-xs text-muted-foreground">Valores totais da venda, gravam uma vez só ao salvar. O total do documento é só conferência da conta. A planilha depois só completa o que estiver vazio.</p>
             </fieldset>
           )}

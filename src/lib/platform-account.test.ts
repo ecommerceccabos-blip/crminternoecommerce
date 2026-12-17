@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { platformAccount } from "./platform-account";
+import { platformAccount, saleProfit } from "./platform-account";
 
 describe("platformAccount", () => {
   it("171 - 23,08 - 20,45 = 127,47 e bate com o documento", () => {
@@ -32,5 +32,20 @@ describe("platformAccount", () => {
     expect(account.totalToReceive).toBe(90);
     expect(account.difference).toBeNull();
     expect(account.matchesDocument).toBeNull();
+  });
+});
+
+describe("saleProfit (gordura)", () => {
+  it("total a receber menos Custo G3 dos pacotes = gordura", () => {
+    expect(saleProfit(127.47, [28.3])).toEqual({ g3Total: 28.3, profit: 99.17, missingPackages: 0 });
+    expect(saleProfit(127.47, [50, 30.5])).toEqual({ g3Total: 80.5, profit: 46.97, missingPackages: 0 });
+  });
+
+  it("custo maior que o total a receber = prejuízo (negativo)", () => {
+    expect(saleProfit(97.05, [83.4, 20])).toEqual({ g3Total: 103.4, profit: -6.35, missingPackages: 0 });
+  });
+
+  it("pacote sem custo conta como faltante, sem inventar zero", () => {
+    expect(saleProfit(127.47, [28.3, null])).toEqual({ g3Total: 28.3, profit: 99.17, missingPackages: 1 });
   });
 });

@@ -29,6 +29,28 @@ export type PlatformAccount = {
   matchesDocument: boolean | null;
 };
 
+export type SaleProfit = {
+  /** Soma do Custo G3 de todos os pacotes. */
+  g3Total: number;
+  /** Total a receber da plataforma - Custo G3 total. */
+  profit: number;
+  /** Pacotes sem Custo G3 conhecido (conta ainda incompleta). */
+  missingPackages: number;
+};
+
+/** Gordura/prejuízo da venda no Novo Pedido: total a receber da
+ *  plataforma menos o Custo G3 total dos pacotes. Pacote sem
+ *  custo conhecido entra como faltante (não inventa zero). */
+export function saleProfit(totalToReceive: number, packageCosts: (number | null | undefined)[]): SaleProfit {
+  const known = packageCosts.filter((c): c is number => c != null && Number.isFinite(c));
+  const g3Total = cents(known.reduce((sum, c) => sum + c, 0));
+  return {
+    g3Total,
+    profit: cents(totalToReceive - g3Total),
+    missingPackages: packageCosts.length - known.length,
+  };
+}
+
 const cents = (n: number) => Math.round(n * 100) / 100;
 const value = (n?: number | null) => (n != null && Number.isFinite(n) ? n : 0);
 
