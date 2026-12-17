@@ -11,7 +11,7 @@ import { buildManualOrderRows, normalizeSaleNumber, suggestedManualG3 } from "@/
 import { fetchCosts } from "@/lib/data";
 import { fmtBRL, type CostMap } from "@/lib/finance";
 import { lockedDateReason } from "@/lib/locked-years";
-import { g3PrintPreview, hasG3PrintFields, parseG3PrintText, type G3PrintFields } from "@/lib/g3-print";
+import { firstClipboardImage, g3PrintPreview, hasG3PrintFields, parseG3PrintText, type G3PrintFields } from "@/lib/g3-print";
 
 /** OCR leve no navegador (tesseract.js via CDN, sem chave): a
  *  imagem não sai do aparelho. Carrega só quando ele envia um
@@ -74,6 +74,15 @@ const initialForm = () => ({
   invoice: "",
   g3Order: "",
   notes: "",
+  // Dados do cliente só entram pelo print do G3 (campos aparecem
+  // para conferir/corrigir quando o print reconhecer algum).
+  customerName: "",
+  document: "",
+  address: "",
+  neighborhood: "",
+  city: "",
+  state: "",
+  cep: "",
 });
 
 /** Campos de CADA pacote: SKU, quantidade, LANCE e Custo G3.
@@ -159,8 +168,16 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       setForm((prev) => ({
         ...prev,
         ...(fields.saleNumber ? { orderNumber: fields.saleNumber } : {}),
+        ...(fields.date ? { date: fields.date } : {}),
         ...(fields.invoice ? { invoice: fields.invoice } : {}),
         ...(fields.g3Order ? { g3Order: fields.g3Order } : {}),
+        ...(fields.customerName ? { customerName: fields.customerName } : {}),
+        ...(fields.document ? { document: fields.document } : {}),
+        ...(fields.address ? { address: fields.address } : {}),
+        ...(fields.neighborhood ? { neighborhood: fields.neighborhood } : {}),
+        ...(fields.city ? { city: fields.city } : {}),
+        ...(fields.state ? { state: fields.state } : {}),
+        ...(fields.cep ? { cep: fields.cep } : {}),
       }));
       setPkgFields((prev) => prev.map((p, j) => (j === 0
         ? withG3Suggestion(p, {
@@ -262,6 +279,13 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         invoiceNumber: form.invoice.trim(),
         internalOrderId: form.g3Order.trim(),
         notes: form.notes.trim(),
+        buyerName: form.customerName,
+        document: form.document,
+        address: form.address,
+        neighborhood: form.neighborhood,
+        city: form.city,
+        state: form.state,
+        cep: form.cep,
       });
       const { error: insertError } = await supabase.from("orders").insert(rows);
       if (insertError) {
@@ -300,7 +324,18 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
 
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent
+        className="max-h-[90vh] overflow-y-auto"
+        onPaste={(e) => {
+          // Colar print com Ctrl+V igual ao chat: imagem na área de
+          // transferência lê e preenche para conferir; texto colado
+          // segue normal no campo.
+          const file = firstClipboardImage(e.clipboardData);
+          if (!file) return;
+          e.preventDefault();
+          if (!readingPrint) void readG3Print(file);
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Novo Pedido</DialogTitle>
           <DialogDescription>Só o número do pedido é obrigatório — registre a venda e os pacotes agora e complete depois com a planilha da plataforma.</DialogDescription>
@@ -311,7 +346,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               <Button type="button" size="sm" variant="outline" disabled={readingPrint} onClick={() => printInputRef.current?.click()}>
                 {readingPrint ? "Lendo print…" : "Enviar print do G3"}
               </Button>
-              <span className="text-xs text-muted-foreground">Lê a imagem e preenche Nº da venda, SKU, quantidade, LANCE, NF-e e Pedido G3. Confira antes de salvar — nada salva sozinho.</span>
+              <span className="text-xs text-muted-foreground">Ou cole o print aqui com <strong>Ctrl+V</strong>, igual ao chat. Lê a imagem e preenche Nº da venda, data, SKU, quantidade, LANCE, NF-e, Pedido G3 e os dados do cliente (nome, endereço, bairro, cidade/UF, CEP e CPF/CNPJ). Confira antes de salvar — nada salva sozinho.</span>
             </div>
             <input
               ref={printInputRef}
@@ -323,7 +358,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
             {printError && <p className="text-sm text-destructive">{printError}</p>}
             {printPreview && (
               <div className="flex gap-3">
-                <img src={printPreview.url} alt="Print do G3 enviado" className="max-h-28 rounded border object-contain" />
+                <img src={printPreview.url} alt="Print do G3 enviado ou colado" className="max-h-28 rounded border object-contain" />
                 <div className="text-xs">
                   <p className="font-medium">Reconhecido no print — confira nos campos abaixo:</p>
                   <ul className="mt-1 space-y-0.5">
@@ -414,6 +449,45 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
             <Input value={form.invoice} onChange={(e) => set({ invoice: e.target.value })} placeholder="Nº da NF-e (opcional)" />
             <p className="text-xs text-muted-foreground">Série automática quando a planilha completar: Mercado Livre série 02 · Shopee série 04.</p>
           </div>
+          {/* Dados do cliente vindos do print do G3: só aparecem
+              quando o print reconheceu algum, editáveis para
+              conferir/corrigir antes de salvar. Endereço/bairro
+              gravam na observação (sem campo próprio no pedido). */}
+          {(form.customerName || form.document || form.address || form.neighborhood || form.city || form.state || form.cep) && (
+            <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
+              <legend className="px-1 font-medium">Cliente (do print do G3 — confira)</legend>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="font-medium">Nome do cliente</label>
+                  <Input value={form.customerName} onChange={(e) => set({ customerName: e.target.value })} placeholder="Nome do cliente" />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium">CPF/CNPJ</label>
+                  <Input value={form.document} onChange={(e) => set({ document: e.target.value })} placeholder="CPF ou CNPJ" />
+                </div>
+                <div className="col-span-2 space-y-1">
+                  <label className="font-medium">Endereço</label>
+                  <Input value={form.address} onChange={(e) => set({ address: e.target.value })} placeholder="Endereço (vai na observação)" />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium">Bairro</label>
+                  <Input value={form.neighborhood} onChange={(e) => set({ neighborhood: e.target.value })} placeholder="Bairro (vai na observação)" />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium">CEP</label>
+                  <Input value={form.cep} onChange={(e) => set({ cep: e.target.value })} placeholder="00000-000" />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium">Cidade</label>
+                  <Input value={form.city} onChange={(e) => set({ city: e.target.value })} placeholder="Cidade" />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium">UF</label>
+                  <Input value={form.state} maxLength={2} onChange={(e) => set({ state: e.target.value.toUpperCase() })} placeholder="UF" />
+                </div>
+              </div>
+            </fieldset>
+          )}
           <div className="col-span-2 space-y-1">
             <label className="font-medium">Observação</label>
             <Textarea rows={3} value={form.notes} onChange={(e) => set({ notes: e.target.value })} placeholder="Observação (opcional)" />

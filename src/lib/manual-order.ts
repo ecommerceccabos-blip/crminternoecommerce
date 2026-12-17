@@ -1,4 +1,4 @@
-import { meterPriceTotal, orderKeyWithVolume, type CostMap } from "./finance";
+import { docType, meterPriceTotal, orderKeyWithVolume, type CostMap } from "./finance";
 
 /** Sugestão de Custo G3 do pacote manual: preço do metro do SKU
  *  (aba Custo G3) × LANCE × quantidade do pacote. Sem preço
@@ -40,6 +40,18 @@ export type ManualOrderInput = {
   invoiceNumber: string;
   internalOrderId: string;
   notes: string;
+  /** Dados do cliente vindos do print do G3 (opcionais; sem print
+   *  gravam vazios e a planilha da plataforma completa depois). */
+  buyerName?: string;
+  /** CPF/CNPJ (só dígitos ou formatado; tipo sai do tamanho). */
+  document?: string;
+  city?: string;
+  /** UF (2 letras). */
+  state?: string;
+  cep?: string;
+  /** Sem campo próprio no pedido: endereço/bairro vão na observação. */
+  address?: string;
+  neighborhood?: string;
 };
 
 /** Monta as linhas do pré-cadastro manual: 1 linha por pacote, com
@@ -50,6 +62,16 @@ export type ManualOrderInput = {
  *  completa depois, casando cada pacote pelo SKU. */
 export function buildManualOrderRows(input: ManualOrderInput) {
   const externalId = normalizeSaleNumber(input.externalId);
+  const document = (input.document ?? "").replace(/\D/g, "");
+  // Endereço/bairro do print do G3 não têm campo no pedido: entram
+  // na observação (sem duplicar se já estiverem lá).
+  const addressNote = [
+    input.address?.trim() ? `Endereço: ${input.address.trim()}` : "",
+    input.neighborhood?.trim() ? `Bairro: ${input.neighborhood.trim()}` : "",
+  ].filter(Boolean).join(" — ");
+  const notes = addressNote && !input.notes.includes(addressNote)
+    ? [input.notes.trim(), addressNote].filter(Boolean).join("\n")
+    : input.notes;
   return input.packages.map((pkg, i) => ({
     channel: MANUAL_CHANNEL,
     external_id: externalId,
@@ -66,13 +88,13 @@ export function buildManualOrderRows(input: ManualOrderInput) {
     g3_unit_cost: pkg.g3UnitCost ?? null,
     invoice_number: input.invoiceNumber,
     internal_order_id: input.internalOrderId,
-    buyer_name: "",
-    document: "",
-    doc_type: "",
-    city: "",
-    state: "",
-    cep: "",
-    notes: input.notes,
+    buyer_name: input.buyerName?.trim() ?? "",
+    document,
+    doc_type: docType(document),
+    city: input.city?.trim() ?? "",
+    state: (input.state ?? "").trim().toUpperCase(),
+    cep: input.cep?.trim() ?? "",
+    notes,
     platform_fees: 0,
     shipping_fees: 0,
     reverse_shipping: 0,

@@ -64,6 +64,41 @@ describe("Novo Pedido manual — SKU por pacote", () => {
   });
 });
 
+describe("Novo Pedido manual — dados do cliente do print do G3", () => {
+  it("grava cliente/CPF/cidade/UF/CEP e endereço+bairro na observação", () => {
+    const rows = buildManualOrderRows({
+      ...base,
+      notes: "",
+      packages: [{ sku: "104095", quantity: 1, totalMeters: 10, g3Cost: null }],
+      buyerName: "LEANDRO SILVA",
+      document: "008.649.099-00",
+      address: "RUA NATHALINO CARNIEL, 185",
+      neighborhood: "JARDIM HANOVER",
+      city: "MARINGA",
+      state: "pr",
+      cep: "87065-610",
+    });
+    expect(rows[0]).toMatchObject({
+      buyer_name: "LEANDRO SILVA",
+      document: "00864909900",
+      doc_type: "CPF",
+      city: "MARINGA",
+      state: "PR",
+      cep: "87065-610",
+      notes: "Endereço: RUA NATHALINO CARNIEL, 185 — Bairro: JARDIM HANOVER",
+    });
+  });
+  it("CNPJ de 14 dígitos vira doc_type CNPJ e observação dele é mantida", () => {
+    const rows = buildManualOrderRows({
+      ...base,
+      packages: [{ sku: "104095", quantity: 1, totalMeters: 10, g3Cost: null }],
+      document: "12.345.678/0001-90",
+      address: "Rua X, 1",
+    });
+    expect(rows[0]).toMatchObject({ document: "12345678000190", doc_type: "CNPJ", notes: "obs\nEndereço: Rua X, 1" });
+  });
+});
+
 describe("Novo Pedido manual — sugestão pelo preço do metro", () => {
   it("sugere preço do metro do SKU x LANCE x quantidade; sem preço ou sem LANCE, nada", () => {
     expect(suggestedManualG3("104095", 30, { "104095": 2.5 })).toBe(75);
