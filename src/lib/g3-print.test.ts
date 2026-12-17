@@ -59,7 +59,7 @@ describe("parseG3PrintText", () => {
     });
     expect(g3PrintPreview(f)).toContainEqual({ label: "Data", value: "16/12/2026" });
     expect(g3PrintPreview(f)).toContainEqual({ label: "Cupom fiscal (NF-e)", value: "000.006.540/02" });
-    expect(g3PrintPreview(f)).toContainEqual({ label: "Tipo de cliente", value: "B2C (CPF)" });
+    expect(g3PrintPreview(f)).toContainEqual({ label: "Venda", value: "B2C" });
     expect(g3PrintPreview(f)).toContainEqual({ label: "Cidade/UF", value: "MARINGA/PR" });
   });
 

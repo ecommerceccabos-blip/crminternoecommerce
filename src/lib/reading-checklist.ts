@@ -19,7 +19,7 @@ export const READING_CHECKLIST_FIELDS: { key: ReadingChecklistKey; label: string
   { key: "meters", label: "LANCE" },
   { key: "g3Order", label: "Pedido G3" },
   { key: "invoice", label: "Cupom fiscal (NF-e)" },
-  { key: "docType", label: "Tipo de cliente (B2B/B2C)" },
+  { key: "docType", label: "Venda (B2B/B2C)" },
   { key: "city", label: "Cidade" },
   { key: "state", label: "UF" },
   { key: "gross", label: "Bruto" },

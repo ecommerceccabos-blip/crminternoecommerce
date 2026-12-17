@@ -541,7 +541,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         const { patch, filled } = fillOnlyEmpty(e as unknown as Record<string, unknown>, incoming,
           [["sku", "SKU"], ["quantity", "quantidade"], ["gross", "bruto"], ["platform_fees", "tarifa"],
            ["shipping_fees", "frete"], ["discounts", "cupom"], ["bonuses", "bônus"], ["refunds", "estorno"],
-           ["doc_type", "tipo de cliente (B2B/B2C)"], ["city", "cidade"], ["state", "UF/região"],
+           ["doc_type", "venda (B2B/B2C)"], ["city", "cidade"], ["state", "UF/região"],
            ["total_meters", "LANCE"], ["g3_cost", "Custo G3"], ["g3_unit_cost", "METRO G3"],
            ["invoice_number", "NF-e"], ["cancel_invoice_number", "NF-e de devolução"],
            ["internal_order_id", "Pedido G3"], ["purpose", "finalidade"], ["stock_source", "estoque"],

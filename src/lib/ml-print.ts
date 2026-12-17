@@ -488,7 +488,7 @@ export function mlPrintPreview(f: MlPrintFields): { label: string; value: string
   if (f.reverseShipping != null) rows.push({ label: "Envio reverso", value: fmtMoney(f.reverseShipping) });
   if (f.totalToReceive != null) rows.push({ label: "Total a receber (documento)", value: fmtMoney(f.totalToReceive) });
   if (f.city || f.state) rows.push({ label: "Cidade/UF", value: [f.city, f.state].filter(Boolean).join("/") });
-  if (f.docType) rows.push({ label: "Tipo de cliente", value: f.docType === "CNPJ" ? "B2B (CNPJ)" : "B2C (CPF)" });
+  if (f.docType) rows.push({ label: "Venda", value: f.docType === "CNPJ" ? "B2B" : "B2C" });
   if (f.isAdSale) rows.push({ label: "Publicidade", value: "Sim" });
   return rows;
 }

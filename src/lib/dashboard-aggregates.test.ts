@@ -83,8 +83,8 @@ describe("dashboard aggregates", () => {
       o({ external_id: "4", channel: "amazon", order_key: "amazon|4|A|vol1", gross: 20, buyer_name: "Caio" }),
     ];
     expect(customerSplit(orders)).toEqual([
-      expect.objectContaining({ label: "Consumidor final (B2C)", value: 70, sales: 3, clients: 3 }),
-      expect.objectContaining({ label: "CNPJ (B2B)", value: 150, sales: 1, clients: 1 }),
+      expect.objectContaining({ label: "B2C", value: 70, sales: 3, clients: 3 }),
+      expect.objectContaining({ label: "B2B", value: 150, sales: 1, clients: 1 }),
     ]);
     // ML + Shopee + Amazon somam 200 (100% das visíveis); Manual (20) fica fora.
     expect(platformSplit(orders).map((x) => [x.label, x.value, x.sales])).toEqual([["Mercado Livre", 150, 1], ["Shopee", 30, 1], ["Amazon", 20, 1]]);
@@ -133,7 +133,7 @@ describe("dashboard aggregates", () => {
     expect(stockSplit(orders).map((x) => x.label)).toEqual(["Ccabos"]);
     expect(organicSplit(orders).map((x) => x.label)).toEqual(["Orgânicas"]);
     expect(repeatSplit(orders)).toEqual([]);
-    expect(customerSplit(orders).map((x) => x.label)).toEqual(["Consumidor final (B2C)"]);
+    expect(customerSplit(orders).map((x) => x.label)).toEqual(["B2C"]);
     const withNew = [...orders, o({ external_id: "2", order_key: "mercadolivre|2|A|vol1", gross: 50, stock_source: "parceiro-x" })];
     expect(stockSplit(withNew).map((x) => [x.label, x.value])).toEqual([["Ccabos", 100], ["Parceiro X", 50]]);
   });

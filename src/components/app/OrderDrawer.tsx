@@ -679,8 +679,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
                 <option value="cancelada">Cancelada</option>
               </select>
             </dd>
-            <dt className="text-muted-foreground">Tipo de cliente</dt>
-            <dd><select disabled={locked} value={sale.docType} onChange={(e) => setSaleField({ docType: e.target.value })} className={`h-8 w-full rounded-md border bg-transparent px-2 text-sm ${locked ? "border-input" : editableClass}`}><option value="">Não informado</option><option value="CPF">B2C (CPF)</option><option value="CNPJ">B2B (CNPJ)</option></select></dd>
+            <dt className="text-muted-foreground">Venda</dt>
+            <dd><select disabled={locked} value={sale.docType} onChange={(e) => setSaleField({ docType: e.target.value })} className={`h-8 w-full rounded-md border bg-transparent px-2 text-sm ${locked ? "border-input" : editableClass}`}><option value="">Não informado</option><option value="CPF">B2C</option><option value="CNPJ">B2B</option></select></dd>
             <dt className="text-muted-foreground">Cidade</dt>
             <dd><Input disabled={locked} value={sale.city} onChange={(e) => setSaleField({ city: e.target.value })} placeholder="Cidade" className={`h-8 ${fieldClass}`} /></dd>
             <dt className="text-muted-foreground">UF / Região</dt>

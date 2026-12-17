@@ -116,15 +116,15 @@ function splitBy(orders: Order[], labelA: string, labelB: string, isB: (o: Order
   return visibleSides([a, b]);
 }
 
-/** B2C (CPF/sem tipo) x B2B (CNPJ) só pelo doc_type — sem nome/número. */
+/** B2C x B2B só pelo doc_type — sem nome/número. */
 export function customerSplit(orders: Order[]): SplitSide[] {
-  const sides = splitBy(orders, "Consumidor final (B2C)", "CNPJ (B2B)", (o) => o.doc_type === "CNPJ");
+  const sides = splitBy(orders, "B2C", "B2B", (o) => o.doc_type === "CNPJ");
   for (const side of sides) side.clients = side.sales;
   return sides;
 }
 
 /**
- * Card consumidor final x CNPJ: some quando o período não tem nenhum
+ * Card B2C x B2B: some quando o período não tem nenhum
  * documento coletado e, especificamente em 2025 (coleta incompleta),
  * fica sempre oculto mesmo se algum documento existir.
  */

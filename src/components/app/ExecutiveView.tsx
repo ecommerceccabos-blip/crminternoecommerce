@@ -464,7 +464,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       {stage3Count > 0 && (
       <div className={`grid gap-3.5 ${gridColsClass(stage3Count)}`}>
         {customerVisible && customerSides.length > 0 && (
-          <Panel title="Vendas: consumidor final x CNPJ" className="min-h-[230px]">
+          <Panel title="Vendas: B2C x B2B" className="min-h-[230px]">
             <DonutCard sides={customerSides} countLabel={(s) => `${fmtNum(s.clients ?? 0)} vendas`} />
           </Panel>
         )}

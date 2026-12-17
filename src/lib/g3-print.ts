@@ -254,6 +254,6 @@ export function g3PrintPreview(f: G3PrintFields): { label: string; value: string
   if (f.invoice) rows.push({ label: "Cupom fiscal (NF-e)", value: f.invoiceSeries ? `${f.invoice}/${f.invoiceSeries}` : f.invoice });
   if (f.g3Order) rows.push({ label: "Pedido G3", value: f.g3Order });
   if (f.city || f.state) rows.push({ label: "Cidade/UF", value: [f.city, f.state].filter(Boolean).join("/") });
-  if (f.docType) rows.push({ label: "Tipo de cliente", value: f.docType === "CNPJ" ? "B2B (CNPJ)" : "B2C (CPF)" });
+  if (f.docType) rows.push({ label: "Venda", value: f.docType === "CNPJ" ? "B2B" : "B2C" });
   return rows;
 }

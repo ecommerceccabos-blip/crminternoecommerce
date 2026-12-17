@@ -700,7 +700,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               <div className="space-y-1">
                 <label className="font-medium">Venda</label>
                 <select value={form.docType} onChange={(e) => set({ docType: e.target.value })} className="h-10 w-full rounded-md border bg-transparent px-2 text-sm">
-                  <option value="">Não informado</option><option value="CPF">B2C (CPF)</option><option value="CNPJ">B2B (CNPJ)</option>
+                  <option value="">Não informado</option><option value="CPF">B2C</option><option value="CNPJ">B2B</option>
                 </select>
               </div>
               <div className="space-y-1"><label className="font-medium">Cidade</label><Input value={form.city} onChange={(e) => set({ city: e.target.value })} placeholder="Cidade" /></div>
