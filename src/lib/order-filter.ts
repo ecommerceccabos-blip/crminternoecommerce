@@ -11,7 +11,6 @@ import { fiscalCouponFromNotes } from "./fiscal-coupon";
  * com problema: buscar um SKU traz todas as vendas daquele SKU, com e
  * sem custo. Quem isola é o filtro "Sem Custo G3" abaixo.
  */
-export type SearchablePackage = Pick<Order, "channel" | "external_id" | "buyer_name" | "sku" | "document" | "invoice_number" | "internal_order_id" | "notes">;
 
 export function matchesOrderSearch(o: SearchablePackage, query: string): boolean {
   const s = query.trim().toLowerCase();
@@ -19,9 +18,7 @@ export function matchesOrderSearch(o: SearchablePackage, query: string): boolean
   const digits = s.replace(/\D/g, "");
   return (
     o.external_id.toLowerCase().includes(s) ||
-    o.buyer_name.toLowerCase().includes(s) ||
     String(o.sku ?? "").toLowerCase().includes(s) ||
-    (digits.length >= 3 && String(o.document ?? "").replace(/\D/g, "").includes(digits)) ||
     (!!o.invoice_number && formatInvoiceNumber(o.invoice_number, o.channel).toLowerCase().includes(s)) ||
     String(o.internal_order_id ?? "").toLowerCase().includes(s) ||
     fiscalCouponFromNotes(o.notes).toLowerCase().includes(s) // marcador transitório antigo; cupom = NF-e

@@ -10,7 +10,6 @@
  *  como nas planilhas. A planilha da plataforma depois só completa
  *  o que estiver vazio/zero (padrão 2026/2027). */
 
-import { formatDocument } from "./g3-print";
 import { parseFiscalCouponText } from "./fiscal-coupon";
 
 export type MlPrintFields = {
@@ -29,13 +28,10 @@ export type MlPrintFields = {
   /** LANCE (m) tirado do título do anúncio (ex.: "Rolo 20mt" = 20).
    *  Só a metragem sai do título — o título em si nunca grava. */
   meters?: number;
-  customerName?: string;
-  address?: string;
-  neighborhood?: string;
+  /** LGPD: só tipo B2C/B2B, sem nome/número/endereço/bairro/CEP. */
+  docType?: "CPF" | "CNPJ";
   city?: string;
   state?: string;
-  cep?: string;
-  document?: string;
   /** Bruto total da venda (receita por produtos/preço do produto). */
   gross?: number;
   /** Tarifa de venda do ML (positiva). */
@@ -353,26 +349,8 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     if (m > 0 && m <= 10000) out.meters = m;
   }
 
-  // Cliente: "Nome completo Felipe..." (sem dois-pontos no PDF do
-  // ML) ou rótulo comprador/cliente/destinatário/nome.
-  const cleanName = (s: string) => s.replace(/\s+/g, " ")
-    .replace(/([A-Za-zÀ-ÿ]*de)de(?=\s+[A-ZÀ-Þ])/g, "$1 de")
-    .replace(/([a-zà-ÿ])([A-ZÀ-Þ])/g, "$1 $2")
-    .replace(/\bDe\b(?=\s+[A-ZÀ-Þ])/g, "de")
-    .trim();
-  const customer = lines
-    .map((l) => l.match(/nome\s+completo\s*[:#]?\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'\-]{2,60}?)(?=\s+(?:cpf|cnpj|cep|cidade|endere[çc]o|telefone|e-?mail)\b|$)/i)?.[1]
-      ?? l.match(/(?:comprador|cliente|destinat[áa]rio|nome)\s*[:#]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'\-]{2,60}?)(?=\s+(?:cpf|cnpj|cep|cidade|endere[çc]o|telefone|e-?mail)\b|$)/i)?.[1])
-    .find(Boolean);
-  if (customer) out.customerName = cleanName(customer);
-  if (!out.customerName) {
-    // Bloco do comprador no PDF do ML (empresa): "46.648.858
-    // Vinicius Valerio Do 46.648.858 Vinicius Valerio Do" — o nome
-    // fica entre o prefixo do CNPJ e o "Do" repetido.
-    const buyer = flat.match(/\b\d{2}\.\d{3}\.\d{3}\s+([A-ZÀ-Þ][A-Za-zÀ-ÿ]+(?:\s+[A-ZÀ-Þ][A-Za-zÀ-ÿ]+){1,4}?)\s+Do\b/);
-    if (buyer) out.customerName = cleanName(buyer[1]!);
-  }
-
+  // LGPD: nome/endereço/bairro não são coletados; do bloco de
+  // envio só cidade/UF saem (dashboard). Bairro é descartado.
   // Endereço/bairro do bloco "Dados do envio": rua + número numa
   // linha, complemento (Apt) e "- CEP ... - Bairro, Cidade, Estado"
   // na seguinte. O endereço do depósito (Ccabos) nunca entra.
@@ -387,28 +365,11 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   const noAccent = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
   const shippingIndex = lines.findIndex((l) => /dados\s+do\s+envio/i.test(l));
   const shippingLines = shippingIndex >= 0 ? lines.slice(shippingIndex, shippingIndex + 6) : [];
-  const streetLine = shippingLines.find((l) => /^(rua|avenida|av\.?|travessa|alameda|estrada|rodovia|pra[çc]a)\b.*\d+/i.test(l));
-  if (streetLine) {
-    let address = streetLine.replace(/\s+/g, " ").trim();
-    const aptLine = shippingLines.find((l) => /\b(apt|apto|apartamento|bloco|casa|fundos|sala)\b/i.test(l));
-    const apt = aptLine?.match(/\b(apt|apto|apartamento|bloco|casa|fundos|sala)\s*[:#]?\s*([A-Za-z0-9-]+)/i);
-    if (apt && !new RegExp(`\\b${apt[1]}\\s*${apt[2]}\\b`, "i").test(address)) {
-      address = `${address} ${apt[1]![0]!.toUpperCase()}${apt[1]!.slice(1).toLowerCase()} ${apt[2]}`;
-    }
-    out.address = address;
-  }
   const shippingTail = shippingLines.join(" ").match(/cep\s*[:#]?\s*\d{5}-?\d{3}\s*[-–]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?),\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?),\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?)(?=\s+(?:quem\s+recebe|dados\s+do)\b|$)/i);
   if (shippingTail) {
-    out.neighborhood = shippingTail[1]!.trim();
     out.city = shippingTail[2]!.trim();
     const uf = STATE_NAMES[noAccent(shippingTail[3]!)];
     if (uf) out.state = uf;
-  }
-  if (!out.address) {
-    const buyerAddress = lines
-      .map((l) => l.match(/endere[çc]o\s*[:#]?\s*((?:rua|avenida|av\.?|travessa|alameda|estrada|rodovia|pra[çc]a)\b.+?)(?=\s*[-–]\s*[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?\s*[-–]\s*(?:[A-Za-zÀ-ÿ]{2,}|[A-Z]{2})\b|\s+cep\b|$)/i)?.[1])
-      .find(Boolean);
-    if (buyerAddress) out.address = buyerAddress.replace(/\s+/g, " ").trim();
   }
   if (!out.city || !out.state) {
     const buyerCityState = flat.match(/endere[çc]o\b.+?[-–]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?)\s*[-–]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?)\s*[-–]\s*(?:cp|cep)\b/i);
@@ -433,8 +394,6 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     }
   }
   if (/venda\s+por\s+publicidade|publicidade\s*[:#]?\s*sim\b/i.test(flat)) out.isAdSale = true;
-  const cep = flat.match(/\bcep\s*[:#]?\s*(\d{5})-?(\d{3})\b/i) ?? flat.match(/\b(\d{5})-(\d{3})\b/);
-  if (cep) out.cep = `${cep[1]}-${cep[2]}`;
   const doc = firstMatch(flat, [
     /(?:cnpj|cpf)(?:\s*\(mf\))?\s*[:#]?\s*([\d][\d.\/-]{9,}\d)/i,
     /\b(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})\b/,
@@ -442,7 +401,7 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   ]);
   if (doc) {
     const d = digits(doc);
-    if ((d.length === 11 || d.length === 14) && d !== out.saleNumber) out.document = d;
+    if ((d.length === 11 || d.length === 14) && d !== out.saleNumber) out.docType = d.length === 14 ? "CNPJ" : "CPF";
   }
 
   // Dinheiro, só com rótulo na mesma linha. Bruto nunca é o
@@ -516,12 +475,8 @@ export function mlPrintPreview(f: MlPrintFields): { label: string; value: string
   if (f.otherFees != null) rows.push({ label: "Outras taxas", value: fmtMoney(f.otherFees) });
   if (f.reverseShipping != null) rows.push({ label: "Envio reverso", value: fmtMoney(f.reverseShipping) });
   if (f.totalToReceive != null) rows.push({ label: "Total a receber (documento)", value: fmtMoney(f.totalToReceive) });
-  if (f.customerName) rows.push({ label: "Cliente", value: f.customerName });
-  if (f.document) rows.push({ label: f.document.length === 14 ? "CNPJ" : "CPF", value: formatDocument(f.document) });
-  if (f.address) rows.push({ label: "Endereço", value: f.address });
-  if (f.neighborhood) rows.push({ label: "Bairro", value: f.neighborhood });
   if (f.city || f.state) rows.push({ label: "Cidade/UF", value: [f.city, f.state].filter(Boolean).join("/") });
-  if (f.cep) rows.push({ label: "CEP", value: f.cep });
+  if (f.docType) rows.push({ label: "Tipo de cliente", value: f.docType === "CNPJ" ? "B2B (CNPJ)" : "B2C (CPF)" });
   if (f.isAdSale) rows.push({ label: "Publicidade", value: "Sim" });
   return rows;
 }

@@ -5,8 +5,8 @@
 
 export type ReadingChecklistKey =
   | "saleNumber" | "date" | "sku" | "quantity" | "meters" | "g3Order"
-  | "invoice" | "customerName" | "document" | "address" | "neighborhood"
-  | "city" | "state" | "cep" | "gross" | "platformFees" | "shippingFees"
+  | "invoice" | "docType"
+  | "city" | "state" | "gross" | "platformFees" | "shippingFees"
   | "coupon" | "bonuses";
 
 export type ReadingChecklistValues = Partial<Record<ReadingChecklistKey, string | number | boolean | null | undefined>>;
@@ -19,13 +19,9 @@ export const READING_CHECKLIST_FIELDS: { key: ReadingChecklistKey; label: string
   { key: "meters", label: "LANCE" },
   { key: "g3Order", label: "Pedido G3" },
   { key: "invoice", label: "Cupom fiscal (NF-e)" },
-  { key: "customerName", label: "Cliente" },
-  { key: "document", label: "Documento" },
-  { key: "address", label: "Endereço" },
-  { key: "neighborhood", label: "Bairro" },
+  { key: "docType", label: "Tipo de cliente (B2B/B2C)" },
   { key: "city", label: "Cidade" },
   { key: "state", label: "UF" },
-  { key: "cep", label: "CEP" },
   { key: "gross", label: "Bruto" },
   { key: "platformFees", label: "Taxas" },
   { key: "shippingFees", label: "Frete" },

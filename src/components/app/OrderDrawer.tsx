@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { channelLabel, docType, formatInvoiceNumber, invoiceSeries, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, packageMeters, fmtNum, sortPackages, type CostMap, type Order } from "@/lib/finance";
+import { channelLabel, formatInvoiceNumber, invoiceSeries, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, packageMeters, fmtNum, sortPackages, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { existingLockedBanner, existingLockedYearOf, immutableSaleYearOf, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
 import { saleFinancialSummary } from "@/lib/platform-account";
@@ -60,11 +60,11 @@ function generalEditFrom(pkgs: Order[]): GeneralEdit {
 
 /** Edição dos campos da venda (valem para todos os pacotes). */
 type SaleEdit = {
-  date: string; time: string; buyer: string; document: string;
+  date: string; time: string; docType: string;
   city: string; state: string; cancelled: boolean; invoice: string; g3Order: string;
 };
 
-const emptySale: SaleEdit = { date: "", time: "", buyer: "", document: "", city: "", state: "", cancelled: false, invoice: "", g3Order: "" };
+const emptySale: SaleEdit = { date: "", time: "", docType: "", city: "", state: "", cancelled: false, invoice: "", g3Order: "" };
 
 /** Pacote NOVO incluído nesta edição (kit solar com 2 cabos, por
  *  exemplo): ainda não existe no banco, só entra ao salvar. Pode ser
@@ -124,7 +124,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
     const parts = saleDateParts(order?.sale_date);
     setSale(order ? {
       date: parts.date, time: parts.time,
-      buyer: order.buyer_name ?? "", document: order.document ?? "",
+      docType: order.doc_type ?? "",
       city: order.city ?? "", state: order.state ?? "",
       cancelled: Boolean(order.is_cancelled),
       // Cupom fiscal É a NF-e: invoice_number; marcador antigo em
@@ -471,11 +471,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
     const stateValue = sale.state.trim().length <= 2 ? sale.state.trim().toUpperCase() : sale.state.trim();
     const salePatch: Record<string, unknown> = {};
     if (dateChanged) salePatch.sale_date = newSaleDate;
-    if (sale.buyer.trim() !== (order.buyer_name ?? "")) salePatch.buyer_name = sale.buyer.trim();
-    if (sale.document.trim() !== (order.document ?? "")) {
-      salePatch.document = sale.document.trim();
-      salePatch.doc_type = docType(sale.document);
-    }
+    if (sale.docType !== (order.doc_type ?? "")) salePatch.doc_type = sale.docType;
+    salePatch.buyer_name = ""; salePatch.document = ""; salePatch.cep = "";
     if (sale.city.trim() !== (order.city ?? "")) salePatch.city = sale.city.trim();
     if (stateValue !== (order.state ?? "")) salePatch.state = stateValue;
     if (cancelled !== Boolean(order.is_cancelled)) {
@@ -564,12 +561,12 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
           ? (cancelled ? "Cancelada" : "Concluída")
           : (order.status ?? (cancelled ? "Cancelada" : "Concluída")),
         isCancelled: cancelled,
-        buyerName: sale.buyer.trim(),
-        document: sale.document.trim(),
-        docType: docType(sale.document),
+        buyerName: "",
+        document: "",
+        docType: sale.docType,
         city: sale.city.trim(),
         state: stateValue,
-        cep: order.cep ?? "",
+        cep: "",
         invoiceNumber: sale.invoice.trim(),
         cancelInvoiceNumber: order.cancel_invoice_number ?? "",
         internalOrderId: sale.g3Order.trim(),
@@ -682,10 +679,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
                 <option value="cancelada">Cancelada</option>
               </select>
             </dd>
-            <dt className="text-muted-foreground">Cliente</dt>
-            <dd><Input disabled={locked} value={sale.buyer} onChange={(e) => setSaleField({ buyer: e.target.value })} placeholder="Nome do cliente" className={`h-8 ${fieldClass}`} /></dd>
-            <dt className="text-muted-foreground">{docType(sale.document) || "Documento"}</dt>
-            <dd><Input disabled={locked} value={sale.document} onChange={(e) => setSaleField({ document: e.target.value })} placeholder="CPF ou CNPJ" className={`h-8 font-mono ${fieldClass}`} /></dd>
+            <dt className="text-muted-foreground">Tipo de cliente</dt>
+            <dd><select disabled={locked} value={sale.docType} onChange={(e) => setSaleField({ docType: e.target.value })} className={`h-8 w-full rounded-md border bg-transparent px-2 text-sm ${locked ? "border-input" : editableClass}`}><option value="">Não informado</option><option value="CPF">B2C (CPF)</option><option value="CNPJ">B2B (CNPJ)</option></select></dd>
             <dt className="text-muted-foreground">Cidade</dt>
             <dd><Input disabled={locked} value={sale.city} onChange={(e) => setSaleField({ city: e.target.value })} placeholder="Cidade" className={`h-8 ${fieldClass}`} /></dd>
             <dt className="text-muted-foreground">UF / Região</dt>
@@ -702,7 +697,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
             <dt className="text-muted-foreground">Publicidade</dt><dd>{order.is_ad_sale ? "Sim" : "Não"}</dd>
             <dt className="text-muted-foreground">NF-e devolução</dt><dd className="font-mono">{formatInvoiceNumber(order.cancel_invoice_number, order.channel) || "—"}</dd>
             <dt className="text-muted-foreground">Estoque</dt><dd>{stockSourceLabel(order.stock_source) || "—"}</dd>
-            <dt className="text-muted-foreground">Cliente</dt><dd>{order.is_repeat_customer ? "Recompra" : order.buyer_name?.trim() || order.document?.trim() ? "1º pedido" : "—"}</dd>
+            <dt className="text-muted-foreground">Recompra</dt><dd>{order.is_repeat_customer ? "Sim" : "—"}</dd>
             {order.purpose && <><dt className="text-muted-foreground">Finalidade</dt><dd>{order.purpose}</dd></>}
           </dl>
           <div className="space-y-2 rounded-md border p-3">

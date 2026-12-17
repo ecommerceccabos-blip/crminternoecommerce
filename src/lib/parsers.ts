@@ -46,6 +46,27 @@ export function mercadoLivreShipping(receitaPorEnvio: unknown, tarifasDeEnvio: u
   return { shipping_fees: net < 0 ? -net : 0, shipping_excess: net > 0 ? net : 0 };
 }
 
+/** Na planilha nova do ML o usuário grava a METRAGEM no "Título do
+ *  anúncio" (só o número: 5, 10, 20, 25, 30, 50, 100…), e a metragem
+ *  é POR UNIDADE — "Unidades" é a quantidade. Evidência no
+ *  VENDEAS_DEZ.xlsx: com Unidades > 1 o título continua no comprimento
+ *  padrão do rolo (ex.: 50 m × 5 unid.) e o preço por metro só fecha
+ *  com o de vendas de 1 unidade do mesmo SKU multiplicando pelas
+ *  unidades. Logo LANCE (total_meters) = título × unidades.
+ *  Título puramente numérico (aceita vírgula decimal) não é título de
+ *  produto: vira LANCE e o título fica vazio, para não poluir
+ *  Pedidos com "50" como nome do produto. Título 0 = sem metragem
+ *  (ex.: disjuntor), sem LANCE inventado. Título texto normal
+ *  continua título, sem LANCE. */
+export function mercadoLivreTitleMeters(title: unknown, units: unknown): { title: string; total_meters?: number } {
+  const t = str(title);
+  if (!/^\d+(?:[.,]\d+)?$/.test(t)) return { title: t };
+  const metersPerUnit = num(t);
+  if (metersPerUnit <= 0) return { title: "" };
+  const quantity = num(units) || 1;
+  return { title: "", total_meters: round2(metersPerUnit * quantity) };
+}
+
 export function isCancelledStatus(...texts: string[]) {
   return texts.some((t) => CANCEL_RE.test(t));
 }
@@ -495,17 +516,20 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
       else if (diff > 0.02) { discounts = couponMapped; totalBonus = diff; }
       else discounts = couponMapped;
     }
+    // Título numérico = metragem por unidade → LANCE total da venda.
+    const titleMeters = mercadoLivreTitleMeters(at(r, c.title), at(r, c.units));
     const row: PlatformOrderInput = {
       order_key: orderKeyWithVolume("mercadolivre", id, sku, vol), channel: "mercadolivre", external_id: id,
       sale_date: saleDate ?? "", status: status || desc, is_cancelled: cancelled,
-      sku, title: str(at(r, c.title)), quantity: num(at(r, c.units)) || 1, gross,
+      sku, title: titleMeters.title, quantity: num(at(r, c.units)) || 1, gross,
+      ...(titleMeters.total_meters !== undefined ? { total_meters: titleMeters.total_meters } : {}),
       platform_fees: abs(at(r, c.fee)), shipping_fees: ship.shipping_fees, reverse_shipping: 0,
       other_fees: round2(abs(at(r, c.diff)) + abs(at(r, c.installmentFee))),
       bonuses: round2(num(at(r, c.bonus)) + ship.shipping_excess + cancelIncome + Math.max(0, num(at(r, c.surcharge))) + totalBonus), refunds,
       ...(discounts !== undefined ? { discounts } : {}),
-      is_ad_sale: /^sim/i.test(str(at(r, c.ads))), buyer_name: str(at(r, c.buyer)),
-      document, doc_type: docType(document), city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))),
-      cep: str(at(r, c.cep)).replace(/\D/g, ""),
+      is_ad_sale: /^sim/i.test(str(at(r, c.ads))), buyer_name: "",
+      document: "", doc_type: docType(document), city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))),
+      cep: "",
     };
     if (!saleDate) pendingDate.push({ row, raw: at(r, c.date) });
     // Cancelada limpa: bruto mantido, estorno = bruto, resto zerado.
@@ -634,8 +658,8 @@ export function parseShopeeRowsDetailed(rows: unknown[][]): { rows: PlatformOrde
         num(at(r, c.incentiveCoupon)) + num(at(r, c.incentivePix))) : 0,
       refunds: cancelled ? gross : 0,
       discounts: first ? round2(abs(at(r, c.discount)) + abs(at(r, c.couponSeller)) + abs(at(r, c.coupon))) : 0,
-      is_ad_sale: false, buyer_name: str(at(r, c.name)), document, doc_type: docType(document),
-      city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))), cep: str(at(r, c.cep)).replace(/\D/g, ""),
+      is_ad_sale: false, buyer_name: "", document: "", doc_type: docType(document),
+      city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))), cep: "",
     };
     if (!saleDate) pendingDate.push({ row, raw: at(r, c.date) });
     out.push(cleanCancelledRow(row));
@@ -744,7 +768,7 @@ export function planSync(
     const clean = cleanCancelledRow(rawClean);
     const base = {
       order_key: o.order_key, channel: o.channel, external_id: o.external_id, sku: o.sku,
-      title: o.title ?? "", buyer_name: o.buyer_name ?? "", sale_date: o.sale_date, gross: Number(o.gross) || 0,
+      title: o.title ?? "", buyer_name: "", sale_date: o.sale_date, gross: Number(o.gross) || 0,
       status: o.status ?? "",
     };
     if (seen.has(o.order_key)) {
@@ -877,8 +901,8 @@ export function planSync(
           [["sku", "SKU"], ["title", "título"], ["quantity", "quantidade"], ["gross", "bruto"],
            ["platform_fees", "tarifa"], ["shipping_fees", "frete"], ["reverse_shipping", "envio reverso"],
            ["other_fees", "outras taxas"], ["discounts", "cupom"], ["bonuses", "bônus"], ["refunds", "estorno"],
-           ["buyer_name", "cliente"], ["document", "documento"], ["doc_type", "tipo de documento"],
-           ["city", "cidade"], ["state", "UF/região"], ["cep", "CEP"], ["total_meters", "LANCE"],
+           ["doc_type", "tipo de cliente (B2B/B2C)"],
+           ["city", "cidade"], ["state", "UF/região"], ["total_meters", "LANCE"],
            ["g3_cost", "Custo G3"], ["g3_unit_cost", "METRO G3"], ["invoice_number", "NF-e"],
            ["cancel_invoice_number", "NF-e de devolução"], ["internal_order_id", "Pedido G3"],
            ["notes", "observação"], ["purpose", "finalidade"], ["stock_source", "estoque"],
@@ -1074,8 +1098,8 @@ export function planSync(
     // Cupom só compara quando a planilha traz Total/cupom (discounts
     // definido); sem isso, re-subida não apaga cupom já gravado.
     if (o.discounts !== undefined && Number(e.discounts ?? 0) !== Number(o.discounts)) changes.push(`Cupom ${fmtBRL(Number(e.discounts ?? 0))} → ${fmtBRL(Number(o.discounts))}`);
-    // LANCE: re-subida completa venda já importada sem metragem
-    // (só compara quando a planilha traz).
+    // LANCE vindo da metragem no título: re-subida completa venda já
+    // importada sem metragem (só compara quando a planilha traz).
     if (o.total_meters != null && Number(e.total_meters ?? 0) !== Number(o.total_meters)) changes.push(`LANCE ${Number(e.total_meters ?? 0)} m → ${Number(o.total_meters)} m`);
     // Valores da plataforma (ex.: mapeamento Shopee corrigido):
     // re-subida atualiza venda existente em ano aberto. Só compara

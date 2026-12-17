@@ -293,9 +293,21 @@ const ORDER_NOT_NULL = new Set([
  * o default do banco valer num insert (ex.: state ausente grava "").
  * Null continua permitido em g3_cost/g3_unit_cost/import_position.
  */
+/** LGPD: nome, documento (número) e CEP nunca gravam; endereço/bairro
+ *  em observação também saem. Só doc_type (CPF/CNPJ = B2C/B2B),
+ *  cidade e UF ficam. */
+export function stripPersonalNotes(notes: unknown): string {
+  return String(notes ?? "").split("\n")
+    .map((l) => l.replace(/\s*—\s*Bairro:.*$/i, ""))
+    .filter((l) => !/^\s*(endere[çc]o|bairro)\s*:/i.test(l))
+    .join("\n").trim();
+}
 export function sanitizeOrderWrite<T extends Record<string, unknown>>(row: T): T {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(row)) {
+    if (key === "buyer_name" || key === "document" || key === "cep") { out[key] = ""; continue; }
+    if (key === "doc_type") { out[key] = value === "CNPJ" || value === "CPF" ? value : ""; continue; }
+    if (key === "notes" && typeof value === "string") { out[key] = stripPersonalNotes(value); continue; }
     if (value === undefined) continue;
     if (value === null && ORDER_NOT_NULL.has(key)) continue;
     out[key] = value;

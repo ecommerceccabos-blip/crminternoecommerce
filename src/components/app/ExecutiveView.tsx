@@ -307,7 +307,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       // Acha por Nº da venda, Pedido G3 ou NF-e, exato ou trecho final.
       const { data: candidates, error } = await supabase
         .from("orders")
-        .select("*")
+        .select("bonuses,cancel_invoice_number,channel,city,created_at,discounts,doc_type,external_id,g3_cost,g3_unit_cost,gross,id,import_position,internal_order_id,invoice_number,is_ad_sale,is_cancelled,is_repeat_customer,notes,order_key,other_fees,platform_fees,purpose,quantity,refunds,reverse_shipping,sale_date,shipping_fees,sku,state,status,stock_source,title,total_meters,updated_at")
         .or(saleSearchOrFilter(term))
         .order("import_position", { ascending: true })
         .limit(200);
@@ -316,11 +316,11 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       // pode estar só num pacote) para o Drawer abrir completo.
       const externalIds = [...new Set((candidates ?? []).map((r) => r.external_id))];
       const { data, error: pkgError } = externalIds.length
-        ? await supabase.from("orders").select("*").in("external_id", externalIds)
+        ? await supabase.from("orders").select("bonuses,cancel_invoice_number,channel,city,created_at,discounts,doc_type,external_id,g3_cost,g3_unit_cost,gross,id,import_position,internal_order_id,invoice_number,is_ad_sale,is_cancelled,is_repeat_customer,notes,order_key,other_fees,platform_fees,purpose,quantity,refunds,reverse_shipping,sale_date,shipping_fees,sku,state,status,stock_source,title,total_meters,updated_at").in("external_id", externalIds)
             .order("import_position", { ascending: true })
         : { data: [], error: null };
       if (pkgError) throw pkgError;
-      const picked = pickSaleToOpen(data ?? [], costs, term);
+      const picked = pickSaleToOpen((data ?? []).map((o) => ({ ...o, buyer_name: "", document: "", cep: "" })), costs, term);
       if (!picked) {
         toast.error(`Pedido ${term} não encontrado — confira o número ou cadastre pelo Novo Pedido.`);
         return;
@@ -465,7 +465,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
       <div className={`grid gap-3.5 ${gridColsClass(stage3Count)}`}>
         {customerVisible && customerSides.length > 0 && (
           <Panel title="Vendas: consumidor final x CNPJ" className="min-h-[230px]">
-            <DonutCard sides={customerSides} countLabel={(s) => `${fmtNum(s.clients ?? 0)} clientes`} />
+            <DonutCard sides={customerSides} countLabel={(s) => `${fmtNum(s.clients ?? 0)} vendas`} />
           </Panel>
         )}
         {platformSides.length > 0 && (

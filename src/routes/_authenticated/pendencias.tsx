@@ -110,7 +110,7 @@ function Pendencias() {
     return items
       .filter((p) => (filter === "pendentes" ? !p.resolved : filter === "resolvidas" ? p.resolved : true))
       .filter((p) => !q || p.external_id.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q) ||
-        p.buyer_name.toLowerCase().includes(q) || p.title.toLowerCase().includes(q) || p.note.toLowerCase().includes(q))
+        p.title.toLowerCase().includes(q) || p.note.toLowerCase().includes(q))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }, [items, filter, search]);
 
@@ -166,7 +166,7 @@ function Pendencias() {
             {f === "pendentes" ? "Pendentes" : f === "resolvidas" ? "Resolvidas" : "Todas"}
           </Button>
         ))}
-        <Input placeholder="Buscar por ID, SKU, cliente, produto ou observação" value={search} onChange={(e) => setSearch(e.target.value)} className="w-80" />
+        <Input placeholder="Buscar por ID, SKU, produto ou observação" value={search} onChange={(e) => setSearch(e.target.value)} className="w-80" />
       </div>
 
       {filtered.length === 0 ? (
@@ -188,7 +188,7 @@ function Pendencias() {
                   <span className="text-muted-foreground">{p.sale_date ? fmtDate(p.sale_date) : "—"}</span>
                   <span className="ml-auto font-medium">{fmtBRL(p.gross)}</span>
                 </div>
-                <p className="text-sm">{p.title || p.buyer_name || "—"} {p.sku ? <span className="font-mono text-xs text-muted-foreground">· {p.sku}</span> : null}</p>
+                <p className="text-sm">{p.title || "—"} {p.sku ? <span className="font-mono text-xs text-muted-foreground">· {p.sku}</span> : null}</p>
                 {p.note && <p className="text-sm"><span className="font-medium">{rejected ? "Motivo: " : "O que resolver: "}</span>{p.note}</p>}
                 <p className="text-xs text-muted-foreground">Marcada em {fmtDate(p.createdAt)} · Status: {p.status || "—"}</p>
                 <div className="flex flex-wrap items-center gap-2">
@@ -225,9 +225,9 @@ function Pendencias() {
                     {d?.sale_date && <span className="text-muted-foreground">{fmtDate(d.sale_date)}</span>}
                     {d && d.gross > 0 && <span className="ml-auto font-medium">{fmtBRL(d.gross)}</span>}
                   </div>
-                  {(d?.title || d?.buyer_name || d?.sku) && (
+                  {(d?.title || d?.sku) && (
                     <p className="text-sm">
-                      {d.title || d.buyer_name || "—"}
+                      {d.title || "—"}
                       {d.sku ? <span className="font-mono text-xs text-muted-foreground"> · {d.sku}</span> : null}
                     </p>
                   )}

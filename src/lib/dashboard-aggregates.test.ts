@@ -83,14 +83,14 @@ describe("dashboard aggregates", () => {
       o({ external_id: "4", channel: "amazon", order_key: "amazon|4|A|vol1", gross: 20, buyer_name: "Caio" }),
     ];
     expect(customerSplit(orders)).toEqual([
-      expect.objectContaining({ label: "Consumidor final", value: 70, sales: 3, clients: 3 }),
-      expect.objectContaining({ label: "CNPJ", value: 150, sales: 1, clients: 1 }),
+      expect.objectContaining({ label: "Consumidor final (B2C)", value: 70, sales: 3, clients: 3 }),
+      expect.objectContaining({ label: "CNPJ (B2B)", value: 150, sales: 1, clients: 1 }),
     ]);
     // ML + Shopee + Amazon somam 200 (100% das visíveis); Manual (20) fica fora.
     expect(platformSplit(orders).map((x) => [x.label, x.value, x.sales])).toEqual([["Mercado Livre", 150, 1], ["Shopee", 30, 1], ["Amazon", 20, 1]]);
     expect(stockSplit(orders).map((x) => x.value)).toEqual([190, 30]);
     expect(organicSplit(orders).map((x) => x.value)).toEqual([190, 30]);
-    expect(repeatSplit(orders).map((x) => [x.value, x.sales])).toEqual([[190, 3], [30, 1]]);
+    expect(repeatSplit(orders)).toEqual([]);
   });
 
   it("dia da semana conta 1 por venda; tipo de dia e tops só não canceladas", () => {
@@ -105,7 +105,7 @@ describe("dashboard aggregates", () => {
     expect(dayTypeRows(orders).find((r) => r.label === "Útil")).toMatchObject({ sales: 2, gross: 150 });
     expect(dayTypeRows(orders).find((r) => r.label === "Fim de semana")).toMatchObject({ sales: 1, gross: 70 });
     expect(topSkus(orders)[0]).toMatchObject({ sku: "A", qty: 4, gross: 220 });
-    expect(topClients(orders)[0]).toMatchObject({ name: "Ana", sales: 1, gross: 150 });
+    expect(topClients(orders)).toEqual([]);
   });
 
   it("plataforma sem venda some e canal novo entra sozinho, Manual fora", () => {
@@ -132,8 +132,8 @@ describe("dashboard aggregates", () => {
     const orders = [o({ external_id: "1", gross: 100, buyer_name: "Ana" })];
     expect(stockSplit(orders).map((x) => x.label)).toEqual(["Ccabos"]);
     expect(organicSplit(orders).map((x) => x.label)).toEqual(["Orgânicas"]);
-    expect(repeatSplit(orders).map((x) => x.label)).toEqual(["Cliente novo"]);
-    expect(customerSplit(orders).map((x) => x.label)).toEqual(["Consumidor final"]);
+    expect(repeatSplit(orders)).toEqual([]);
+    expect(customerSplit(orders).map((x) => x.label)).toEqual(["Consumidor final (B2C)"]);
     const withNew = [...orders, o({ external_id: "2", order_key: "mercadolivre|2|A|vol1", gross: 50, stock_source: "parceiro-x" })];
     expect(stockSplit(withNew).map((x) => [x.label, x.value])).toEqual([["Ccabos", 100], ["Parceiro X", 50]]);
   });
@@ -164,8 +164,8 @@ describe("dashboard aggregates", () => {
       o({ external_id: "4", order_key: "mercadolivre|4|A|vol1", gross: 20, stock_source: "ccabos", document: "12345678901", is_repeat_customer: true }),
     ];
     expect(stockSplit(misto).map((x) => [x.label, x.value, x.sales])).toEqual([["Ccabos", 20, 1], ["Full", 30, 1]]);
-    expect(repeatSplit(misto).map((x) => [x.label, x.value, x.sales])).toEqual([["Cliente novo", 30, 1], ["Recompra", 20, 1]]);
-    expect(topClients(misto).map((x) => x.name)).toEqual(["Ana", "12345678901"]);
+    expect(repeatSplit(misto)).toEqual([]);
+    expect(topClients(misto)).toEqual([]);
     // Top SKU sem SKU/título também não inventa linha em branco.
     expect(topSkus([o({ sku: "", title: "", gross: 10 })])).toEqual([]);
   });

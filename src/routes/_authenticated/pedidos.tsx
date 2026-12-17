@@ -112,7 +112,7 @@ function Pedidos() {
       <h1 className="text-lg font-semibold">Pedidos</h1>
       <DreStrip dre={fdre} orders={dreOrders} />
       <div className="flex flex-wrap items-center gap-2">
-        <Input placeholder="Buscar ID, cliente, CPF/CNPJ, SKU, cupom fiscal (NF-e) ou Pedido G3" value={q} onChange={(e) => setQ(e.target.value)} className="w-72" />
+        <Input placeholder="Buscar ID, SKU, cupom fiscal (NF-e) ou Pedido G3" value={q} onChange={(e) => setQ(e.target.value)} className="w-72" />
         <Select value={channel} onValueChange={setChannel}>
           <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="all">Todos os canais</SelectItem>
@@ -155,7 +155,7 @@ function Pedidos() {
       <div className="overflow-x-auto rounded-md border bg-card">
         <table className="tabular w-full text-sm">
           <thead className="bg-muted text-left text-xs text-muted-foreground">
-            <tr>{["CUPOM FISCAL (NF-e)", "PEDIDO", "ID DA VENDA", "DATA", "DIA DA SEMANA", "PLATAFORMA", "CLIENTE", "DOCUMENTO", "REGIÃO", "SKU", "LANCE TOTAL (m)", "VENDA BRUTA", "TARIFA PLATAFORMA", "CUPONS", "CUSTOS ENVIO", "ENVIO REVERSO", "OUTRAS TAXAS", "BÔNUS", "VENDA LÍQUIDA", "METRO G3", "TOTAL G3", "GORDURA", "ORIGEM DA VENDA", "PRODUTO", "CIDADE", "UF", "CEP", "STATUS DO PEDIDO", "NF-e Devolução", "ESTORNO", "Estoque", "Recompra", "Qtd"].map((h) => <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>)}</tr>
+            <tr>{["CUPOM FISCAL (NF-e)", "PEDIDO", "ID DA VENDA", "DATA", "DIA DA SEMANA", "PLATAFORMA", "TIPO", "REGIÃO", "SKU", "LANCE TOTAL (m)", "VENDA BRUTA", "TARIFA PLATAFORMA", "CUPONS", "CUSTOS ENVIO", "ENVIO REVERSO", "OUTRAS TAXAS", "BÔNUS", "VENDA LÍQUIDA", "METRO G3", "TOTAL G3", "GORDURA", "ORIGEM DA VENDA", "PRODUTO", "CIDADE", "UF", "STATUS DO PEDIDO", "NF-e Devolução", "ESTORNO", "Estoque", "Recompra", "Qtd"].map((h) => <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody>
             {grouped.map((g) => {
@@ -178,8 +178,7 @@ function Pedidos() {
                   {/* Só o dia da semana, calculado da data — sem selo de fim de semana nem de feriado. */}
                   <td className="whitespace-nowrap px-2 py-1.5">{getWeekdayLabel(o.sale_date)}</td>
                   <td className="px-2">{channelLabel(o.channel) ?? ""}</td>
-                  <td className="max-w-40 truncate px-2" title={o.buyer_name}>{o.buyer_name}</td>
-                  <td className="whitespace-nowrap px-2 font-mono text-xs">{o.document}{o.doc_type ? ` (${o.doc_type})` : ""}</td>
+                  <td className="whitespace-nowrap px-2">{o.doc_type === "CNPJ" ? "B2B" : o.doc_type === "CPF" ? "B2C" : ""}</td>
                   <td className="px-2">{o.state}</td>
                   <td className="px-2 font-mono text-xs">{g.skuLabel}</td>
                   <td className="px-2 text-right">{g.totalMeters ? fmtNum(g.totalMeters) : ""}</td>
@@ -198,7 +197,6 @@ function Pedidos() {
                   <td className="max-w-64 truncate px-2" title={g.titleLabel}>{g.titleLabel}</td>
                   <td className="max-w-32 truncate px-2" title={o.city}>{o.city}</td>
                   <td className="px-2">{o.state}</td>
-                  <td className="whitespace-nowrap px-2 font-mono text-xs">{o.cep}</td>
                   <td className={`max-w-36 truncate px-2 ${g.isCancelled ? "text-destructive" : ""}`} title={g.status}>{g.status}</td>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{formatInvoiceNumber(g.cancelInvoiceNumber, g.channel)}</td>
                   <td className="whitespace-nowrap px-2 text-right">{money(g.refunds)}</td>

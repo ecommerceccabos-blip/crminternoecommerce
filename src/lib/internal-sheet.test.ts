@@ -90,10 +90,10 @@ describe("planilha de complemento (3 colunas)", () => {
 });
 
 describe("modelo novo da planilha manual", () => {
-  it("aceita nomes alternativos e traz cliente, documento e cidade", () => {
+  it("aceita nomes alternativos e traz só tipo B2C e cidade (LGPD)", () => {
     const rows = parseInternalRows([["NF-e", "PEDIDO", "ID DA VENDA", "CLIENTE", "DOCUMENTO", "CIDADE", "SKU", "CUPONS", "CUSTOS ENVIO", "BÔNUS", "METRO G3", "STATUS DO PEDIDO", "ESTORNO", "DATA"],
       ["N1", "P1", "777", "Ana", "123.456.789-01", "Campinas", "A", 4, 6, 2, 12, "Cancelado", 50, "02/11/2025"]]);
-    expect(rows[0]).toMatchObject({ external_id: "777", invoice_number: "N1", internal_order_id: "P1", buyer_name: "Ana", document: "123.456.789-01", city: "Campinas", discounts: 4, shipping_fees: 6, bonuses: 2, total_meters: 0, is_cancelled: true, refunds: 50 });
+    expect(rows[0]).toMatchObject({ external_id: "777", invoice_number: "N1", internal_order_id: "P1", buyer_name: "", document: "", doc_type: "CPF", city: "Campinas", discounts: 4, shipping_fees: 6, bonuses: 2, total_meters: 0, is_cancelled: true, refunds: 50 });
   });
   it("reconhece dia da semana, mês por extenso ou abreviado, ano e hora com h", () => {
     expect(parseDate("sábado, 20 de janeiro de 2024")).toBe("2024-01-20T00:00:00-03:00");
@@ -455,11 +455,11 @@ describe("ID repetido para vendas diferentes (blindagem da planilha)", () => {
     expect(plan.inserts).toHaveLength(2);
     expect(plan.inserts[0]).toMatchObject({
       order_key: `mercadolivre|${id}|120100|vol1`, external_id: id,
-      buyer_name: "Jamerson Fernandes", gross: 6990, refunds: 0, g3_cost: 6590, is_cancelled: false,
+      buyer_name: "", gross: 6990, refunds: 0, g3_cost: 6590, is_cancelled: false,
     });
     expect(plan.inserts[1]).toMatchObject({
       order_key: `mercadolivre|${id}#2|101126|vol1`, external_id: id,
-      buyer_name: "Rodrigo Teles Da Silva", gross: 186, refunds: 186, is_cancelled: true,
+      buyer_name: "", gross: 186, refunds: 186, is_cancelled: true,
     });
     // Preços da planilha preservados: bruto e estorno somam uma vez cada.
     expect(plan.inserts.reduce((s, r) => s + Number(r.gross), 0)).toBe(7176);

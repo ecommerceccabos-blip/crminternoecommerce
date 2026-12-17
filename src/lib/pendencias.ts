@@ -36,7 +36,7 @@ export function loadPendencias(): PendenciasMap {
     const raw = localStorage.getItem(PENDENCIAS_KEY);
     if (!raw) return {};
     const p = JSON.parse(raw) as Partial<PendenciasMap>;
-    return p && typeof p === "object" ? (p as PendenciasMap) : {};
+    return p && typeof p === "object" ? Object.fromEntries(Object.entries(p).map(([k, v]) => [k, { ...(v as Pendencia), buyer_name: "", note: String((v as Pendencia)?.note ?? "").split("\n").filter((l) => !/^\s*(endere[çc]o|bairro)\s*:/i.test(l)).join("\n") }])) as PendenciasMap : {};
   } catch {
     return {};
   }
@@ -58,7 +58,7 @@ export function pendenciaFromOrder(order: Order, packages: number, note: string,
     channel: order.channel,
     sku: order.sku ?? "",
     title: order.title ?? "",
-    buyer_name: order.buyer_name ?? "",
+    buyer_name: "",
     sale_date: order.sale_date ?? null,
     gross: Number(order.gross) || 0,
     status: order.status ?? "",
@@ -157,7 +157,7 @@ function sanitizeFlagDetail(v: unknown): ImportFlagDetail | undefined {
   const str = (x: unknown) => (typeof x === "string" ? x : "");
   return {
     external_id: str(d['external_id']), channel: str(d['channel']), sku: str(d['sku']),
-    title: str(d['title']), buyer_name: str(d['buyer_name']),
+    title: str(d['title']), buyer_name: "",
     sale_date: typeof d['sale_date'] === "string" ? d['sale_date'] : null,
     gross: Number(d['gross']) || 0, status: str(d['status']),
     category: str(d['category']), reason: str(d['reason']),

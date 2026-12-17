@@ -18,7 +18,7 @@ export type InternalRow = {
    *  assume Ccabos) e null quando a planilha nem tem a coluna (não
    *  toca no valor já gravado). */
   stock_source: string | null; is_repeat_customer: boolean;
-  buyer_name: string; document: string; city: string; is_ad_sale: boolean | null;
+  buyer_name: string; document: string; doc_type: string; city: string; is_ad_sale: boolean | null;
   /** Planilha de complemento (N.º de venda + METRAGEM + N° Pedido G3): só localiza e acrescenta. */
   compact?: boolean;
   /** Verdadeiro quando a data veio das colunas Dia/Mês/Ano sem coluna Hora (assume 00:00). */
@@ -203,7 +203,7 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
       gross: num(at(r, c.gross)), discounts: abs(at(r, c.disc)), platform_fees: abs(at(r, c.fee)),
       shipping_fees: abs(at(r, c.ship)), bonuses: num(at(r, c.bonus)), total_meters: meters,
       g3_cost: g3, g3_unit_cost: c.unitG3 >= 0 && str(at(r, c.unitG3)) ? unit : null, is_ad_sale: c.origin >= 0 ? /public|ads|anunc|patroc/.test(origin) : null, stock_source: c.stock >= 0 ? stockOf(at(r, c.stock)) : null, is_repeat_customer: yes(at(r, c.rep)), compact,
-      buyer_name: str(at(r, c.client)), document: str(at(r, c.doc)), city: regionStates(city) ? "" : city,
+      buyer_name: "", document: "", doc_type: docType(str(at(r, c.doc))), city: regionStates(city) ? "" : city,
       hour_assumed_midnight: hourAssumedMidnight,
       ...(separator ? { separator: true } : {}),
     };
@@ -300,14 +300,14 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
   const cancelledSales = new Set<string>();
   const base = (r: InternalRow, order_key: string, channel?: string) => ({
     order_key, channel: channel ?? r.channel ?? "manual", external_id: r.external_id, sku: r.sku,
-    title: "", buyer_name: r.buyer_name ?? "", sale_date: r.sale_date, gross: Number(r.gross) || 0,
+    title: "", buyer_name: "", sale_date: r.sale_date, gross: Number(r.gross) || 0,
     status: r.status ?? "", ...(r.date_assumed_note ? { date_assumed_note: r.date_assumed_note } : {}),
   });
   // Regra da venda: duas linhas da mesma venda são o mesmo pacote só
   // quando TODOS os campos batem. Basta 1 campo diferente (bruto,
   // LANCE, NF-e, Pedido G3, data, cliente…) para ser outro pacote —
   // que entra em vez de ser descartado como "linha repetida".
-  const ROW_FIELDS = ["sku", "gross", "quantity", "total_meters", "g3_cost", "g3_unit_cost", "invoice_number", "internal_order_id", "sale_date", "buyer_name", "document", "city", "state", "platform_fees", "shipping_fees", "discounts", "bonuses", "refunds", "purpose"] as const;
+  const ROW_FIELDS = ["sku", "gross", "quantity", "total_meters", "g3_cost", "g3_unit_cost", "invoice_number", "internal_order_id", "sale_date", "doc_type", "city", "state", "platform_fees", "shipping_fees", "discounts", "bonuses", "refunds", "purpose"] as const;
   const differingFields = (a: InternalRow, b: InternalRow): string[] =>
     ROW_FIELDS.filter((f) => String(a[f] ?? "") !== String(b[f] ?? ""));
   // Linha que tocou cada pacote pela primeira vez nesta leva.
@@ -324,13 +324,12 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
   // porque o ID era igual.
   type SaleIdentity = {
     key: string; segment: string; channel: string; external_id: string;
-    buyer_name: string; document: string; skus: Set<string>; grosses: number[]; existing: Existing[];
+    skus: Set<string>; grosses: number[]; existing: Existing[]; cancelled: boolean;
   };
   const identities: SaleIdentity[] = [];
   const digits = (v: unknown) => String(v ?? "").replace(/\D/g, "");
-  const addIdentityMeta = (identity: SaleIdentity, buyer: string, document: string, sku: string, gross: number) => {
-    if (!identity.buyer_name && buyer) identity.buyer_name = buyer;
-    if (!identity.document && document) identity.document = document;
+  const addIdentityMeta = (identity: SaleIdentity, sku: string, gross: number, cancelled = false) => {
+    if (cancelled) identity.cancelled = true;
     if (sku) identity.skus.add(sku);
     if (Number(gross) > 0 && !identity.grosses.some((g) => Math.abs(g - Number(gross)) < 0.005)) identity.grosses.push(Number(gross));
   };
@@ -339,23 +338,22 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     const key = `${e.channel}|${segment}`;
     let identity = identities.find((x) => x.key === key);
     if (!identity) {
-      identity = { key, segment, channel: e.channel, external_id: e.external_id, buyer_name: "", document: "", skus: new Set(), grosses: [], existing: [] };
+      identity = { key, segment, channel: e.channel, external_id: e.external_id, skus: new Set(), grosses: [], existing: [], cancelled: false };
       identities.push(identity);
     }
     identity.existing.push(e);
-    addIdentityMeta(identity, e.buyer_name ?? "", e.document ?? "", e.sku, Number(e.gross));
+    addIdentityMeta(identity, e.sku, Number(e.gross), e.is_cancelled);
   }
   const identityMatches = (r: InternalRow, identity: SaleIdentity): boolean => {
-    const rowDoc = digits(r.document);
-    const identityDoc = digits(identity.document);
-    if (rowDoc && identityDoc) return rowDoc === identityDoc;
-    const rowBuyer = norm(r.buyer_name);
-    const identityBuyer = norm(identity.buyer_name);
-    if (!rowBuyer || !identityBuyer || rowBuyer === identityBuyer) return true;
+    // LGPD: sem nome/documento. ID repetido só separa quando a linha
+    // cancelada tem SKU e bruto diferentes da venda ativa (outra
+    // venda); pacotes ativos de SKUs diferentes seguem a mesma venda.
     const skuDiff = !!r.sku && identity.skus.size > 0 && !identity.skus.has(r.sku);
     const grossDiff = Number(r.gross) > 0 && identity.grosses.length > 0 &&
       !identity.grosses.some((g) => Math.abs(g - Number(r.gross)) < 0.005);
-    return !(skuDiff && grossDiff);
+    if (skuDiff && grossDiff && r.is_cancelled !== identity.cancelled) return false;
+    if (skuDiff && grossDiff && identity.existing.length > 0 && r.is_cancelled && !identity.cancelled) return false;
+    return true;
   };
   const resolveIdentity = (r: InternalRow): { identity: SaleIdentity; distinct: boolean } => {
     const sameId = identities.filter((x) => x.external_id === r.external_id);
@@ -383,7 +381,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     }
     const identity: SaleIdentity = {
       key: `${channel}|${segment}`, segment, channel, external_id: r.external_id,
-      buyer_name: "", document: "", skus: new Set(), grosses: [], existing: [],
+      skus: new Set(), grosses: [], existing: [], cancelled: false,
     };
     identities.push(identity);
     return { identity, distinct: candidates.length > 0 };
@@ -406,7 +404,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       continue;
     }
     const { identity, distinct: distinctIdentity } = resolveIdentity(r);
-    addIdentityMeta(identity, r.buyer_name, r.document, r.sku, r.gross);
+    addIdentityMeta(identity, r.sku, r.gross, r.is_cancelled);
     // Candidatos em ordem de volume, só da identidade resolvida: o
     // complemento (sem volume na planilha) atualiza o primeiro pacote
     // (vol1) quando há vários pacotes do mesmo SKU; pacotes seguintes
@@ -472,7 +470,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         status: pkgCancelled ? (r.status || "Cancelado") : (r.status || "Concluída"), is_cancelled: pkgCancelled, sku: r.sku, title: "", quantity: r.quantity,
         gross: r.gross, platform_fees: r.platform_fees, shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,
         bonuses: r.bonuses, refunds: r.refunds, discounts: r.discounts,
-        buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...insertExtra, is_ad_sale: !!r.is_ad_sale,
+        buyer_name: "", document: "", doc_type: r.doc_type, city: r.city, state: r.state, cep: "", ...insertExtra, is_ad_sale: !!r.is_ad_sale,
       });
       inserts.push(ins);
       insertedBySale.set(identity.key, [...(insertedBySale.get(identity.key) ?? []), ins]);
@@ -531,7 +529,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
           sku: r.sku, quantity: r.quantity, gross: r.gross,
           platform_fees: r.platform_fees, shipping_fees: r.shipping_fees,
           discounts: r.discounts, bonuses: r.bonuses, refunds: r.refunds,
-          buyer_name: r.buyer_name, document: r.document, city: r.city, state: r.state,
+          buyer_name: "", document: "", doc_type: r.doc_type, city: r.city, state: r.state,
           total_meters: r.total_meters, g3_cost: r.g3_cost, g3_unit_cost: r.g3_unit_cost,
           invoice_number: r.invoice_number, cancel_invoice_number: r.cancel_invoice_number,
           internal_order_id: r.internal_order_id, purpose: r.purpose,
@@ -543,7 +541,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         const { patch, filled } = fillOnlyEmpty(e as unknown as Record<string, unknown>, incoming,
           [["sku", "SKU"], ["quantity", "quantidade"], ["gross", "bruto"], ["platform_fees", "tarifa"],
            ["shipping_fees", "frete"], ["discounts", "cupom"], ["bonuses", "bônus"], ["refunds", "estorno"],
-           ["buyer_name", "cliente"], ["document", "documento"], ["city", "cidade"], ["state", "UF/região"],
+           ["doc_type", "tipo de cliente (B2B/B2C)"], ["city", "cidade"], ["state", "UF/região"],
            ["total_meters", "LANCE"], ["g3_cost", "Custo G3"], ["g3_unit_cost", "METRO G3"],
            ["invoice_number", "NF-e"], ["cancel_invoice_number", "NF-e de devolução"],
            ["internal_order_id", "Pedido G3"], ["purpose", "finalidade"], ["stock_source", "estoque"],
@@ -810,7 +808,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         status: r.is_cancelled ? (r.status || "Cancelado") : (r.status || "Concluída"), is_cancelled: r.is_cancelled, sku: r.sku, title: "", quantity: r.quantity,
         gross: r.gross, platform_fees: r.platform_fees, shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,
         bonuses: r.bonuses, refunds: r.refunds, discounts: r.discounts,
-        buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document), city: r.city, state: r.state, cep: "", ...insertExtra, is_ad_sale: !!r.is_ad_sale,
+        buyer_name: "", document: "", doc_type: r.doc_type, city: r.city, state: r.state, cep: "", ...insertExtra, is_ad_sale: !!r.is_ad_sale,
       });
       inserts.push(ins);
       insertedBySale.set(identity.key, [...(insertedBySale.get(identity.key) ?? []), ins]);
@@ -857,7 +855,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       quantity: r.quantity, gross: r.gross, platform_fees: r.platform_fees,
       shipping_fees: r.shipping_fees, reverse_shipping: 0, other_fees: 0,
       bonuses: r.bonuses, refunds: r.refunds, discounts: r.discounts,
-      buyer_name: r.buyer_name, document: r.document, doc_type: docType(r.document),
+      buyer_name: "", document: "", doc_type: r.doc_type,
       city: r.city, state: r.state, cep: "", invoice_number: r.invoice_number,
       cancel_invoice_number: r.cancel_invoice_number, internal_order_id: r.internal_order_id,
       total_meters: r.total_meters, g3_cost: r.g3_cost,

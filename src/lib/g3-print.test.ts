@@ -53,22 +53,14 @@ describe("parseG3PrintText", () => {
       sku: "104095",
       quantity: 1,
       meters: 10,
-      customerName: "LEANDRO SILVA",
-      address: "RUA NATHALINO CARNIEL, 185",
-      neighborhood: "JARDIM HANOVER",
+      docType: "CPF",
       city: "MARINGA",
       state: "PR",
-      cep: "87065-610",
-      document: "00864909900",
     });
     expect(g3PrintPreview(f)).toContainEqual({ label: "Data", value: "16/12/2026" });
     expect(g3PrintPreview(f)).toContainEqual({ label: "Cupom fiscal (NF-e)", value: "000.006.540/02" });
-    expect(g3PrintPreview(f)).toContainEqual({ label: "Cliente", value: "LEANDRO SILVA" });
-    expect(g3PrintPreview(f)).toContainEqual({ label: "CPF", value: "008.649.099-00" });
-    expect(g3PrintPreview(f)).toContainEqual({ label: "Endereço", value: "RUA NATHALINO CARNIEL, 185" });
-    expect(g3PrintPreview(f)).toContainEqual({ label: "Bairro", value: "JARDIM HANOVER" });
+    expect(g3PrintPreview(f)).toContainEqual({ label: "Tipo de cliente", value: "B2C (CPF)" });
     expect(g3PrintPreview(f)).toContainEqual({ label: "Cidade/UF", value: "MARINGA/PR" });
-    expect(g3PrintPreview(f)).toContainEqual({ label: "CEP", value: "87065-610" });
   });
 
   it("colar com Ctrl+V: acha imagem em files/items e ignora texto", () => {

@@ -119,7 +119,7 @@ describe("planSync — pré-cadastro manual", () => {
     expect(plan.updated).toBe(1);
     // Mesma order_key do manual (atualiza no lugar, sem duplicar);
     // o campo channel passa a ser o da plataforma.
-    expect(plan.toWrite[0]).toMatchObject({ order_key: "manual|900|A|vol1", channel: "mercadolivre", gross: 120, title: "Cabo", buyer_name: "Flavio" });
+    expect(plan.toWrite[0]).toMatchObject({ order_key: "manual|900|A|vol1", channel: "mercadolivre", gross: 120, title: "Cabo" });
   });
 
   it("manual com preço preenchido e mesmo status/bruto da planilha ainda recebe os campos vazios", () => {
@@ -131,7 +131,7 @@ describe("planSync — pré-cadastro manual", () => {
     );
     expect(plan.skipped).toBe(0);
     expect(plan.updated).toBe(1);
-    expect(plan.toWrite[0]).toMatchObject({ order_key: "mercadolivre|900|A|vol1", title: "Cabo", buyer_name: "Flavio" });
+    expect(plan.toWrite[0]).toMatchObject({ order_key: "mercadolivre|900|A|vol1", title: "Cabo" });
     expect(plan.toWrite[0]).not.toHaveProperty("gross");
   });
 
@@ -180,7 +180,7 @@ describe("planSync — pré-cadastro manual", () => {
     // Update parcial só com campo vazio: LANCE/G3/NF-e/Pedido G3/
     // observação cadastrados não são reescritos nem apagados.
     expect(plan.toWrite[0]).toMatchObject({
-      order_key: "manual|900|A|vol1", title: "Cabo", buyer_name: "Flavio",
+      order_key: "manual|900|A|vol1", title: "Cabo",
     });
     for (const f of ["total_meters", "g3_cost", "invoice_number", "internal_order_id", "notes", "gross"]) {
       expect(plan.toWrite[0]).not.toHaveProperty(f);
@@ -313,7 +313,7 @@ describe("cabeçalho novo do Mercado Livre (dez/2025, VENDEAS_DEZ.xlsx)", () => 
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({ external_id: "2000010797153337", sale_date: "2025-12-29T15:52:00-03:00",
       gross: 139, platform_fees: 25.02, shipping_fees: 18.76, bonuses: 0, refunds: 0,
-      is_ad_sale: false, sku: "104095", city: "São Miguel do Guamá", state: "PA", cep: "68660000" });
+      is_ad_sale: false, sku: "104095", city: "São Miguel do Guamá", state: "PA", cep: "", buyer_name: "", document: "", doc_type: "CPF" });
     expect(rows[1]).toMatchObject({ external_id: "2000010796576393", shipping_fees: 28.45, is_ad_sale: true, state: "PE" });
   });
   it("cancelamentos com sinal: positivo é tarifa devolvida (bônus), negativo é estorno", () => {
@@ -374,6 +374,46 @@ describe("cupom escondido no Total do Mercado Livre", () => {
     const rows = parseMercadoLivreRows([h,
       ["2000010000000008", "02/01/2026 10:00", "Entregue", 1, 227.46, "", "", -38.67, "", -20, "", "", "104095"]]);
     expect(rows[0]!.discounts).toBeUndefined();
+  });
+});
+
+describe("metragem no Título do anúncio (planilha nova do ML)", () => {
+  // O usuário grava a metragem por unidade no título (só o número) e
+  // "Unidades" é a quantidade: LANCE = título × unidades. Título
+  // numérico não é nome de produto: fica em branco até ele subir os
+  // SKUs com preço e nome padrão.
+  const header = ["N.º de venda", "Data de venda", "Estado", "Unidades",
+    "Receita por produtos (BRL)", "Tarifa de venda e impostos (BRL)",
+    "Tarifas de envio (BRL)", "SKU", "Título do anúncio"];
+  const row = (id: string, units: unknown, title: unknown) =>
+    [id, "02/01/2026 10:00", "Entregue", units, 500, -80, -20, "104095", title];
+  it("título numérico vira LANCE por unidade × unidades, título vazio", () => {
+    const rows = parseMercadoLivreRows([header,
+      row("2000010000000011", 1, 50),
+      row("2000010000000012", 5, 50),
+      row("2000010000000013", 2, "25,5"),
+      row("2000010000000014", 3, 0)]);
+    expect(rows.map((r) => r.total_meters)).toEqual([50, 250, 51, undefined]);
+    expect(rows.map((r) => r.title)).toEqual(["", "", "", ""]);
+    expect(rows.map((r) => r.quantity)).toEqual([1, 5, 2, 3]);
+  });
+  it("título texto normal continua título, sem LANCE inventado", () => {
+    const rows = parseMercadoLivreRows([header,
+      row("2000010000000015", 2, "Cabo Manga 2x22awg Blindado 30m")]);
+    expect(rows[0]).toMatchObject({ title: "Cabo Manga 2x22awg Blindado 30m", quantity: 2 });
+    expect(rows[0]!.total_meters).toBeUndefined();
+  });
+  it("re-subida completa LANCE de venda existente sem metragem (ano aberto)", () => {
+    const incoming = parseMercadoLivreRows([header, row("2000010000000016", 2, 50)]);
+    const plan = planSync(incoming, new Map([[incoming[0]!.order_key, {
+      is_cancelled: false, status: "Entregue", gross: 500, refunds: 0,
+      title: "50", buyer_name: "Cliente", sku: "104095", total_meters: null,
+    }]]));
+    expect(plan.updated).toBe(1);
+    // Padrão 2026+: completa o LANCE vazio; título já cadastrado fica.
+    expect(plan.toWrite[0]).toMatchObject({ total_meters: 100 });
+    expect(plan.toWrite[0]).not.toHaveProperty("title");
+    expect(plan.details[0]!.reason).toContain("LANCE");
   });
 });
 
@@ -486,10 +526,10 @@ describe("mapeamento Shopee confirmado pelo usuário (2026-12-15)", () => {
     const incoming = [{ ...incomingRow("mercadolivre|900|A|vol1", "900", 100, "A"),
       status: "Cancelada", is_cancelled: true, platform_fees: 20, shipping_fees: 10, refunds: 80 }];
     const existing = new Map([["mercadolivre|900|A|vol1",
-      { is_cancelled: false, status: "Concluída", gross: 100, refunds: 0, title: "Cabo", buyer_name: "Flavio", sku: "A", sale_date: "2026-10-01T08:00:00-03:00" }]]);
+      { is_cancelled: false, status: "Concluída", gross: 100, refunds: 0, title: "Cabo", sku: "A", sale_date: "2026-10-01T08:00:00-03:00" }]]);
     const saleRows = new Map([["900", [
-      { order_key: "mercadolivre|900|A|vol1", channel: "mercadolivre", external_id: "900", sku: "A", title: "Cabo", buyer_name: "Flavio", sale_date: "2026-10-01T08:00:00-03:00", is_cancelled: false, status: "Concluída", gross: 100, refunds: 0 },
-      { order_key: "mercadolivre|900|B|vol2", channel: "mercadolivre", external_id: "900", sku: "B", title: "Cabo", buyer_name: "Flavio", sale_date: "2026-10-01T08:00:00-03:00", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
+      { order_key: "mercadolivre|900|A|vol1", channel: "mercadolivre", external_id: "900", sku: "A", title: "Cabo", sale_date: "2026-10-01T08:00:00-03:00", is_cancelled: false, status: "Concluída", gross: 100, refunds: 0 },
+      { order_key: "mercadolivre|900|B|vol2", channel: "mercadolivre", external_id: "900", sku: "B", title: "Cabo", sale_date: "2026-10-01T08:00:00-03:00", is_cancelled: false, status: "Concluída", gross: 0, refunds: 0 },
       { order_key: "mercadolivre|900#2|C|vol1", channel: "mercadolivre", external_id: "900", sku: "C", title: "Outro", buyer_name: "Outra", is_cancelled: false, status: "Concluída", gross: 50, refunds: 0 },
     ]]]);
     const plan = planSync(incoming as never, existing as never, saleRows as never);
@@ -511,7 +551,7 @@ describe("mapeamento Shopee confirmado pelo usuário (2026-12-15)", () => {
 describe("data/hora da planilha prevalece (exceção ao preservar)", () => {
   it("venda cadastrada: data/hora sobrescreve, resto preservado", () => {
     const plan = planSync([incomingRow("mercadolivre|900|A|vol1", "900", 999, "A")],
-      new Map([["mercadolivre|900|A|vol1", { is_cancelled: false, status: "Concluída", gross: 100, refunds: 0, title: "Cabo", buyer_name: "Flavio", sku: "A", sale_date: "2026-10-01T08:00:00-03:00" }]]));
+      new Map([["mercadolivre|900|A|vol1", { is_cancelled: false, status: "Concluída", gross: 100, refunds: 0, title: "Cabo", sku: "A", sale_date: "2026-10-01T08:00:00-03:00" }]]));
     expect(plan.updated).toBe(1);
     expect(plan.toWrite[0]).toMatchObject({ sale_date: "2026-10-10T23:45:00-03:00" });
     expect(plan.toWrite[0]).not.toHaveProperty("gross");
@@ -520,7 +560,7 @@ describe("data/hora da planilha prevalece (exceção ao preservar)", () => {
   it("data assumida não sobrescreve a cadastrada", () => {
     const row = { ...incomingRow("mercadolivre|900|A|vol1", "900", 100, "A"), date_assumed_note: "data assumida" };
     const plan = planSync([row as never],
-      new Map([["mercadolivre|900|A|vol1", { is_cancelled: false, status: "Concluída", gross: 100, refunds: 0, title: "Cabo", buyer_name: "Flavio", sku: "A", sale_date: "2026-10-01T08:00:00-03:00" }]]));
+      new Map([["mercadolivre|900|A|vol1", { is_cancelled: false, status: "Concluída", gross: 100, refunds: 0, title: "Cabo", sku: "A", sale_date: "2026-10-01T08:00:00-03:00" }]]));
     for (const w of plan.toWrite) expect(w).not.toHaveProperty("sale_date");
   });
   it("pré-cadastro manual recebe a data/hora da planilha", () => {

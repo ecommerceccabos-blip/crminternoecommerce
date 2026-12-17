@@ -1,4 +1,4 @@
-import { docType, meterPriceTotal, orderKeyWithVolume, type CostMap } from "./finance";
+import { meterPriceTotal, orderKeyWithVolume, type CostMap } from "./finance";
 
 /** Sugestão de Custo G3 do pacote manual: preço do metro do SKU
  *  (aba Custo G3) × LANCE × quantidade do pacote. Sem preço
@@ -41,18 +41,10 @@ export type ManualOrderInput = {
   internalOrderId: string;
   /** invoiceNumber é o cupom fiscal (NF-e): um número só. */
   notes: string;
-  /** Dados do cliente vindos do print do G3 (opcionais; sem print
-   *  gravam vazios e a planilha da plataforma completa depois). */
-  buyerName?: string;
-  /** CPF/CNPJ (só dígitos ou formatado; tipo sai do tamanho). */
-  document?: string;
+  /** LGPD: só o tipo (CPF=B2C/CNPJ=B2B), sem nome/número/endereço. */
+  docType?: string;
   city?: string;
-  /** UF (2 letras). */
   state?: string;
-  cep?: string;
-  /** Sem campo próprio no pedido: endereço/bairro vão na observação. */
-  address?: string;
-  neighborhood?: string;
   /** Dinheiro total da venda vindo do print do Mercado Livre
    *  (opcional; grava uma vez só, no 1º pacote, como no card).
    *  Sem print, zero e a planilha completa depois. */
@@ -81,17 +73,7 @@ export type ManualOrderInput = {
  *  completa depois, casando cada pacote pelo SKU. */
 export function buildManualOrderRows(input: ManualOrderInput) {
   const externalId = normalizeSaleNumber(input.externalId);
-  const document = (input.document ?? "").replace(/\D/g, "");
-  // Endereço/bairro do print do G3 não têm campo no pedido: entram
-  // na observação (sem duplicar se já estiverem lá).
-  const addressNote = [
-    input.address?.trim() ? `Endereço: ${input.address.trim()}` : "",
-    input.neighborhood?.trim() ? `Bairro: ${input.neighborhood.trim()}` : "",
-  ].filter(Boolean).join(" — ");
-  const baseNotes = addressNote && !input.notes.includes(addressNote)
-    ? [input.notes.trim(), addressNote].filter(Boolean).join("\n")
-    : input.notes;
-  const notes = baseNotes;
+  const notes = input.notes;
   const cancelled = input.isCancelled ?? false;
   const gross = input.gross ?? 0;
   return input.packages.map((pkg, i) => ({
@@ -115,12 +97,12 @@ export function buildManualOrderRows(input: ManualOrderInput) {
     g3_unit_cost: cancelled ? null : (pkg.g3UnitCost ?? null),
     invoice_number: input.invoiceNumber,
     internal_order_id: input.internalOrderId,
-    buyer_name: input.buyerName?.trim() ?? "",
-    document,
-    doc_type: docType(document),
+    buyer_name: "",
+    document: "",
+    doc_type: input.docType === "CNPJ" || input.docType === "CPF" ? input.docType : "",
     city: input.city?.trim() ?? "",
     state: (input.state ?? "").trim().toUpperCase(),
-    cep: input.cep?.trim() ?? "",
+    cep: "",
     notes,
     // Cancelada limpa zera tudo e estorno = bruto, mesmo se a
     // tela/arquivo trouxer valores — a regra vale na gravação.

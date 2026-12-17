@@ -116,15 +116,10 @@ function splitBy(orders: Order[], labelA: string, labelB: string, isB: (o: Order
   return visibleSides([a, b]);
 }
 
-/** Consumidor final (CPF/sem documento) x CNPJ, com clientes distintos. */
+/** B2C (CPF/sem tipo) x B2B (CNPJ) só pelo doc_type — sem nome/número. */
 export function customerSplit(orders: Order[]): SplitSide[] {
-  const sides = splitBy(orders, "Consumidor final", "CNPJ", (o) => o.doc_type === "CNPJ");
-  const clients = new Map<string, Set<string>>(sides.map((s) => [s.label, new Set<string>()]));
-  for (const o of orders) {
-    const key = String(o.document || o.buyer_name || "").trim();
-    if (key) clients.get(o.doc_type === "CNPJ" ? "CNPJ" : "Consumidor final")?.add(key);
-  }
-  for (const side of sides) side.clients = clients.get(side.label)?.size ?? 0;
+  const sides = splitBy(orders, "Consumidor final (B2C)", "CNPJ (B2B)", (o) => o.doc_type === "CNPJ");
+  for (const side of sides) side.clients = side.sales;
   return sides;
 }
 
@@ -135,7 +130,7 @@ export function customerSplit(orders: Order[]): SplitSide[] {
  */
 export function showCustomerCard(orders: Order[], periodYear: string): boolean {
   if (periodYear === "2025") return false;
-  return orders.some((o) => String(o.document ?? "").trim() !== "");
+  return orders.some((o) => o.doc_type === "CPF" || o.doc_type === "CNPJ");
 }
 
 const formatCategoryLabel = (raw: string) =>
@@ -189,9 +184,9 @@ const filledText = (value: unknown): string => {
   return /^(-|—|–|n\/i|nao informado|não informado)$/i.test(text) ? "" : text;
 };
 
-/** Cliente identificado na venda: nome ou documento preenchido. */
-export function hasIdentifiedClient(order: Pick<Order, "buyer_name" | "document">): boolean {
-  return filledText(order.buyer_name) !== "" || filledText(order.document).replace(/\D/g, "") !== "";
+/** Tipo coletado (B2B/B2C) sem identificar a pessoa. */
+export function hasIdentifiedClient(order: Pick<Order, "doc_type">): boolean {
+  return order.doc_type === "CPF" || order.doc_type === "CNPJ";
 }
 
 /**
@@ -239,7 +234,7 @@ export function organicSplit(orders: Order[]): SplitSide[] {
  * mostrar 100% cliente novo por falta de dado.
  */
 export function repeatSplit(orders: Order[]): SplitSide[] {
-  return splitBy(orders.filter(hasIdentifiedClient), "Cliente novo", "Recompra", (o) => !!o.is_repeat_customer);
+  return []; // LGPD: sem identificar pessoa, novo x recompra não é coletado
 }
 
 /** Pedidos por dia da semana (Seg..Dom), 1 por venda distinta. */
@@ -291,23 +286,7 @@ export function topSkus(orders: Order[], limit = 10): { sku: string; title: stri
   return [...map.values()].sort((a, b) => b.qty - a.qty || b.gross - a.gross).slice(0, limit);
 }
 
-/**
- * Top 10 Clientes só com cliente identificado: venda sem nome/documento
- * não vira um cliente "—" com todas as vendas e, sem nenhum cliente
- * identificado no período, o card some.
- */
-export function topClients(orders: Order[], limit = 10): { name: string; sales: number; gross: number }[] {
-  const map = new Map<string, { name: string; gross: number; keys: Set<string> }>();
-  for (const o of orders) {
-    if (o.is_cancelled || !hasIdentifiedClient(o)) continue;
-    const name = filledText(o.buyer_name) || filledText(o.document);
-    const entry = map.get(name) ?? { name, gross: 0, keys: new Set<string>() };
-    entry.gross += Number(o.gross) || 0;
-    entry.keys.add(saleIdentityKey(o));
-    map.set(name, entry);
-  }
-  return [...map.values()]
-    .map((x) => ({ name: x.name, sales: x.keys.size, gross: x.gross }))
-    .sort((a, b) => b.gross - a.gross)
-    .slice(0, limit);
+/** LGPD: sem nome/documento não há Top Clientes — card some. */
+export function topClients(_orders: Order[], _limit = 10): { name: string; sales: number; gross: number }[] {
+  return [];
 }

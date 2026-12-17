@@ -155,7 +155,7 @@ describe("incluir pacote novo no Drawer (kit solar)", () => {
     expect(row.channel).toBe("shopee");
     expect(row.external_id).toBe("2508293A4T10PF");
     expect(row.sale_date).toBe(sale.saleDate);
-    expect(row.buyer_name).toBe("Cliente");
+    expect(row.buyer_name).toBe(""); expect(row.document).toBe(""); expect(row.cep).toBe("");
     expect(row.invoice_number).toBe("000.001");
     expect(row.internal_order_id).toBe("047254");
     expect(row.status).toBe("Integrado");

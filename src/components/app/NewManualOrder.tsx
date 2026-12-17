@@ -109,15 +109,7 @@ const initialForm = () => ({
   invoice: "",
   g3Order: "",
   notes: "",
-  // Dados do cliente só entram pelo print do G3 (campos aparecem
-  // para conferir/corrigir quando o print reconhecer algum).
-  customerName: "",
-  document: "",
-  address: "",
-  neighborhood: "",
-  city: "",
-  state: "",
-  cep: "",
+  docType: "", city: "", state: "",
   // Print da plataforma (ML/Shopee): dinheiro total da venda,
   // editável para conferir; grava uma vez só ao salvar. Título
   // nunca sobe: nome é o cadastrado por SKU (sku_costs.description).
@@ -239,13 +231,10 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           ...(fields.date ? { date: fields.date } : {}),
           ...(fields.invoice ? { invoice: fields.invoice } : {}),
           ...(fields.g3Order ? { g3Order: fields.g3Order } : {}),
-          ...(fields.customerName ? { customerName: fields.customerName } : {}),
-          ...(fields.document ? { document: fields.document } : {}),
-          ...(fields.address ? { address: fields.address } : {}),
-          ...(fields.neighborhood ? { neighborhood: fields.neighborhood } : {}),
+          ...(fields.docType ? { docType: fields.docType } : {}),
           ...(fields.city ? { city: fields.city } : {}),
           ...(fields.state ? { state: fields.state } : {}),
-          ...(fields.cep ? { cep: fields.cep } : {}),
+          
         }));
         setPkgFields((prev) => prev.map((p, j) => (j === 0
           ? withG3Suggestion(p, {
@@ -264,13 +253,10 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           ...(fields.time ? { time: fields.time } : {}),
           ...(fields.invoice ? { invoice: fields.invoice } : {}),
           ...(fields.g3Order ? { g3Order: fields.g3Order } : {}),
-          ...(fields.customerName ? { customerName: fields.customerName } : {}),
-          ...(fields.document ? { document: fields.document } : {}),
-          ...(fields.address ? { address: fields.address } : {}),
-          ...(fields.neighborhood ? { neighborhood: fields.neighborhood } : {}),
+          ...(fields.docType ? { docType: fields.docType } : {}),
           ...(fields.city ? { city: fields.city } : {}),
           ...(fields.state ? { state: fields.state } : {}),
-          ...(fields.cep ? { cep: fields.cep } : {}),
+          
           ...(moneyStr(fields.gross) ? { gross: moneyStr(fields.gross)! } : {}),
           ...(moneyStr(fields.platformFees) ? { platformFees: moneyStr(fields.platformFees)! } : {}),
           ...(moneyStr(fields.shippingFees) ? { shippingFees: moneyStr(fields.shippingFees)! } : {}),
@@ -521,13 +507,9 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         invoiceNumber: form.invoice.trim(),
         internalOrderId: form.g3Order.trim(),
         notes: form.notes.trim(),
-        buyerName: form.customerName,
-        document: form.document,
-        address: form.address,
-        neighborhood: form.neighborhood,
+        docType: form.docType,
         city: form.city,
         state: form.state,
-        cep: form.cep,
         gross: money["Bruto"],
         platformFees: money["Taxas da plataforma"],
         shippingFees: money["Frete"],
@@ -739,43 +721,20 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
             <Input value={form.invoice} onChange={(e) => set({ invoice: e.target.value })} placeholder="Nº do cupom fiscal / NF-e (opcional)" />
             <p className="text-xs text-muted-foreground">Série automática quando a planilha completar: Mercado Livre série 02 · Shopee série 04.</p>
           </div>
-          {/* Dados do cliente vindos do print do G3: só aparecem
-              quando o print reconheceu algum, editáveis para
-              conferir/corrigir antes de salvar. Endereço/bairro
-              gravam na observação (sem campo próprio no pedido). */}
-          {(form.customerName || form.document || form.address || form.neighborhood || form.city || form.state || form.cep) && (
+          {(form.docType || form.city || form.state) && (
             <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
-              <legend className="px-1 font-medium">Cliente — confira ou edite</legend>
+              <legend className="px-1 font-medium">Destino — confira ou edite</legend>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="font-medium">Nome do cliente</label>
-                  <Input value={form.customerName} onChange={(e) => set({ customerName: e.target.value })} placeholder="Nome do cliente" />
+                  <label className="font-medium">Tipo de cliente</label>
+                  <select value={form.docType} onChange={(e) => set({ docType: e.target.value })} className="h-10 w-full rounded-md border bg-transparent px-2 text-sm">
+                    <option value="">Não informado</option><option value="CPF">B2C (CPF)</option><option value="CNPJ">B2B (CNPJ)</option>
+                  </select>
                 </div>
-                <div className="space-y-1">
-                  <label className="font-medium">CPF/CNPJ</label>
-                  <Input value={form.document} onChange={(e) => set({ document: e.target.value })} placeholder="CPF ou CNPJ" />
-                </div>
-                <div className="col-span-2 space-y-1">
-                  <label className="font-medium">Endereço</label>
-                  <Input value={form.address} onChange={(e) => set({ address: e.target.value })} placeholder="Endereço (vai na observação)" />
-                </div>
-                <div className="space-y-1">
-                  <label className="font-medium">Bairro</label>
-                  <Input value={form.neighborhood} onChange={(e) => set({ neighborhood: e.target.value })} placeholder="Bairro (vai na observação)" />
-                </div>
-                <div className="space-y-1">
-                  <label className="font-medium">CEP</label>
-                  <Input value={form.cep} onChange={(e) => set({ cep: e.target.value })} placeholder="00000-000" />
-                </div>
-                <div className="space-y-1">
-                  <label className="font-medium">Cidade</label>
-                  <Input value={form.city} onChange={(e) => set({ city: e.target.value })} placeholder="Cidade" />
-                </div>
-                <div className="space-y-1">
-                  <label className="font-medium">UF</label>
-                  <Input value={form.state} maxLength={2} onChange={(e) => set({ state: e.target.value.toUpperCase() })} placeholder="UF" />
-                </div>
+                <div className="space-y-1"><label className="font-medium">Cidade</label><Input value={form.city} onChange={(e) => set({ city: e.target.value })} placeholder="Cidade" /></div>
+                <div className="space-y-1"><label className="font-medium">UF</label><Input value={form.state} maxLength={2} onChange={(e) => set({ state: e.target.value.toUpperCase() })} placeholder="UF" /></div>
               </div>
+              <p className="text-xs text-muted-foreground">LGPD: nome, endereço e número do documento não são coletados.</p>
             </fieldset>
           )}
           {(form.cancelled || form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.reverseShipping) && (

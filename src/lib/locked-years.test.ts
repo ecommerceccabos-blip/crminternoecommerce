@@ -89,7 +89,7 @@ describe("blindagem de 2024", () => {
       { id: "b", channel: "mercadolivre", external_id: "2", document: "123", sale_date: "2025-05-01T10:00:00-03:00", is_repeat_customer: false },
       { id: "c", channel: "mercadolivre", external_id: "3", document: "123", sale_date: "2026-05-01T10:00:00-03:00", is_repeat_customer: false },
     ]);
-    expect(updates).toEqual([{ id: "c", is_repeat_customer: true }]);
+    expect(updates).toEqual([]);
   });
 });
 

@@ -5,12 +5,10 @@ describe("conferência da leitura — faltantes campo a campo", () => {
   it("lista todos os campos e destaca os que faltam", () => {
     const values = {
       saleNumber: "2000016378874533", date: true, sku: "104095", quantity: "1",
-      meters: "10", invoice: "6222", customerName: "Felipe Mapurunga Rezende de Sales",
-      document: "04329744317", address: "Rua Governador Joca Pires 2070 Apt 503",
-      neighborhood: "Fátima", city: "Teresina", state: "PI", cep: "64049-522",
+      meters: "10", invoice: "6222", docType: "CPF", city: "Teresina", state: "PI",
       gross: "171,00", platformFees: "23,08", shippingFees: "20,45",
     };
-    expect(readingChecklist(values)).toHaveLength(17);
+    expect(readingChecklist(values)).toHaveLength(13);
     // Cupom desconto/Bônus ausentes não são faltantes; Pedido G3 é.
     expect(missingReadingFields(values).map((f) => f.label)).toEqual(["Pedido G3"]);
   });

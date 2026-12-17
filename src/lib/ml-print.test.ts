@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { hasMlPrintFields, looksLikePlatformPrint, mlPrintPreview, parseMlPrintText } from "./ml-print";
 
 describe("parseMlPrintText — tela Mercado Livre", () => {
-  it("extrai venda, SKU (título nunca sobe), qtd, cliente e dinheiro visível", () => {
+  it("extrai venda, SKU (título nunca sobe), qtd, tipo B2C e dinheiro visível", () => {
     const f = parseMlPrintText([
       "Mercado Livre — Detalhe da venda",
       "Venda #2000016673922173",
@@ -26,11 +26,9 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       sku: "104095",
       quantity: 2,
       meters: 100,
-      customerName: "Leandro Silva",
+      docType: "CPF",
       city: "Maringá",
       state: "PR",
-      cep: "87065-610",
-      document: "00864909900",
       gross: 95.06,
       platformFees: 14.12,
       shippingFees: 15.05,
@@ -113,8 +111,7 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       sku: "120083",
       quantity: 1,
       meters: 30,
-      customerName: "Vinicius Valerio",
-      document: "46648858000168",
+      docType: "CNPJ",
       gross: 328.8,
       platformFees: 36.12,
       bonuses: 8.27,
@@ -129,7 +126,7 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
     expect(mlPrintPreview(f)).toContainEqual({ label: "Pedido G3", value: "62561" });
   });
 
-  it("PDF ML real 2000016378874533: bruto, cliente, endereço, cupom pela chave, data do pagamento", () => {
+  it("PDF ML real 2000016378874533: bruto, tipo/cidade, cupom pela chave, data do pagamento", () => {
     const f = parseMlPrintText([
       "17/12/2026, 12:43 Status da venda",
       "V e n d a D e ta lh e d a ve n d a Im p rim ir d a d o s I n fo rm a çõ es d a v en d a P a g a m e n to 1 d ic 0 9 :4 8 AP R O V AD #2 0 0 0 0 16 3 7 8 8 7 4 5 3 3 hs",
@@ -157,13 +154,9 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       sku: "104095",
       quantity: 1,
       meters: 10,
-      customerName: "Felipe Mapurunga Rezende de Sales",
-      document: "04329744317",
-      address: "Rua Governador Joca Pires 2070 Apt 503",
-      neighborhood: "Fátima",
+      docType: "CPF",
       city: "Teresina",
       state: "PI",
-      cep: "64049-522",
       gross: 171,
       totalToReceive: 127.47,
       platformFees: 23.08,
@@ -173,8 +166,8 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       isAdSale: true,
       platform: "mercadolivre",
     });
-    expect(mlPrintPreview(f)).toContainEqual({ label: "Endereço", value: "Rua Governador Joca Pires 2070 Apt 503" });
-    expect(mlPrintPreview(f)).toContainEqual({ label: "Bairro", value: "Fátima" });
+    expect(mlPrintPreview(f)).toContainEqual({ label: "Cidade/UF", value: "Teresina/PI" });
+    expect(mlPrintPreview(f).some((r) => /Cliente|CPF|Endereço|Bairro|CEP/.test(r.label))).toBe(false);
     expect(mlPrintPreview(f)).toContainEqual({ label: "Publicidade", value: "Sim" });
     expect(mlPrintPreview(f)).toContainEqual({ label: "Total a receber (documento)", value: "R$ 127,47" });
   });

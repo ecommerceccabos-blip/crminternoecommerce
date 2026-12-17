@@ -18,18 +18,10 @@ export type G3PrintFields = {
    *  a série exibida no app continua automática pela plataforma. */
   invoiceSeries?: string;
   g3Order?: string;
-  /** Dados do cliente do Espelho G3 (nome sem o código interno). */
-  customerName?: string;
-  /** Endereço/bairro: sem campo próprio no pedido, vão na observação. */
-  address?: string;
-  neighborhood?: string;
+  /** LGPD: só tipo B2C/B2B + cidade/UF. */
+  docType?: "CPF" | "CNPJ";
   city?: string;
-  /** UF (2 letras) — é o que alimenta região/mapa. */
   state?: string;
-  cep?: string;
-  /** CPF/CNPJ só dígitos (o Espelho rotula "CNPJ (MF)" até para CPF;
-   *  o tipo sai da quantidade de dígitos). */
-  document?: string;
 };
 
 /** Primeira imagem de um Ctrl+V (colar igual ao chat): aceita tanto
@@ -204,15 +196,7 @@ export function parseG3PrintText(raw: string): G3PrintFields {
     }
     return undefined;
   };
-  // "Nome do Cliente 35198 LEANDRO SILVA" -> LEANDRO SILVA (código
-  // interno do cliente fora). "Pedido do Cliente" não casa.
-  const customer = labeledLine(/nome\s+do\s+cliente\s*[:#]?\s*(?:\d{3,7}\s+)?(.+)$/i)
-    ?? labeledLine(/^cliente\s*[:#]\s*(?:\d{3,7}\s+)?(.+)$/i);
-  if (customer && /[A-Za-zÀ-ÿ]{2,}/.test(customer)) out.customerName = customer;
-  const address = labeledLine(/endere[çc]o\s*[:#]?\s*(.+)$/i);
-  if (address && /[A-Za-zÀ-ÿ]{2,}/.test(address)) out.address = address;
-  const neighborhood = labeledLine(/bairro\s*[:#]?\s*(.+)$/i);
-  if (neighborhood && /[A-Za-zÀ-ÿ]{2,}/.test(neighborhood)) out.neighborhood = neighborhood;
+  // LGPD: nome/endereço/bairro não coletados.
   // "UF / Cidade PR / MARINGA" (a "Cidade OSASCO" da direita é do
   // transporte/ponto de coleta — nunca usar rótulo Cidade sozinho
   // no Espelho).
@@ -232,9 +216,6 @@ export function parseG3PrintText(raw: string): G3PrintFields {
       out.state = cityUf[2]!.toUpperCase();
     }
   }
-  const cep = flat.match(/\bcep\s*[:#]?\s*(\d{5})-?(\d{3})\b/i)
-    ?? (espelho ? flat.match(/\b(\d{5})-(\d{3})\b/) : null);
-  if (cep) out.cep = `${cep[1]}-${cep[2]}`;
   // "CNPJ (MF) 008.649.099-00" é CPF (11 dígitos) apesar do rótulo;
   // guarda só dígitos, tipo sai do tamanho na hora de salvar.
   const doc = firstMatch(flat, [
@@ -244,7 +225,7 @@ export function parseG3PrintText(raw: string): G3PrintFields {
   ]);
   if (doc) {
     const d = digits(doc);
-    if ((d.length === 11 || d.length === 14) && d !== out.saleNumber) out.document = d;
+    if ((d.length === 11 || d.length === 14) && d !== out.saleNumber) out.docType = d.length === 14 ? "CNPJ" : "CPF";
   }
 
   // Cupom fiscal rotulado É o número da NF-e: preenche invoice
@@ -253,13 +234,6 @@ export function parseG3PrintText(raw: string): G3PrintFields {
   if (!out.invoice && fiscalCoupon && fiscalCoupon !== out.saleNumber && fiscalCoupon !== out.g3Order) out.invoice = fiscalCoupon;
 
   return out;
-}
-
-/** CPF/CNPJ formatado só para a prévia (gravado vai só dígitos). */
-export function formatDocument(d: string): string {
-  if (d.length === 11) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
-  if (d.length === 14) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
-  return d;
 }
 
 export function hasG3PrintFields(f: G3PrintFields): boolean {
@@ -279,11 +253,7 @@ export function g3PrintPreview(f: G3PrintFields): { label: string; value: string
   if (f.meters != null) rows.push({ label: "LANCE", value: `${String(f.meters).replace(".", ",")} m` });
   if (f.invoice) rows.push({ label: "Cupom fiscal (NF-e)", value: f.invoiceSeries ? `${f.invoice}/${f.invoiceSeries}` : f.invoice });
   if (f.g3Order) rows.push({ label: "Pedido G3", value: f.g3Order });
-  if (f.customerName) rows.push({ label: "Cliente", value: f.customerName });
-  if (f.document) rows.push({ label: f.document.length === 14 ? "CNPJ" : "CPF", value: formatDocument(f.document) });
-  if (f.address) rows.push({ label: "Endereço", value: f.address });
-  if (f.neighborhood) rows.push({ label: "Bairro", value: f.neighborhood });
   if (f.city || f.state) rows.push({ label: "Cidade/UF", value: [f.city, f.state].filter(Boolean).join("/") });
-  if (f.cep) rows.push({ label: "CEP", value: f.cep });
+  if (f.docType) rows.push({ label: "Tipo de cliente", value: f.docType === "CNPJ" ? "B2B (CNPJ)" : "B2C (CPF)" });
   return rows;
 }

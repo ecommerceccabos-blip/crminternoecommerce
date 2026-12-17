@@ -20,10 +20,10 @@ describe("busca de Pedidos", () => {
     expect(matchesOrderSearch(o({ sku: "Desova" }), "deso")).toBe(true);
     expect(matchesOrderSearch(o({ sku: "104015" }), "999999")).toBe(false);
   });
-  it("continua achando por ID, cliente, documento, NF-e e Pedido G3", () => {
+  it("acha por ID, NF-e e Pedido G3; nome/documento não busca (LGPD)", () => {
     expect(matchesOrderSearch(o({}), "797153337")).toBe(true);
-    expect(matchesOrderSearch(o({}), "maria")).toBe(true);
-    expect(matchesOrderSearch(o({}), "123.456")).toBe(true);
+    expect(matchesOrderSearch(o({}), "maria")).toBe(false);
+    expect(matchesOrderSearch(o({}), "123.456")).toBe(false);
     expect(matchesOrderSearch(o({ invoice_number: "NF123" }), "nf123")).toBe(true);
     expect(matchesOrderSearch(o({ internal_order_id: "G3-77" }), "g3-77")).toBe(true);
     expect(matchesOrderSearch(o({}), "")).toBe(true);
@@ -52,7 +52,7 @@ describe("filtro Sem Custo G3", () => {
     const todas = [semCusto, comCusto, desova, shopee2024];
     expect(todas.filter((g) => saleMatchesFilters(g, { missingG3: true }))).toEqual([semCusto]);
     expect(todas.filter((g) => saleMatchesFilters(g, { missingG3: true, sku: "104015", year: "2026", channel: "mercadolivre" }))).toEqual([semCusto]);
-    expect(todas.filter((g) => saleMatchesFilters(g, { missingG3: true, query: "maria" }))).toEqual([semCusto]);
+    expect(todas.filter((g) => saleMatchesFilters(g, { missingG3: true, query: "797153337" }))).toEqual([semCusto]);
     expect(countMissingG3Sales(todas)).toBe(1);
   });
   it("venda com vários pacotes entra inteira se um pacote está sem custo", () => {

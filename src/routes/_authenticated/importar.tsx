@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { cleanCancelledRow, dedupeOrderWrites, docType, fmtBRL, fmtDate, groupOrderWritesByShape, orderKeyWithVolume, sanitizeOrderWrite } from "@/lib/finance";
+import { cleanCancelledRow, dedupeOrderWrites, fmtBRL, fmtDate, groupOrderWritesByShape, orderKeyWithVolume, sanitizeOrderWrite } from "@/lib/finance";
 import { parseMercadoLivreWithRejections, parseShopeeWithRejections, planSync, type PlaceholderRow, type RejectedPlatformRow, type SyncDetail } from "@/lib/parsers";
 import { volumeOfOrderKey } from "@/lib/finance";
 import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type InternalRow, type RejectedInternalRow } from "@/lib/internal-sheet";
@@ -55,7 +55,7 @@ const categoryLabel = (c: string) => CATEGORY_LABELS[c] ?? c;
 function toReviewDetail(d: SyncDetail | InternalDetail, idx = 0): ReviewDetail {
   return {
     order_key: d.order_key, channel: d.channel, external_id: d.external_id, sku: d.sku,
-    title: d.title ?? "", buyer_name: d.buyer_name ?? "", sale_date: d.sale_date ?? null,
+    title: d.title ?? "", buyer_name: "", sale_date: d.sale_date ?? null,
     gross: Number(d.gross) || 0, status: d.status ?? "", category: d.category, reason: d.reason,
     idx, row: (d as InternalDetail).row,
   };
@@ -68,7 +68,7 @@ function toRejectedDetail(r: RejectedInternalRow | RejectedPlatformRow, idx = 0)
   const platform = r as RejectedPlatformRow;
   return {
     order_key: `rejeitada:${r.external_id}`, channel: platform.channel ?? "manual", external_id: r.external_id,
-    sku: platform.sku ?? "", title: platform.title ?? "", buyer_name: platform.buyer_name ?? "",
+    sku: platform.sku ?? "", title: platform.title ?? "", buyer_name: "",
     sale_date: null, gross: platform.gross ?? 0, status: "Rejeitada",
     category: "rejeitada", reason: r.reason, idx,
   };
@@ -86,7 +86,7 @@ const EMPTY_REVIEW: ReviewRecord = { note: "", status: "pendente", flagged: [], 
 
 const flagDetailOf = (d: ReviewDetail): ImportFlagDetail => ({
   external_id: d.external_id, channel: d.channel, sku: d.sku, title: d.title,
-  buyer_name: d.buyer_name, sale_date: d.sale_date, gross: d.gross,
+  buyer_name: "", sale_date: d.sale_date, gross: d.gross,
   status: d.status, category: d.category, reason: d.reason,
 });
 function loadReview(file: string, at: string): ReviewRecord {
@@ -98,7 +98,7 @@ function loadReview(file: string, at: string): ReviewRecord {
       note: typeof p.note === "string" ? p.note : "",
       status: typeof p.status === "string" ? p.status : "pendente",
       flagged: Array.isArray(p.flagged) ? p.flagged.filter((x): x is string => typeof x === "string") : [],
-      flaggedDetails: p.flaggedDetails && typeof p.flaggedDetails === "object" ? p.flaggedDetails : {},
+      flaggedDetails: p.flaggedDetails && typeof p.flaggedDetails === "object" ? Object.fromEntries(Object.entries(p.flaggedDetails).map(([k, v]) => [k, { ...(v as object), buyer_name: "" }])) as ReviewRecord["flaggedDetails"] : {},
       updatedAt: typeof p.updatedAt === "string" ? p.updatedAt : "",
     };
   } catch { return EMPTY_REVIEW; }
@@ -128,7 +128,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
     setEditForm({
       sku: d.row.sku, gross: String(d.row.gross).replace(".", ","),
       meters: String(d.row.total_meters ?? ""), invoice: d.row.invoice_number,
-      g3Order: d.row.internal_order_id, buyer: d.row.buyer_name,
+      g3Order: d.row.internal_order_id, buyer: "",
     });
     setEditing({ detail: d, row: d.row });
   };
@@ -175,7 +175,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
         gross, platform_fees: row.platform_fees ?? 0, shipping_fees: row.shipping_fees ?? 0,
         reverse_shipping: 0, other_fees: 0, bonuses: row.bonuses ?? 0,
         refunds: row.is_cancelled ? row.refunds || gross : (row.refunds ?? 0), discounts: row.discounts ?? 0,
-        buyer_name: editForm.buyer.trim(), document: row.document ?? "", doc_type: docType(row.document ?? ""),
+        buyer_name: "", document: "", doc_type: row.doc_type ?? "",
         city: row.city ?? "", state: row.state ?? "", cep: "",
         invoice_number: editForm.invoice.trim(), internal_order_id: editForm.g3Order.trim(),
         g3_cost: row.g3_cost ?? null, ...(row.g3_unit_cost != null ? { g3_unit_cost: row.g3_unit_cost } : {}),
@@ -200,7 +200,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
       (openCat === null || openCat === "todas" || d.category === openCat) &&
       (!onlyFlagged || review.flagged.includes(d.order_key)) &&
       (!q || d.external_id.toLowerCase().includes(q) || d.sku.toLowerCase().includes(q) ||
-        d.buyer_name.toLowerCase().includes(q) || d.title.toLowerCase().includes(q)),
+        d.title.toLowerCase().includes(q)),
     );
   }, [result, openCat, search, onlyFlagged, review.flagged]);
 
@@ -256,7 +256,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
       if (flag) {
         map[d.order_key] = {
           order_key: d.order_key, external_id: d.external_id, channel: d.channel, sku: d.sku,
-          title: d.title, buyer_name: d.buyer_name, sale_date: d.sale_date, gross: d.gross, status: "Rejeitada",
+          title: d.title, buyer_name: "", sale_date: d.sale_date, gross: d.gross, status: "Rejeitada",
           packages: 1, note: d.reason, resolved: false, createdAt: map[d.order_key]?.createdAt ?? now, updatedAt: now,
         };
       } else {
@@ -331,7 +331,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-medium">{categoryLabel(openCat)} — {filtered.length} linha(s)</h3>
-            <Input placeholder="Buscar por ID, SKU, cliente ou produto" value={search} onChange={(e) => setSearch(e.target.value)} className="w-72" />
+            <Input placeholder="Buscar por ID, SKU ou produto" value={search} onChange={(e) => setSearch(e.target.value)} className="w-72" />
             <label className="flex items-center gap-1 text-sm">
               <input type="checkbox" checked={onlyFlagged} onChange={(e) => setOnlyFlagged(e.target.checked)} />
               Só as marcadas para revisar
@@ -354,7 +354,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
                       <td className="p-2"><input type="checkbox" checked={review.flagged.includes(d.order_key)} onChange={() => toggleFlag(d.order_key)} title="Marcar para revisar depois" /></td>
                       <td className="whitespace-nowrap p-2 font-mono text-xs">{d.external_id}</td>
                       <td className="p-2 font-mono text-xs">{d.sku || "—"}</td>
-                      <td className="max-w-48 truncate p-2" title={d.title}>{d.title || d.buyer_name || "—"}</td>
+                      <td className="max-w-48 truncate p-2" title={d.title}>{d.title || "—"}</td>
                       <td className="whitespace-nowrap p-2">{d.sale_date ? fmtDate(d.sale_date) : "—"}</td>
                       <td className="whitespace-nowrap p-2 text-right">{fmtBRL(d.gross)}</td>
                       <td className="max-w-32 truncate p-2" title={d.status}>{d.status || "—"}</td>
@@ -403,10 +403,6 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
                 <Input inputMode="decimal" value={editForm.meters} onChange={(e) => setEditForm((f) => ({ ...f, meters: e.target.value }))} />
               </div>
               <div className="space-y-1">
-                <label className="font-medium">Cliente</label>
-                <Input value={editForm.buyer} onChange={(e) => setEditForm((f) => ({ ...f, buyer: e.target.value }))} />
-              </div>
-              <div className="space-y-1">
                 <label className="font-medium">NF-e</label>
                 <Input value={editForm.invoice} onChange={(e) => setEditForm((f) => ({ ...f, invoice: e.target.value }))} />
               </div>
@@ -433,7 +429,7 @@ async function recomputeRepeatCustomersOpenYears() {
   const all: RepeatOrderRow[] = [];
   for (let page = 0; ; page++) {
     const { data, error } = await supabase.from("orders")
-      .select("id,channel,external_id,document,sale_date,is_repeat_customer")
+      .select("id,channel,external_id,sale_date,is_repeat_customer")
       .order("sale_date", { ascending: true })
       .range(page * 1000, page * 1000 + 999);
     if (error) throw error;
@@ -624,7 +620,7 @@ function Importar() {
       const keys = [...new Set(rows.map((r) => r.order_key))];
       const existing = new Map<string, { is_cancelled: boolean; status: string; gross: number; refunds: number; discounts?: number | null; shipping_fees?: number | null; platform_fees?: number | null; bonuses?: number | null; other_fees?: number | null; reverse_shipping?: number | null; sale_date?: string | null; title?: string; buyer_name?: string; sku?: string; total_meters?: number | null; g3_cost?: number | null; g3_unit_cost?: number | null; invoice_number?: string | null; internal_order_id?: string | null; notes?: string | null }>();
       for (let i = 0; i < keys.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,is_cancelled,status,gross,refunds,discounts,shipping_fees,platform_fees,bonuses,other_fees,reverse_shipping,sale_date,title,buyer_name,sku,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes,quantity,document,doc_type,city,state,cep,purpose,stock_source,is_ad_sale,cancel_invoice_number").in("order_key", keys.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,is_cancelled,status,gross,refunds,discounts,shipping_fees,platform_fees,bonuses,other_fees,reverse_shipping,sale_date,title,sku,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes,quantity,doc_type,city,state,purpose,stock_source,is_ad_sale,cancel_invoice_number").in("order_key", keys.slice(i, i + 200));
         if (error) throw error;
         for (const d of data) existing.set(d.order_key, d);
       }
@@ -642,10 +638,10 @@ function Importar() {
       const saleIds = [...new Set(rows.map((r) => r.external_id))];
       const placeholders = new Map<string, PlaceholderRow[]>();
       for (let i = 0; i < saleIds.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,channel,external_id,sku,title,buyer_name,gross,is_cancelled,status,refunds,discounts,shipping_fees,platform_fees,bonuses,other_fees,reverse_shipping,sale_date,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes,quantity,document,doc_type,city,state,cep,purpose,stock_source,is_ad_sale,cancel_invoice_number").in("external_id", saleIds.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,channel,external_id,sku,title,gross,is_cancelled,status,refunds,discounts,shipping_fees,platform_fees,bonuses,other_fees,reverse_shipping,sale_date,total_meters,g3_cost,g3_unit_cost,invoice_number,internal_order_id,notes,quantity,doc_type,city,state,purpose,stock_source,is_ad_sale,cancel_invoice_number").in("external_id", saleIds.slice(i, i + 200));
         if (error) throw error;
         for (const d of data) {
-          const awaiting = !d.title && !d.buyer_name;
+          const awaiting = !d.title;
           const list = placeholders.get(d.external_id) ?? [];
           list.push({ ...d, awaiting });
           placeholders.set(d.external_id, list);
@@ -692,7 +688,7 @@ function Importar() {
       const ids = [...new Set(rows.map((r) => r.external_id))];
       const existing: Existing[] = [];
       for (let i = 0; i < ids.length; i += 200) {
-        const { data, error } = await supabase.from("orders").select("order_key,external_id,sku,channel,is_cancelled,status,refunds,gross,buyer_name,document,sale_date,title,quantity,city,state,cep,platform_fees,shipping_fees,reverse_shipping,other_fees,discounts,bonuses,total_meters,g3_cost,g3_unit_cost,invoice_number,cancel_invoice_number,internal_order_id,notes,purpose,stock_source,is_ad_sale,doc_type").in("external_id", ids.slice(i, i + 200));
+        const { data, error } = await supabase.from("orders").select("order_key,external_id,sku,channel,is_cancelled,status,refunds,gross,sale_date,title,quantity,city,state,platform_fees,shipping_fees,reverse_shipping,other_fees,discounts,bonuses,total_meters,g3_cost,g3_unit_cost,invoice_number,cancel_invoice_number,internal_order_id,notes,purpose,stock_source,is_ad_sale,doc_type").in("external_id", ids.slice(i, i + 200));
         if (error) throw error;
         existing.push(...data);
       }
