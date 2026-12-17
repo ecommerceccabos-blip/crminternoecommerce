@@ -447,7 +447,9 @@ export function parseMlPrintText(raw: string): MlPrintFields {
 
   // Dinheiro, só com rótulo na mesma linha. Bruto nunca é o
   // "você recebe"/total líquido.
-  out.gross = labeledMoney(lines, /recebimento\s+por\s+produtos?|receita\s+por\s+produtos?|pre[çc]o\s+original|pre[çc]o\s+do\s+produto|valor\s+do\s+produto|subtotal|pre[çc]o\s+unit[áa]rio/i)
+  const recebimentoProduto = labeledMoney(lines, /recebimento\s+por\s+produtos?|receita\s+por\s+produtos?/i);
+  out.gross = recebimentoProduto
+    ?? labeledMoney(lines, /pre[çc]o\s+original|pre[çc]o\s+do\s+produto|valor\s+do\s+produto|subtotal|pre[çc]o\s+unit[áa]rio/i)
     ?? labeledMoney(lines, /total\s+da\s+venda|valor\s+da\s+venda|total\s+do\s+pedido/i);
   // Shopee separa comissão/serviço/transação: soma as que aparecerem.
   const feeParts = [
@@ -461,6 +463,12 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   out.shippingFees = labeledMoney(lines, /custo\s+de\s+envio|tarifas?\s+de\s+envio|total\s+de\s+frete|frete(?!\s+gr[áa]tis)/i);
   out.reverseShipping = labeledMoney(lines, /envio\s+reverso|frete\s+de\s+devolu[çc][ãa]o|log[íi]stica\s+reversa/i);
   out.coupon = labeledMoney(lines, /cupom|desconto\s+do\s+vendedor|desconto(?!\s+de\s+frete)/i);
+  // "Recebimento por produto" já vem líquido do cupom (preço
+  // cheio 440 - cupom 22 = recebimento 418): bruto é o preço
+  // cheio e o cupom desconta uma vez só na conta.
+  if (recebimentoProduto != null && out.coupon) {
+    out.gross = Math.round((recebimentoProduto + out.coupon) * 100) / 100;
+  }
   out.bonuses = labeledMoney(lines, /b[ôo]nus|bonifica[çc][ãa]o|incentivo|descontos\s+e\s+b[ôo]nus/i);
   out.refunds = labeledMoney(lines, /estorno|reembolso|cancelamentos\s+e\s+reembolsos/i);
   out.otherFees = labeledMoney(lines, /outras\s+taxas|custo\s+por\s+diferen[çc]as|taxa\s+de\s+parcelamento/i);

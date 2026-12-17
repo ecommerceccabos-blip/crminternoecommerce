@@ -179,6 +179,18 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
     expect(mlPrintPreview(f)).toContainEqual({ label: "Total a receber (documento)", value: "R$ 127,47" });
   });
 
+  it("PDF ML com cupom: bruto é preço cheio 440, cupom 22 desconta uma vez só", () => {
+    const f = parseMlPrintText([
+      "Mercado Livre Detalhe da venda",
+      "Recebimento por produto R$ 418,00",
+      "Cabo Alarme Incêndio Shieldado Vermelho 2x1,5mm2 + Dreno 50m Vermelho R$ 440,00",
+      "Desconto oferecido por cupom - R$ 22,00",
+      "Tarifa de venda - R$ 56,43",
+      "Custo de envio - R$ 32,45",
+    ].join("\n"));
+    expect(f).toMatchObject({ gross: 440, coupon: 22, platformFees: 56.43, shippingFees: 32.45 });
+  });
+
   it("Pedido G3 das Observações da 2ª página mesmo com título colado/espaçado (62019)", () => {
     // Como o pdf.js/OCR entrega no navegador: título colado no
     // botão, cabeçalho na mesma linha e dígitos espaçados.
