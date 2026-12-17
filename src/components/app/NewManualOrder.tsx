@@ -11,8 +11,8 @@ import { buildManualOrderRows, normalizeSaleNumber, suggestedManualG3 } from "@/
 import { fetchCosts } from "@/lib/data";
 import { fmtBRL, type CostMap } from "@/lib/finance";
 import { lockedDateReason } from "@/lib/locked-years";
-import { g3PrintPreview, hasG3PrintFields, parseG3PrintText } from "@/lib/g3-print";
-import { hasMlPrintFields, looksLikePlatformPrint, mlPrintPreview, parseMlPrintText } from "@/lib/ml-print";
+import { hasG3PrintFields, parseG3PrintText } from "@/lib/g3-print";
+import { hasMlPrintFields, looksLikePlatformPrint, parseMlPrintText } from "@/lib/ml-print";
 import { joinPdfTextItems, joinSalePdfPages, saleFileKind, salePdfPageNumbers, type PdfTextItem } from "@/lib/sale-file";
 import { saleFinancialSummary } from "@/lib/platform-account";
 
@@ -128,9 +128,9 @@ const initialForm = () => ({
   // frete, cupom, bônus e Custo G3 zerados; estorno = bruto;
   // resultado R$ 0,00).
   cancelled: false,
-  // Publicidade lida no arquivo fica só nos Dados identificados
-  // da prévia (detalhe, não contabiliza): não entra no resumo/
-  // sobra e não grava is_ad_sale (planilha completa depois).
+  // Publicidade lida no arquivo é só detalhe e não contabiliza:
+  // não entra no resumo/sobra e não grava is_ad_sale (planilha
+  // completa depois).
 });
 
 /** Campos de CADA pacote: SKU, quantidade, LANCE e Custo G3.
@@ -186,20 +186,19 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       setForm(initialForm());
       setPkgFields(initialPackages());
       setError("");
-      setPrintPreviews({});
       setPrintError("");
     }
   }, [open]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  // Print do G3: prévia do que o OCR reconheceu, para conferir
-  // antes de salvar — nunca salva sozinho.
+  // Arquivo da venda: os dados reconhecidos preenchem os campos
+  // para conferir/editar — nunca salva sozinho, sem bloco de
+  // "Dados identificados" na tela.
   type PrintSource = "g3" | "plataforma";
-  const [printPreviews, setPrintPreviews] = useState<Partial<Record<PrintSource, { url?: string; rows: { label: string; value: string }[] }>>>({});
   const [printError, setPrintError] = useState("");
   const [readingPrint, setReadingPrint] = useState(false);
 
-  function applySaleText(text: string, url?: string) {
+  function applySaleText(text: string) {
     setPrintError("");
     try {
       const moneyStr = (n?: number) => (n != null ? n.toFixed(2).replace(".", ",") : undefined);
@@ -221,10 +220,8 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       }
       if (!sources.length) throw new Error("empty");
       for (const resolved of sources) {
-      let rows: { label: string; value: string }[];
       if (resolved === "g3") {
         const fields = g3Fields;
-        rows = g3PrintPreview(fields);
         setForm((prev) => ({
           ...prev,
           ...(fields.saleNumber ? { orderNumber: fields.saleNumber } : {}),
@@ -245,7 +242,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           : p)));
       } else {
         const fields = mlFields;
-        rows = mlPrintPreview(fields);
         setForm((prev) => ({
           ...prev,
           ...(fields.saleNumber ? { orderNumber: fields.saleNumber } : {}),
@@ -275,10 +271,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
             }, costs)
           : p)));
       }
-      setPrintPreviews((prev) => {
-        if (prev[resolved]?.url) URL.revokeObjectURL(prev[resolved]!.url!);
-        return { ...prev, [resolved]: { url, rows } };
-      });
       }
       // Venda cancelada ativa vence a leitura: mesmo que o arquivo
       // traga taxas/frete/cupom/bônus, tudo zera e o estorno
@@ -294,7 +286,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       toast.success("Pedido preenchido — confira ou edite antes de finalizar.");
       return true;
     } catch (e) {
-      if (url) URL.revokeObjectURL(url);
       const msg = e instanceof Error && e.message === "empty"
         ? "Não consegui reconhecer dados nesse arquivo. Suba o arquivo de novo ou preencha manualmente."
         : "Não consegui ler esse arquivo agora. Preencha manualmente ou tente de novo.";
@@ -306,13 +297,11 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   async function readSaleImage(file: File) {
     setPrintError("");
     setReadingPrint(true);
-    const url = URL.createObjectURL(file);
     try {
       const Tesseract = await loadTesseract();
       const { data } = await Tesseract.recognize(file, "por+eng");
-      applySaleText(data.text ?? "", url);
+      applySaleText(data.text ?? "");
     } catch {
-      URL.revokeObjectURL(url);
       const msg = "Não consegui ler essa imagem agora. Suba de novo ou preencha manualmente.";
       setPrintError(msg); toast.error(msg);
     } finally {
@@ -372,7 +361,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
       // páginas lidas e lê com o mesmo OCR da imagem.
       const Tesseract = await loadTesseract();
       const ocrTexts: string[] = [];
-      let previewUrl = "";
       for (const [index, page] of pages.entries()) {
         const viewport = page.getViewport({ scale: 2 });
         const canvas = document.createElement("canvas");
@@ -383,11 +371,10 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         await page.render({ canvasContext: ctx, viewport }).promise;
         const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png"));
         if (!blob) throw new Error("pdf");
-        if (index === 0) previewUrl = canvas.toDataURL("image/png");
         const { data } = await Tesseract.recognize(new File([blob], `venda-pagina-${index + 1}.png`, { type: "image/png" }), "por+eng");
         ocrTexts.push(data.text ?? "");
       }
-      applySaleText(joinSalePdfPages(ocrTexts), previewUrl);
+      applySaleText(joinSalePdfPages(ocrTexts));
     } catch {
       const msg = "Não consegui ler esse PDF agora. Suba de novo ou preencha manualmente.";
       setPrintError(msg); toast.error(msg);
@@ -415,7 +402,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
     setForm(initialForm());
     setPkgFields(initialPackages());
     setError("");
-    setPrintPreviews((prev) => { Object.values(prev).forEach((v) => v?.url && URL.revokeObjectURL(v.url)); return {}; });
     setPrintError("");
     onOpenChange(false);
   };
@@ -555,13 +541,13 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
     set({ packages: String(pkgCount - 1) });
   };
 
-  // Sem bloco de conferência/faltantes na tela (pedido dele):
-  // ficam só os Dados identificados da leitura para conferir.
+  // Sem bloco de conferência/faltantes nem "Dados identificados"
+  // na tela (pedido dele): a leitura preenche os campos direto.
   // Total a receber da plataforma = Bruto + Bônus - Taxas - Frete
   // - Cupom - Estorno - Frete reverso, numa caixa ao lado do campo
   // Frete reverso (sem repetir a soma das taxas em bloco abaixo);
   // SOBRA = Total da plataforma - Custo total G3 (sem Taxa de
-  // publicidade: publicidade só nos Dados identificados).
+  // publicidade).
   // Outras taxas/total do documento lidos do arquivo continuam
   // gravando, mas fora da tela e do resumo.
   // Cancelada ativa: a conta já nasce limpa (estorno = bruto,
@@ -619,19 +605,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               </div>
             </div>
             {printError && <p className="text-sm text-destructive">{printError}</p>}
-            {(["g3", "plataforma"] as const).map((src) => printPreviews[src] && (
-              <div key={src} className="flex gap-3">
-                {printPreviews[src]!.url && <img src={printPreviews[src]!.url} alt="Arquivo da venda" className="max-h-28 rounded border object-contain" />}
-                <div className="text-xs">
-                  <p className="font-medium">Dados identificados — confira ou edite nos campos abaixo:</p>
-                  <ul className="mt-1 space-y-0.5">
-                    {printPreviews[src]!.rows.map((r) => (
-                      <li key={r.label}>{r.label}: <strong>{r.value}</strong></li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            ))}
           </div>
           <div className="col-span-2 space-y-1">
             <label className="font-medium">Nº do Pedido *</label>
