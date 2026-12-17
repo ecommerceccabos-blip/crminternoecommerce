@@ -6,7 +6,7 @@ import { fiscalCouponFromNotes } from "./fiscal-coupon";
  * Busca e filtros da lista de Pedidos.
  *
  * A busca casa por ID da venda, cliente, documento, SKU (parcial, sem
- * diferenciar maiúsculas), NF-e, Pedido G3 e cupom fiscal — se qualquer pacote da
+ * diferenciar maiúsculas), cupom fiscal (NF-e) e Pedido G3 — se qualquer pacote da
  * venda casa, a venda inteira entra. Sozinha ela não isola as vendas
  * com problema: buscar um SKU traz todas as vendas daquele SKU, com e
  * sem custo. Quem isola é o filtro "Sem Custo G3" abaixo.
@@ -24,7 +24,7 @@ export function matchesOrderSearch(o: SearchablePackage, query: string): boolean
     (digits.length >= 3 && String(o.document ?? "").replace(/\D/g, "").includes(digits)) ||
     (!!o.invoice_number && formatInvoiceNumber(o.invoice_number, o.channel).toLowerCase().includes(s)) ||
     String(o.internal_order_id ?? "").toLowerCase().includes(s) ||
-    fiscalCouponFromNotes(o.notes).toLowerCase().includes(s)
+    fiscalCouponFromNotes(o.notes).toLowerCase().includes(s) // marcador transitório antigo; cupom = NF-e
   );
 }
 
@@ -72,7 +72,7 @@ export function isAdjustableSale(packages: Order[]): boolean {
 /**
  * Problemas da venda para ajuste manual (linha vermelha em Pedidos),
  * só de 2026 em diante: sem Custo G3 efetivo, venda negativa e falta
- * de cadastro (SKU, LANCE/metragem, NF-e, Pedido G3). 2024/2025
+ * de cadastro (SKU, LANCE/metragem, cupom fiscal (NF-e), Pedido G3). 2024/2025
  * blindados retornam sem problema. Cancelada limpa fecha em R$ 0.
  */
 export function saleProblems(packages: Order[], costs: CostMap = {}): string[] {
@@ -84,7 +84,7 @@ export function saleProblems(packages: Order[], costs: CostMap = {}): string[] {
   if (active.length > 0) {
     if (active.some((p) => !String(p.sku ?? "").trim())) problems.push("Sem SKU");
     if (active.some((p) => !(Number(p.total_meters) > 0))) problems.push("Sem LANCE");
-    if (!packages.some((p) => String(p.invoice_number ?? "").trim())) problems.push("Sem NF-e");
+    if (!packages.some((p) => String(p.invoice_number ?? "").trim())) problems.push("Sem cupom fiscal (NF-e)");
     if (!packages.some((p) => String(p.internal_order_id ?? "").trim())) problems.push("Sem Pedido G3");
   }
   return problems;

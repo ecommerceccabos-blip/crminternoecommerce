@@ -62,7 +62,7 @@ describe("parseG3PrintText", () => {
       document: "00864909900",
     });
     expect(g3PrintPreview(f)).toContainEqual({ label: "Data", value: "16/12/2026" });
-    expect(g3PrintPreview(f)).toContainEqual({ label: "NF-e", value: "000.006.540/02" });
+    expect(g3PrintPreview(f)).toContainEqual({ label: "Cupom fiscal (NF-e)", value: "000.006.540/02" });
     expect(g3PrintPreview(f)).toContainEqual({ label: "Cliente", value: "LEANDRO SILVA" });
     expect(g3PrintPreview(f)).toContainEqual({ label: "CPF", value: "008.649.099-00" });
     expect(g3PrintPreview(f)).toContainEqual({ label: "Endereço", value: "RUA NATHALINO CARNIEL, 185" });

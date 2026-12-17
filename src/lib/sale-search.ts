@@ -6,7 +6,7 @@ import { fiscalCouponFromNotes } from "./fiscal-coupon";
  * Busca rápida da Prévia do Mês: ele digita um número (com ou sem #)
  * e abre o Drawer para completar algo rápido, sem ir para Pedidos.
  * Acha por Nº da venda (external_id), Pedido G3 (internal_order_id)
- * e NF-e (invoice_number) — exato ou pelo trecho FINAL do número
+ * e cupom fiscal (NF-e, invoice_number) — exato ou pelo trecho FINAL
  * (ex.: digitar 62521 acha o Pedido G3 62521 ou a venda ...62521).
  * Busca em TODAS as vendas, não só no mês aberto.
  */
@@ -57,7 +57,7 @@ export function saleSearchOrFilter(term: string): string {
     `external_id.ilike.*${t}*`,
     `internal_order_id.ilike.*${t}*`,
     `invoice_number.ilike.*${t}*`,
-    `notes.ilike.*cupom-fiscal:${t}*`,
+    `notes.ilike.*cupom-fiscal:${t}*`, // marcador transitório antigo
   ];
   if (/^\d{3,}$/.test(t)) {
     const spread = t.split("").join("%");

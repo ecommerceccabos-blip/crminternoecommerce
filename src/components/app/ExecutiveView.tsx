@@ -405,7 +405,7 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
               value={saleSearch}
               onChange={(e) => setSaleSearch(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter") void searchSale(); }}
-              placeholder="Nº venda, G3 ou NF-e"
+              placeholder="Nº venda, G3 ou cupom fiscal (NF-e)"
               aria-label="Buscar pedido pelo número"
               className="h-9 w-44 bg-card"
             />

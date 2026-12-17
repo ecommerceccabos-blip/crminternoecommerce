@@ -11,7 +11,7 @@ import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pen
 import { existingLockedBanner, existingLockedYearOf, immutableSaleYearOf, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
 import { buildNewPackageRow, buildSaleDate, cancelledGeneralMoney, distributeGeneralMoney, g3TotalFromMeter, grossTotalFromPerPackage, meterFromG3Total, meterInputValue, moneyInputValue, nextPackageOrderKey, orderKeyWithSku, parseDecimalInput, parseMoneyInput, perPackageGrossFromTotal, saleDateParts, sumGeneralMoney, totalPackageQuantity, type GeneralMoney } from "@/lib/order-edit";
 import { errorMessage } from "@/lib/error-message";
-import { fiscalCouponFromNotes, fiscalCouponFromPackages, notesWithFiscalCoupon, notesWithoutFiscalCoupon } from "@/lib/fiscal-coupon";
+import { fiscalCouponFromPackages, notesWithoutFiscalCoupon } from "@/lib/fiscal-coupon";
 
 /** Destaque dos campos editáveis do Drawer: borda laranja + fundo leve. */
 const editableClass =
@@ -53,10 +53,10 @@ function generalEditFrom(pkgs: Order[]): GeneralEdit {
 /** Edição dos campos da venda (valem para todos os pacotes). */
 type SaleEdit = {
   date: string; time: string; buyer: string; document: string;
-  city: string; state: string; cancelled: boolean; invoice: string; g3Order: string; fiscalCoupon: string;
+  city: string; state: string; cancelled: boolean; invoice: string; g3Order: string;
 };
 
-const emptySale: SaleEdit = { date: "", time: "", buyer: "", document: "", city: "", state: "", cancelled: false, invoice: "", g3Order: "", fiscalCoupon: "" };
+const emptySale: SaleEdit = { date: "", time: "", buyer: "", document: "", city: "", state: "", cancelled: false, invoice: "", g3Order: "" };
 
 /** Pacote NOVO incluído nesta edição (kit solar com 2 cabos, por
  *  exemplo): ainda não existe no banco, só entra ao salvar. Pode ser
@@ -91,7 +91,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
   const finishSaved = () => { onSaved?.(); onClose(); };
   const qc = useQueryClient();
   const [notes, setNotes] = useState("");
-  // Campos da venda (data, cliente, status, NF-e, Pedido G3…).
+  // Campos da venda (data, cliente, status, cupom fiscal (NF-e), Pedido G3…).
   const [sale, setSale] = useState<SaleEdit>(emptySale);
   // Campos por pacote, por id do pacote.
   const [pkgEdits, setPkgEdits] = useState<Record<string, PkgEdit>>({});
@@ -111,7 +111,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
   const [isPendencia, setIsPendencia] = useState(false);
   const [pendenciaNote, setPendenciaNote] = useState("");
   useEffect(() => {
-    // Observação exibida sem o marcador do cupom fiscal (campo próprio).
+    // Observação exibida sem o marcador transitório antigo do cupom.
     setNotes(notesWithoutFiscalCoupon(order?.notes));
     const parts = saleDateParts(order?.sale_date);
     setSale(order ? {
@@ -119,8 +119,10 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
       buyer: order.buyer_name ?? "", document: order.document ?? "",
       city: order.city ?? "", state: order.state ?? "",
       cancelled: Boolean(order.is_cancelled),
-      invoice: order.invoice_number ?? "", g3Order: order.internal_order_id ?? "",
-      fiscalCoupon: fiscalCouponFromPackages(packagesProp?.length ? packagesProp : [order]),
+      // Cupom fiscal É a NF-e: invoice_number; marcador antigo em
+      // notes só entra se a NF-e estiver vazia (migra ao salvar).
+      invoice: order.invoice_number?.trim() || fiscalCouponFromPackages(packagesProp?.length ? packagesProp : [order]),
+      g3Order: order.internal_order_id ?? "",
     } : emptySale);
     const prev = order ? loadPendencias()[order.order_key] : undefined;
     setIsPendencia(Boolean(prev && !prev.resolved));
@@ -462,7 +464,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
     }
     if (sale.invoice.trim() !== (order.invoice_number ?? "")) salePatch.invoice_number = sale.invoice.trim();
     if (sale.g3Order.trim() !== (order.internal_order_id ?? "")) salePatch.internal_order_id = sale.g3Order.trim();
-    const notesToSave = notesWithFiscalCoupon(notes, sale.fiscalCoupon);
+    const notesToSave = notesWithoutFiscalCoupon(notes);
     if (notesToSave !== (order.notes ?? "")) salePatch.notes = notesToSave;
     if (Object.keys(salePatch).length) {
       for (const p of packages) {
@@ -549,7 +551,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
         invoiceNumber: sale.invoice.trim(),
         cancelInvoiceNumber: order.cancel_invoice_number ?? "",
         internalOrderId: sale.g3Order.trim(),
-        notes: notesWithFiscalCoupon(notes, sale.fiscalCoupon),
+        notes: notesWithoutFiscalCoupon(notes),
         stockSource: order.stock_source ?? "",
         isAdSale: Boolean(order.is_ad_sale),
         isRepeatCustomer: Boolean(order.is_repeat_customer),
@@ -624,8 +626,8 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
           <p className="text-left text-sm">
             <span className="text-muted-foreground">Pedido G3: </span>
             <strong className="font-mono text-base">{g3OrderNumber || "—"}</strong>
-            <span className="text-muted-foreground"> · Cupom fiscal: </span>
-            <strong className="font-mono text-base">{sale.fiscalCoupon.trim() || fiscalCouponFromNotes(order.notes) || "—"}</strong>
+            <span className="text-muted-foreground"> · Cupom fiscal (NF-e): </span>
+            <strong className="font-mono text-base">{formatInvoiceNumber(sale.invoice, order.channel) || "—"}</strong>
           </p>
         </DialogHeader>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-4 pt-4 text-sm">
@@ -666,17 +668,15 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
             <dd><Input disabled={locked} value={sale.city} onChange={(e) => setSaleField({ city: e.target.value })} placeholder="Cidade" className={`h-8 ${fieldClass}`} /></dd>
             <dt className="text-muted-foreground">UF / Região</dt>
             <dd><Input disabled={locked} value={sale.state} onChange={(e) => setSaleField({ state: e.target.value })} placeholder="UF ou região" className={`h-8 ${fieldClass}`} /></dd>
-            <dt className="text-muted-foreground">NF-e saída</dt>
+            <dt className="text-muted-foreground">Cupom fiscal (NF-e)</dt>
             <dd>
-              <Input disabled={locked} value={sale.invoice} onChange={(e) => setSaleField({ invoice: e.target.value })} placeholder="Nº da NF-e" className={`h-8 ${fieldClass}`} />
+              <Input disabled={locked} value={sale.invoice} onChange={(e) => setSaleField({ invoice: e.target.value })} placeholder="Nº do cupom fiscal / NF-e" className={`h-8 ${fieldClass}`} />
               {invoiceSeries(order.channel)
                 ? <p className="mt-1 text-xs text-muted-foreground">Série {invoiceSeries(order.channel)} automática ({channelLabel(order.channel)}){sale.invoice.trim() ? `: ${formatInvoiceNumber(sale.invoice, order.channel)}` : ""}</p>
                 : <p className="mt-1 text-xs text-muted-foreground">Série automática entra quando a planilha completar a plataforma (Mercado Livre 02 · Shopee 04).</p>}
             </dd>
             <dt className="text-muted-foreground">Pedido G3</dt>
             <dd><Input disabled={locked} value={sale.g3Order} onChange={(e) => setSaleField({ g3Order: e.target.value })} placeholder="Nº Pedido G3" className={`h-8 ${fieldClass}`} /></dd>
-            <dt className="text-muted-foreground">Cupom fiscal</dt>
-            <dd><Input disabled={locked} value={sale.fiscalCoupon} onChange={(e) => setSaleField({ fiscalCoupon: e.target.value })} placeholder="Nº do cupom fiscal" className={`h-8 font-mono ${fieldClass}`} /></dd>
             <dt className="text-muted-foreground">Publicidade</dt><dd>{order.is_ad_sale ? "Sim" : "Não"}</dd>
             <dt className="text-muted-foreground">NF-e devolução</dt><dd className="font-mono">{formatInvoiceNumber(order.cancel_invoice_number, order.channel) || "—"}</dd>
             <dt className="text-muted-foreground">Estoque</dt><dd>{stockSourceLabel(order.stock_source) || "—"}</dd>

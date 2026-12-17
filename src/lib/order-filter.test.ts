@@ -125,7 +125,7 @@ describe("venda com problema (linha vermelha)", () => {
   });
   it("2026: falta de SKU, LANCE, NF-e e Pedido G3 são problema", () => {
     const falta = o({ sale_date: "2026-12-10T10:00:00-03:00", gross: 100, g3_cost: 50, sku: "", total_meters: 0, invoice_number: "", internal_order_id: "" });
-    expect(saleProblems([falta])).toEqual(["Sem SKU", "Sem LANCE", "Sem NF-e", "Sem Pedido G3"]);
+    expect(saleProblems([falta])).toEqual(["Sem SKU", "Sem LANCE", "Sem cupom fiscal (NF-e)", "Sem Pedido G3"]);
   });
   it("2024/2025 blindados nunca são problema (só falta nome do cabo)", () => {
     const antiga = o({ sale_date: "2025-12-10T10:00:00-03:00", gross: 100, g3_cost: 50, sku: "", total_meters: 0, invoice_number: "", internal_order_id: "" });

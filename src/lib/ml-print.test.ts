@@ -125,7 +125,7 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       platform: "mercadolivre",
     });
     expect(mlPrintPreview(f)).toContainEqual({ label: "Data", value: "16/12/2026 13:16" });
-    expect(mlPrintPreview(f)).toContainEqual({ label: "NF-e", value: "6542/02" });
+    expect(mlPrintPreview(f)).toContainEqual({ label: "Cupom fiscal (NF-e)", value: "6542/02" });
     expect(mlPrintPreview(f)).toContainEqual({ label: "Pedido G3", value: "62561" });
   });
 

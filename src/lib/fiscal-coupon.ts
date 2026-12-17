@@ -1,8 +1,12 @@
-/** Cupom fiscal da venda: campo próprio na tela (card, Novo Pedido
- *  e Pedidos), separado do nº da venda, da NF-e e do Pedido G3.
- *  Sem schema novo, o número mora estruturado em notes numa linha
- *  marcador — e essa linha nunca aparece na Observação exibida,
- *  para não poluir nem confundir com os outros números. */
+/** Cupom fiscal da venda É o número da NF-e (regra dele,
+ *  2026-12-17): um dado só, gravado em invoice_number e exibido
+ *  como "Cupom fiscal (NF-e)" com a série automática. Não existe
+ *  campo separado nem segunda cópia do número.
+ *
+ *  As funções de marcador abaixo são só leitura/limpeza do formato
+ *  transitório anterior ([[cupom-fiscal:N]] em notes): o card lê o
+ *  marcador antigo como NF-e quando invoice_number está vazio e,
+ *  ao salvar, grava em invoice_number e remove o marcador. */
 
 const MARKER = /^\[\[cupom-fiscal:([^\]]*)\]\]\s*$/im;
 
@@ -22,15 +26,6 @@ export function notesWithoutFiscalCoupon(notes: string | null | undefined): stri
     .trim();
 }
 
-/** Notes para gravar: observação digitada + marcador do cupom
- *  (cupom vazio remove o marcador; nunca duplica). */
-export function notesWithFiscalCoupon(notes: string | null | undefined, coupon: string): string {
-  const clean = notesWithoutFiscalCoupon(notes);
-  const value = coupon.trim();
-  if (!value) return clean;
-  return [clean, `[[cupom-fiscal:${value}]]`].filter(Boolean).join("\n");
-}
-
 /** Cupom fiscal de vários pacotes: o primeiro preenchido. */
 export function fiscalCouponFromPackages(packages: { notes?: string | null }[]): string {
   for (const p of packages) {
@@ -40,9 +35,9 @@ export function fiscalCouponFromPackages(packages: { notes?: string | null }[]):
   return "";
 }
 
-/** Extrai o nº do cupom fiscal do arquivo da venda SÓ quando vem
- *  rotulado (cupom fiscal, NFC-e, CF-e/SAT, extrato SAT) — cupom
- *  de desconto da plataforma nunca vira cupom fiscal. */
+/** Extrai o nº do cupom fiscal (= NF-e) do arquivo da venda SÓ
+ *  quando vem rotulado (cupom fiscal, NFC-e, CF-e/SAT, extrato
+ *  SAT) — cupom de desconto da plataforma nunca vira NF-e. */
 export function parseFiscalCouponText(raw: string): string | undefined {
   const flat = raw.replace(/[ \t]+/g, " ");
   const patterns = [

@@ -106,8 +106,6 @@ const initialForm = () => ({
   packages: "1",
   invoice: "",
   g3Order: "",
-  // Cupom fiscal: campo próprio, separado da NF-e e do Pedido G3.
-  fiscalCoupon: "",
   notes: "",
   // Dados do cliente só entram pelo print do G3 (campos aparecem
   // para conferir/corrigir quando o print reconhecer algum).
@@ -227,7 +225,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           ...(fields.date ? { date: fields.date } : {}),
           ...(fields.invoice ? { invoice: fields.invoice } : {}),
           ...(fields.g3Order ? { g3Order: fields.g3Order } : {}),
-          ...(fields.fiscalCoupon ? { fiscalCoupon: fields.fiscalCoupon } : {}),
           ...(fields.customerName ? { customerName: fields.customerName } : {}),
           ...(fields.document ? { document: fields.document } : {}),
           ...(fields.address ? { address: fields.address } : {}),
@@ -253,7 +250,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           ...(fields.time ? { time: fields.time } : {}),
           ...(fields.invoice ? { invoice: fields.invoice } : {}),
           ...(fields.g3Order ? { g3Order: fields.g3Order } : {}),
-          ...(fields.fiscalCoupon ? { fiscalCoupon: fields.fiscalCoupon } : {}),
           ...(fields.customerName ? { customerName: fields.customerName } : {}),
           ...(fields.document ? { document: fields.document } : {}),
           ...(fields.city ? { city: fields.city } : {}),
@@ -452,7 +448,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         packages,
         invoiceNumber: form.invoice.trim(),
         internalOrderId: form.g3Order.trim(),
-        fiscalCouponNumber: form.fiscalCoupon.trim(),
         notes: form.notes.trim(),
         buyerName: form.customerName,
         document: form.document,
@@ -614,19 +609,15 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               ))}
             </div>
           )}
-          {/* Ao lado do Custo G3 fica o Nº Pedido G3; embaixo, a NF-e
+          {/* Ao lado do Custo G3 fica o Nº Pedido G3; embaixo, o cupom fiscal (NF-e)
               (pedido dele pelo print em 2026-12-16). */}
           <div className="space-y-1">
             <label className="font-medium">Nº Pedido G3</label>
             <Input value={form.g3Order} onChange={(e) => set({ g3Order: e.target.value })} placeholder="Pedido G3 (opcional)" />
           </div>
-          <div className="space-y-1">
-            <label className="font-medium">Cupom fiscal</label>
-            <Input value={form.fiscalCoupon} onChange={(e) => set({ fiscalCoupon: e.target.value })} placeholder="Nº do cupom fiscal (opcional)" />
-          </div>
           <div className="col-span-2 space-y-1">
-            <label className="font-medium">NF-e</label>
-            <Input value={form.invoice} onChange={(e) => set({ invoice: e.target.value })} placeholder="Nº da NF-e (opcional)" />
+            <label className="font-medium">Cupom fiscal (NF-e)</label>
+            <Input value={form.invoice} onChange={(e) => set({ invoice: e.target.value })} placeholder="Nº do cupom fiscal / NF-e (opcional)" />
             <p className="text-xs text-muted-foreground">Série automática quando a planilha completar: Mercado Livre série 02 · Shopee série 04.</p>
           </div>
           {/* Dados do cliente vindos do print do G3: só aparecem

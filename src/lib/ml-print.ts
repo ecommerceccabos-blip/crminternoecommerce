@@ -18,15 +18,12 @@ export type MlPrintFields = {
   date?: string;
   /** Hora da venda (HH:MM), quando a tela mostra "16 dez 13:16 hs". */
   time?: string;
-  /** NF-e lida na tela da plataforma (ex.: "6542" de "NF-e #6542/2"). */
+  /** Cupom fiscal (NF-e) lido na tela da plataforma (ex.: "6542" de "NF-e #6542/2"). */
   invoice?: string;
   /** Série da NF-e lida (ex.: "02") — só prévia; exibição é automática. */
   invoiceSeries?: string;
   /** Pedido G3 anotado nas Observações da venda no ML (ex.: 62561). */
   g3Order?: string;
-  /** Nº do cupom fiscal, só quando rotulado no arquivo (cupom de
-   *  desconto nunca entra aqui). */
-  fiscalCoupon?: string;
   sku?: string;
   quantity?: number;
   /** LANCE (m) tirado do título do anúncio (ex.: "Rolo 20mt" = 20).
@@ -341,8 +338,10 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   out.bonuses = labeledMoney(lines, /b[ôo]nus|bonifica[çc][ãa]o|incentivo|descontos\s+e\s+b[ôo]nus/i);
   out.refunds = labeledMoney(lines, /estorno|reembolso|cancelamentos\s+e\s+reembolsos/i);
   out.otherFees = labeledMoney(lines, /outras\s+taxas|custo\s+por\s+diferen[çc]as|taxa\s+de\s+parcelamento/i);
+  // Cupom fiscal rotulado É o número da NF-e: preenche invoice
+  // quando o arquivo não trouxe NF-e rotulada; nunca duplica.
   const fiscalCoupon = parseFiscalCouponText(flat);
-  if (fiscalCoupon && fiscalCoupon !== out.saleNumber && fiscalCoupon !== out.invoice && fiscalCoupon !== out.g3Order) out.fiscalCoupon = fiscalCoupon;
+  if (!out.invoice && fiscalCoupon && fiscalCoupon !== out.saleNumber && fiscalCoupon !== out.g3Order) out.invoice = fiscalCoupon;
 
   for (const k of ["gross", "platformFees", "shippingFees", "coupon", "bonuses", "refunds", "otherFees", "reverseShipping"] as const) {
     if (out[k] == null || out[k] === 0) delete out[k];
@@ -368,9 +367,8 @@ export function mlPrintPreview(f: MlPrintFields): { label: string; value: string
     const [y, mo, d] = f.date.split("-");
     rows.push({ label: "Data", value: `${d}/${mo}/${y}${f.time ? ` ${f.time}` : ""}` });
   }
-  if (f.invoice) rows.push({ label: "NF-e", value: f.invoiceSeries ? `${f.invoice}/${f.invoiceSeries}` : f.invoice });
+  if (f.invoice) rows.push({ label: "Cupom fiscal (NF-e)", value: f.invoiceSeries ? `${f.invoice}/${f.invoiceSeries}` : f.invoice });
   if (f.g3Order) rows.push({ label: "Pedido G3", value: f.g3Order });
-  if (f.fiscalCoupon) rows.push({ label: "Cupom fiscal", value: f.fiscalCoupon });
   if (f.sku) rows.push({ label: "SKU", value: f.sku });
   if (f.quantity != null) rows.push({ label: "Quantidade", value: String(f.quantity) });
   if (f.meters != null) rows.push({ label: "LANCE (do título)", value: `${String(f.meters).replace(".", ",")} m` });
