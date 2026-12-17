@@ -15,6 +15,7 @@ import { g3PrintPreview, hasG3PrintFields, parseG3PrintText } from "@/lib/g3-pri
 import { hasMlPrintFields, looksLikePlatformPrint, mlPrintPreview, parseMlPrintText } from "@/lib/ml-print";
 import { joinPdfTextItems, saleFileKind, type PdfTextItem } from "@/lib/sale-file";
 import { missingReadingFields, readingChecklist, type ReadingChecklistKey } from "@/lib/reading-checklist";
+import { platformAccount } from "@/lib/platform-account";
 
 /** OCR leve no navegador (tesseract.js via CDN, sem chave): a
  *  imagem enviada não sai do aparelho. Carrega só ao subir um
@@ -128,6 +129,9 @@ const initialForm = () => ({
   refunds: "",
   otherFees: "",
   reverseShipping: "",
+  // Total a receber do documento: só para bater a conta da
+  // plataforma na conferência; não grava na venda.
+  documentTotal: "",
   isAdSale: false,
 });
 
@@ -300,6 +304,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           ...(moneyStr(fields.refunds) ? { refunds: moneyStr(fields.refunds)! } : {}),
           ...(moneyStr(fields.otherFees) ? { otherFees: moneyStr(fields.otherFees)! } : {}),
           ...(moneyStr(fields.reverseShipping) ? { reverseShipping: moneyStr(fields.reverseShipping)! } : {}),
+          ...(moneyStr(fields.totalToReceive) ? { documentTotal: moneyStr(fields.totalToReceive)! } : {}),
         }));
         setPkgFields((prev) => prev.map((p, j) => (j === 0
           ? withG3Suggestion(p, {
@@ -567,6 +572,23 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   };
   const checklist = readingChecklist(checklistValues);
   const missing = missingReadingFields(checklistValues);
+  // Conta completa da plataforma para bater o preço total a
+  // receber antes de finalizar (ex.: 171 - 23,08 - 20,45 = 127,47).
+  const accountMoney = {
+    gross: parseMoney(form.gross), platformFees: parseMoney(form.platformFees),
+    shippingFees: parseMoney(form.shippingFees), coupon: parseMoney(form.coupon),
+    bonuses: parseMoney(form.bonuses), otherFees: parseMoney(form.otherFees),
+    reverseShipping: parseMoney(form.reverseShipping), refunds: parseMoney(form.refunds),
+    documentTotal: parseMoney(form.documentTotal),
+  };
+  const accountInvalid = Object.values(accountMoney).some((v) => Number.isNaN(v) || (v ?? 0) < 0);
+  const account = platformAccount(accountMoney);
+  const accountParts: [string, number | null, string][] = [
+    ["Bruto", accountMoney.gross, ""], ["Taxas plataforma", accountMoney.platformFees, "-"],
+    ["Frete", accountMoney.shippingFees, "-"], ["Cupom/desconto", accountMoney.coupon, "-"],
+    ["Bônus", accountMoney.bonuses, "+"], ["Outras taxas", accountMoney.otherFees, "-"],
+    ["Envio reverso", accountMoney.reverseShipping, "-"], ["Estorno", accountMoney.refunds, "-"],
+  ];
 
   return (
     <Dialog open={open} onOpenChange={(o) => (o ? onOpenChange(true) : close())}>
@@ -748,7 +770,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               </div>
             </fieldset>
           )}
-          {(form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.otherFees || form.reverseShipping || form.isAdSale) && (
+          {(form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.otherFees || form.reverseShipping || form.documentTotal || form.isAdSale) && (
             <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
               <legend className="px-1 font-medium">Plataforma — confira ou edite</legend>
               <div className="grid grid-cols-2 gap-3">
@@ -764,11 +786,43 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                   </div>
                 ))}
               </div>
+              <div className="space-y-1">
+                <label className="font-medium">Total a receber no documento (R$)</label>
+                <Input inputMode="decimal" value={form.documentTotal} onChange={(e) => set({ documentTotal: e.target.value })} placeholder="Só para bater a conta" />
+              </div>
+              <div className={`rounded-md border p-3 ${account.matchesDocument === false ? "border-destructive bg-destructive/5" : account.matchesDocument ? "border-green-600 bg-green-600/5" : ""}`}>
+                <p className="font-medium">Conta da plataforma — resultado</p>
+                {accountInvalid ? (
+                  <p className="mt-1 text-destructive">Confira os valores: algum está inválido ou negativo.</p>
+                ) : (
+                  <>
+                    <p className="mt-1">
+                      {accountParts.map(([label, value, sign], i) => (
+                        <span key={label}>{i > 0 && ` ${sign} `}{label} {fmtBRL(value ?? 0)}</span>
+                      ))}
+                      {" = "}<strong>Total a receber {fmtBRL(account.totalToReceive)}</strong>
+                    </p>
+                    <p className="mt-1">
+                      Total de descontos da plataforma: <strong>{fmtBRL(account.totalDiscounts)}</strong>
+                      {accountMoney.bonuses ? <> · desconto líquido (descontos - bônus): <strong>{fmtBRL(account.netDiscounts)}</strong></> : null}
+                    </p>
+                    {accountMoney.documentTotal != null && (
+                      account.matchesDocument ? (
+                        <p className="mt-1 font-medium text-green-700">✓ Bateu com o documento: {fmtBRL(accountMoney.documentTotal)}</p>
+                      ) : (
+                        <p className="mt-1 font-bold text-destructive">
+                          ⚠ DIFERENÇA de {fmtBRL(Math.abs(account.difference ?? 0))} — calculado {fmtBRL(account.totalToReceive)} × documento {fmtBRL(accountMoney.documentTotal)}. Confira bruto, taxas, frete, cupom e bônus antes de finalizar.
+                        </p>
+                      )
+                    )}
+                  </>
+                )}
+              </div>
               <label className="flex items-center gap-2 pt-1">
                 <input type="checkbox" checked={form.isAdSale} onChange={(e) => set({ isAdSale: e.target.checked })} />
                 Venda por publicidade
               </label>
-              <p className="text-xs text-muted-foreground">Valores totais da venda, gravam uma vez só ao salvar. A planilha depois só completa o que estiver vazio.</p>
+              <p className="text-xs text-muted-foreground">Valores totais da venda, gravam uma vez só ao salvar. O total do documento é só conferência da conta. A planilha depois só completa o que estiver vazio.</p>
             </fieldset>
           )}
         </form>

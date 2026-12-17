@@ -137,6 +137,7 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       "#2000016378874541 | #48691505523 | 1 dez 06:48 hs",
       "F e lip e M a pu ru n ga R e ze n de D e S a le s F MR D S In icia r co n v e rsa FEL_MAPURUNGA | CPF 04329744317",
       "R e ce b im e n to p o r p ro d u to R $ 1 7 1,0 0",
+      "To ta l a re ce b e r R $ 1 2 7,4 7",
       "Ta rifa d e v e n d a -R $ 2 3,0 8",
       "C u sto d e e n v io -R $ 2 0,4 5",
       "R $ 1 7 1 1 u n id a d e",
@@ -164,6 +165,7 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       state: "PI",
       cep: "64049-522",
       gross: 171,
+      totalToReceive: 127.47,
       platformFees: 23.08,
       shippingFees: 20.45,
       invoice: "6222",
@@ -174,6 +176,7 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
     expect(mlPrintPreview(f)).toContainEqual({ label: "Endereço", value: "Rua Governador Joca Pires 2070 Apt 503" });
     expect(mlPrintPreview(f)).toContainEqual({ label: "Bairro", value: "Fátima" });
     expect(mlPrintPreview(f)).toContainEqual({ label: "Publicidade", value: "Sim" });
+    expect(mlPrintPreview(f)).toContainEqual({ label: "Total a receber (documento)", value: "R$ 127,47" });
   });
 
   it("não inventa quando nada é reconhecido", () => {

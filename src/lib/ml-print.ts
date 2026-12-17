@@ -48,6 +48,9 @@ export type MlPrintFields = {
   refunds?: number;
   otherFees?: number;
   reverseShipping?: number;
+  /** Total a receber mostrado no documento — só para bater a
+   *  conta da plataforma; nunca vira bruto nem grava na venda. */
+  totalToReceive?: number;
   isAdSale?: boolean;
   platform?: "mercadolivre" | "shopee";
 };
@@ -435,12 +438,13 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   out.bonuses = labeledMoney(lines, /b[ôo]nus|bonifica[çc][ãa]o|incentivo|descontos\s+e\s+b[ôo]nus/i);
   out.refunds = labeledMoney(lines, /estorno|reembolso|cancelamentos\s+e\s+reembolsos/i);
   out.otherFees = labeledMoney(lines, /outras\s+taxas|custo\s+por\s+diferen[çc]as|taxa\s+de\s+parcelamento/i);
+  out.totalToReceive = labeledMoney(lines, /total\s+a\s+receber|voc[êe]\s+recebe|este\s+dinheiro\s+j[áa]\s+est[áa]\s+dispon[íi]vel|dinheiro\s+dispon[íi]vel\s+na\s+sua\s+conta/i);
   // Cupom fiscal rotulado É o número da NF-e: preenche invoice
   // quando o arquivo não trouxe NF-e rotulada; nunca duplica.
   const fiscalCoupon = parseFiscalCouponText(flat);
   if (!out.invoice && fiscalCoupon && fiscalCoupon !== out.saleNumber && fiscalCoupon !== out.g3Order) out.invoice = fiscalCoupon;
 
-  for (const k of ["gross", "platformFees", "shippingFees", "coupon", "bonuses", "refunds", "otherFees", "reverseShipping"] as const) {
+  for (const k of ["gross", "platformFees", "shippingFees", "coupon", "bonuses", "refunds", "otherFees", "reverseShipping", "totalToReceive"] as const) {
     if (out[k] == null || out[k] === 0) delete out[k];
   }
 
@@ -477,6 +481,7 @@ export function mlPrintPreview(f: MlPrintFields): { label: string; value: string
   if (f.refunds != null) rows.push({ label: "Estorno/reembolso", value: fmtMoney(f.refunds) });
   if (f.otherFees != null) rows.push({ label: "Outras taxas", value: fmtMoney(f.otherFees) });
   if (f.reverseShipping != null) rows.push({ label: "Envio reverso", value: fmtMoney(f.reverseShipping) });
+  if (f.totalToReceive != null) rows.push({ label: "Total a receber (documento)", value: fmtMoney(f.totalToReceive) });
   if (f.customerName) rows.push({ label: "Cliente", value: f.customerName });
   if (f.document) rows.push({ label: f.document.length === 14 ? "CNPJ" : "CPF", value: formatDocument(f.document) });
   if (f.address) rows.push({ label: "Endereço", value: f.address });
