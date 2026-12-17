@@ -80,6 +80,14 @@ export function normalizeMlPdfText(raw: string): string {
   return raw.replace(/\r/g, "\n").split("\n").map((line) => {
     let s = line.replace(/[ \t]+/g, " ").trim();
     s = s.replace(/R\s+\$/gi, "R$").replace(/\$\s+(?=\d)/g, "$");
+    // PDF espaçado pode separar os centavos ("R$ 4 3 0 , 0 0")
+    // e colar rótulos inteiros ("Recebimentoporproduto").
+    s = s.replace(/(\d)\s*,\s*(\d{2})(?!\d)/g, "$1,$2")
+      .replace(/recebimentoporproduto/gi, "Recebimento por produto")
+      .replace(/descontooferecidoporcupom/gi, "Desconto oferecido por cupom")
+      .replace(/descontooferecidoporcupom/gi, "Desconto oferecido por cupom")
+      .replace(/tarifadevenda/gi, "Tarifa de venda")
+      .replace(/custodeenvio/gi, "Custo de envio");
     // "R$ 1 7 1 1 u n id a d e": o último dígito solto é a
     // quantidade, não parte do preço — protege antes de juntar.
     s = s.replace(/(\d) (\d)(?=\s+(?:u\s*n\s*i\s*d\s*a\s*d\s*e|unidades?)\b)/gi, "$1\u0001$2");
@@ -95,6 +103,9 @@ export function normalizeMlPdfText(raw: string): string {
         .replace(/(?<!\d)(\d) (?=[.,\/:-]\d)/g, "$1")
         .replace(/([.,\/:-]) (?=\d)/g, "$1");
     }
+    // Depois de juntar os dígitos soltos, os centavos espaçados
+    // viram "430 ,00": fecha o espaço antes da vírgula também.
+    s = s.replace(/(\d)\s*,\s*(\d{2})(?!\d)/g, "$1,$2");
     const tokens = s.split(" ").filter(Boolean);
     const short = tokens.filter((t) => t.replace(/[^A-Za-zÀ-ÿ]/g, "").length <= 2 && /[A-Za-zÀ-ÿ]/.test(t)).length;
     if (tokens.length < 4 || short / tokens.length <= 0.5) return s.replace(/\u0001/g, " ");
@@ -130,6 +141,7 @@ export function normalizeMlPdfText(raw: string): string {
       .replace(/vendaporpublicidade/gi, "Venda por publicidade")
       .replace(/notasfiscais/gi, "Notas fiscais")
       .replace(/recebimentoporproduto/gi, "Recebimento por produto")
+      .replace(/descontooferecidoporcupom/gi, "Desconto oferecido por cupom")
       .replace(/bonificaçãonatarifadevenda/gi, "Bonificação na Tarifa de venda")
       .replace(/tarifadevenda/gi, "Tarifa de venda")
       .replace(/custodeenvio/gi, "Custo de envio")

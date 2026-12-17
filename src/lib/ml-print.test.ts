@@ -184,6 +184,26 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
     expect(f).toMatchObject({ gross: 440, coupon: 22, platformFees: 56.43, shippingFees: 32.45 });
   });
 
+  it("PDF ML 2000019921980240: recebimento espaçado 430 + cupom 10 = bruto 440", () => {
+    for (const text of [
+      [
+        "Mercado Livre Detalhe da venda #2000019921980240",
+        "R e c e b i m e n t o p o r p r o d u t o R $ 4 3 0 , 0 0",
+        "D e s c o n t o o f e r e c i d o p o r c u p o m - R $ 1 0 , 0 0",
+        "Ta rifa d e v e n d a - R $ 5 8,0 5",
+        "C u sto d e e n v io - R $ 3 2,4 5",
+      ].join("\n"),
+      "Recebimentoporproduto R$ 430,00 Descontooferecidoporcupom -R$ 10,00 Tarifadevenda -R$ 58,05 Custodeenvio -R$ 32,45",
+    ]) {
+      expect(parseMlPrintText(text)).toMatchObject({
+        gross: 440,
+        coupon: 10,
+        platformFees: 58.05,
+        shippingFees: 32.45,
+      });
+    }
+  });
+
   it("Pedido G3 das Observações da 2ª página mesmo com título colado/espaçado (62019)", () => {
     // Como o pdf.js/OCR entrega no navegador: título colado no
     // botão, cabeçalho na mesma linha e dígitos espaçados.
