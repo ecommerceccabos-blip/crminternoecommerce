@@ -133,7 +133,6 @@ const initialForm = () => ({
   // Total a receber do documento: só para bater a conta da
   // plataforma na conferência; não grava na venda.
   documentTotal: "",
-  isAdSale: false,
 });
 
 /** Campos de CADA pacote: SKU, quantidade, LANCE e Custo G3.
@@ -296,7 +295,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
           ...(fields.city ? { city: fields.city } : {}),
           ...(fields.state ? { state: fields.state } : {}),
           ...(fields.cep ? { cep: fields.cep } : {}),
-          ...(fields.isAdSale ? { isAdSale: true } : {}),
           ...(moneyStr(fields.gross) ? { gross: moneyStr(fields.gross)! } : {}),
           ...(moneyStr(fields.platformFees) ? { platformFees: moneyStr(fields.platformFees)! } : {}),
           ...(moneyStr(fields.shippingFees) ? { shippingFees: moneyStr(fields.shippingFees)! } : {}),
@@ -515,7 +513,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
         refunds: money["Estorno"],
         otherFees: money["Outras taxas"],
         reverseShipping: money["Envio reverso"],
-        isAdSale: form.isAdSale,
       });
       const { error: insertError } = await supabase.from("orders").insert(rows);
       if (insertError) {
@@ -777,7 +774,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
               </div>
             </fieldset>
           )}
-          {(form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.otherFees || form.reverseShipping || form.documentTotal || form.isAdSale) && (
+          {(form.gross || form.platformFees || form.shippingFees || form.coupon || form.bonuses || form.refunds || form.otherFees || form.reverseShipping || form.documentTotal) && (
             <fieldset className="col-span-2 space-y-2 rounded-md border p-3">
               <legend className="px-1 font-medium">Plataforma — confira ou edite</legend>
               <div className="grid grid-cols-2 gap-3">
@@ -825,10 +822,6 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
                   </>
                 )}
               </div>
-              <label className="flex items-center gap-2 pt-1">
-                <input type="checkbox" checked={form.isAdSale} onChange={(e) => set({ isAdSale: e.target.checked })} />
-                Venda por publicidade
-              </label>
               <p className="text-xs text-muted-foreground">Valores totais da venda, gravam uma vez só ao salvar. O total do documento é só conferência da conta. A planilha depois só completa o que estiver vazio.</p>
             </fieldset>
           )}

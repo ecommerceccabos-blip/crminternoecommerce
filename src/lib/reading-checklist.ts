@@ -44,12 +44,18 @@ function present(key: ReadingChecklistKey, value: ReadingChecklistValues[Reading
   return true;
 }
 
+// Cupom desconto e Bônus são opcionais: zero/ausente não é
+// faltante; só aparecem na conferência quando há valor lido.
+const OPTIONAL_KEYS = new Set<ReadingChecklistKey>(["coupon", "bonuses"]);
+
 export function readingChecklist(values: ReadingChecklistValues) {
-  return READING_CHECKLIST_FIELDS.map(({ key, label }) => ({
-    key,
-    label,
-    present: present(key, values[key]),
-  }));
+  return READING_CHECKLIST_FIELDS
+    .filter(({ key }) => !OPTIONAL_KEYS.has(key) || present(key, values[key]))
+    .map(({ key, label }) => ({
+      key,
+      label,
+      present: present(key, values[key]),
+    }));
 }
 
 export function missingReadingFields(values: ReadingChecklistValues) {

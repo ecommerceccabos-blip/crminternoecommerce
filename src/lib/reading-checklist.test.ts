@@ -10,10 +10,9 @@ describe("conferência da leitura — faltantes campo a campo", () => {
       neighborhood: "Fátima", city: "Teresina", state: "PI", cep: "64049-522",
       gross: "171,00", platformFees: "23,08", shippingFees: "20,45",
     };
-    expect(readingChecklist(values)).toHaveLength(19);
-    expect(missingReadingFields(values).map((f) => f.label)).toEqual([
-      "Pedido G3", "Cupom desconto", "Bônus",
-    ]);
+    expect(readingChecklist(values)).toHaveLength(17);
+    // Cupom desconto/Bônus ausentes não são faltantes; Pedido G3 é.
+    expect(missingReadingFields(values).map((f) => f.label)).toEqual(["Pedido G3"]);
   });
 
   it("preencher/editar tira dos faltantes; zero de dinheiro conta, qtd/LANCE zero não", () => {
@@ -24,5 +23,14 @@ describe("conferência da leitura — faltantes campo a campo", () => {
     expect(missing).not.toContain("coupon");
     expect(missing).not.toContain("bonuses");
     expect(missing).not.toContain("g3Order");
+  });
+});
+
+describe("cupom desconto/bônus opcionais", () => {
+  it("só aparecem na conferência quando há valor lido", () => {
+    expect(readingChecklist({ coupon: "9,51" }).map((f) => f.key)).toContain("coupon");
+    expect(readingChecklist({ bonuses: "7,91" }).map((f) => f.key)).toContain("bonuses");
+    expect(readingChecklist({}).map((f) => f.key)).not.toContain("coupon");
+    expect(missingReadingFields({}).map((f) => f.key)).toContain("g3Order");
   });
 });
