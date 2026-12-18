@@ -644,6 +644,21 @@ describe("planilha trabalhada 2026 (FECHAMENTO_2026 real, 2026-12-18)", () => {
       total_meters: 50, g3_unit_cost: 3.45, g3_cost: 172.5, invoice_number: "", internal_order_id: "", doc_type: "CNPJ",
     });
   });
+  it("Amazon: ID com hífens inteiro e Pedido G3 sem decimal espúrio", () => {
+    const rows = parseInternalRowsDetailed([HW,
+      ["", "", "", "052646.0", "Integrada", 0, " # 702-1130624-6849808  5 de abr. de 2026, 12:21 BRT", "ABR", "Domingo", "Amazon", "CPF", "Sudeste", "120004", 50, 350, 0, 0, 36.95, 0, 313.05, 5.37, 268.5, 44.55, "Orgânico", "", ""],
+    ], 2026).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      external_id: "702-1130624-6849808", channel: "amazon",
+      sale_date: "2026-04-05T12:21:00-03:00", is_cancelled: false,
+      sku: "120004", total_meters: 50, quantity: 1, gross: 350,
+      shipping_fees: 36.95, g3_unit_cost: 5.37, g3_cost: 268.5,
+      internal_order_id: "052646", doc_type: "CPF", state: "Sudeste",
+    });
+    expect(splitSaleCell("# 702-1130624-6849808  5 de abr. de 2026, 12:21 BRT", 2026).id)
+      .toBe("702-1130624-6849808");
+  });
   it("complemento ATUALIZAÇÃO_MANUAL: METRAGEM é LANCE e UNIDADES é quantidade", () => {
     const rows = parseInternalRows([["", "VENDA", "METRAGEM", "PEDIDO", "UNIDADES"],
       ["", "#2000019775233850", 100, "61778", 2]]);

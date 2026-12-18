@@ -43,11 +43,15 @@ const abs = (v: unknown) => Math.abs(num(v));
  *  nos 6 primeiros dígitos: "ID do Pedido 260103CE1UJQ42 03/01/2026". */
 const shopeeIdOf = (s: string) => s.match(/\b\d{6}[A-Za-z0-9]{8}\b/)?.[0]?.toUpperCase();
 
+/** ID Amazon com hífens nunca trunca no bloco do meio:
+ *  "# 702-1130624-6849808  5 de abr. de 2026, 12:21 BRT". */
+const amazonIdOf = (s: string) => s.match(/\b\d{3}-\d{7}-\d{7}\b/)?.[0];
+
 /** "#2000015826576379 #48410047384 2 nov 18:13 hs" + ano -> id limpo e data ISO. */
 export function splitSaleCell(v: unknown, year?: unknown): { id: string; date: string | null } {
   const s = str(v);
-  const id = (shopeeIdOf(s) ?? s.match(/\d{6,}/)?.[0] ?? s.replace(/\.0+$/, "")).trim();
-  const rest = s.replace(/#?\d{6,}/g, " ");
+  const id = (amazonIdOf(s) ?? shopeeIdOf(s) ?? s.match(/\d{6,}/)?.[0] ?? s.replace(/\.0+$/, "")).trim();
+  const rest = s.replace(/#?\s*\d{3}-\d{7}-\d{7}/g, " ").replace(/#?\d{6,}/g, " ");
   return { id, date: parsePtDate(rest, year) ?? parseDate(s.match(/\d{1,2}\/\d{1,2}\/\d{4}(?:\s+\d{1,2}:\d{2})?/)?.[0]) };
 }
 
@@ -58,7 +62,9 @@ const cleanDocNumber = (v: unknown): string => {
   const s = str(v);
   const n = norm(s);
   if (!s || /nao possui|nao emitido|nao gerou|orcamento|documento fiscal/.test(n)) return "";
-  return s;
+  // Número gravado como texto decimal ("052646.0") vira só dígitos,
+  // preservando o zero à esquerda que a célula trazia.
+  return /^\d+\.0+$/.test(s) ? s.replace(/\.0+$/, "") : s;
 };
 
 export function channelOf(v: unknown): InternalRow["channel"] {
@@ -83,7 +89,7 @@ export const yes = (v: unknown) => v === true || /^(sim|s|x|yes|1|true|recompra)
 /** Só o ID da célula da venda, sem tentar interpretar a data embutida nela. */
 const saleIdOf = (v: unknown): string => {
   const s = str(v);
-  return (shopeeIdOf(s) ?? s.match(/\d{6,}/)?.[0] ?? s.replace(/\.0+$/, "")).trim();
+  return (amazonIdOf(s) ?? shopeeIdOf(s) ?? s.match(/\d{6,}/)?.[0] ?? s.replace(/\.0+$/, "")).trim();
 };
 
 export function parseInternalRows(rows: unknown[][]): InternalRow[] {
