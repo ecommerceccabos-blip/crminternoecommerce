@@ -48,6 +48,11 @@ export type MlPrintFields = {
    *  conta da plataforma; nunca vira bruto nem grava na venda. */
   totalToReceive?: number;
   isAdSale?: boolean;
+  /** Venda cancelada por inteiro no documento ("Cancelada pelo
+   *  comprador", "a venda foi cancelada"): preencher normal e
+   *  marcar cancelada — bruto mantido, estorno = bruto, resto
+   *  zerado. Cancelamento parcial NÃO marca. */
+  isCancelled?: boolean;
   platform?: "mercadolivre" | "shopee";
 };
 
@@ -610,6 +615,52 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   const fiscalCoupon = parseFiscalCouponText(flat);
   if (!out.invoice && fiscalCoupon && fiscalCoupon !== out.saleNumber && fiscalCoupon !== out.g3Order) out.invoice = fiscalCoupon;
 
+  // Venda cancelada por inteiro (PDF real 2000013311109793):
+  // "Cancelada pelo comprador", Recebimento por produto R$ 0,00,
+  // preço do produto R$ 114,62 e "Cancelamento de <produto>
+  // -R$ 114,62", tarifa/envio cancelados um a um, Total a
+  // receber R$ 0,00. O leitor antigo não marcava cancelada e o
+  // financeiro vinha todo zerado sem bruto. Regra dele: preencher
+  // a venda normalmente (número, data, SKU, LANCE, quantidade,
+  // bruto, publicidade, cidade/UF, NF-e/Pedido G3 quando houver)
+  // e marcar cancelada — o cancelamento zera taxas/frete/cupom/
+  // bônus/G3, estorno = bruto, resultado R$ 0, informações salvam.
+  // Cancelamento/devolução PARCIAL não marca: a venda continua
+  // ativa com o estorno parcial.
+  const partialCancel = /cancelamento\s+parcial|devolu[çc][ãa]o\s+parcial|estorno\s+parcial|reembolso\s+parcial|parcialmente\s+(?:cancelad|devolvid)/i.test(flat);
+  const cancelProduct = [...flat.matchAll(/cancelamento\s+de\s+(?!(?:an[úu]ncio|envios?|tarifa|frete)\b)[^\n]{0,90}?-\s*R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)(?:,(\d{2})|\.(\d{2}))/gi)]
+    .map((m) => Number(`${m[1]!.replace(/\./g, "")}.${m[2] ?? m[3]}`))
+    .find((v) => v > 0);
+  const priceBeforeUnits = [...flat.matchAll(/R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)(?:,(\d{2})|\.(\d{2}))\s+\d+\s*unidades?\b/gi)]
+    .map((m) => Number(`${m[1]!.replace(/\./g, "")}.${m[2] ?? m[3]}`))
+    .find((v) => v > 0);
+  const zeroRecebimento = /recebimento\s+por\s+produtos?\s*-?\s*R\$\s*0,00/i.test(flat)
+    || /recebimento\s+por\s+-?\s*R\$\s*0,00\s+produtos?/i.test(flat);
+  const totalCancelled = !partialCancel && (
+    /cancelad[ao]\s+pelo\s+(?:comprador|vendedor|mercado\s*livre)/i.test(flat)
+    || /\bvenda\s+(?:foi\s+)?cancelad[ao]\b/i.test(flat)
+    || /cancelad[ao]\s+antes\s+de\b/i.test(flat)
+    || /\bpedido\s+cancelado\b/i.test(flat)
+    || /status\s*[:#]?\s*cancelad[ao]\b/i.test(flat)
+    || /pagamento\b[^\n]{0,60}?\bdevolvid[ao]\b/i.test(flat)
+    || (zeroRecebimento && cancelProduct != null)
+  );
+  if (totalCancelled) {
+    out.isCancelled = true;
+    // Bruto é o preço cheio do produto, nunca o recebimento
+    // zerado do cancelamento.
+    const fullGross = cancelProduct ?? priceBeforeUnits ?? out.gross;
+    if (fullGross != null && fullGross > 0) out.gross = fullGross;
+    out.refunds = out.gross;
+    delete out.platformFees;
+    delete out.shippingFees;
+    delete out.coupon;
+    delete out.bonuses;
+    delete out.otherFees;
+    delete out.reverseShipping;
+    delete out.totalToReceive;
+  }
+
   for (const k of ["gross", "platformFees", "shippingFees", "coupon", "bonuses", "refunds", "otherFees", "reverseShipping", "totalToReceive"] as const) {
     if (out[k] == null || out[k] === 0) delete out[k];
   }
@@ -651,5 +702,6 @@ export function mlPrintPreview(f: MlPrintFields): { label: string; value: string
   if (f.city || f.state) rows.push({ label: "Cidade/UF", value: [f.city, f.state].filter(Boolean).join("/") });
   if (f.docType) rows.push({ label: "Venda", value: f.docType === "CNPJ" ? "B2B" : "B2C" });
   if (f.isAdSale) rows.push({ label: "Publicidade", value: "Sim" });
+  if (f.isCancelled) rows.push({ label: "Venda cancelada", value: "Sim — estorno = bruto, resultado R$ 0,00" });
   return rows;
 }

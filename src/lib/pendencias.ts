@@ -133,6 +133,7 @@ export function resolveSaleIdentity(
 export type ImportFlagDetail = {
   external_id: string; channel: string; sku: string; title: string; buyer_name: string;
   sale_date: string | null; gross: number; status: string; category: string; reason: string;
+  invoice_number?: string;
 };
 
 /** Linhas marcadas "Revisar depois" no relatório de importação, por arquivo. */
@@ -160,7 +161,7 @@ function sanitizeFlagDetail(v: unknown): ImportFlagDetail | undefined {
     title: str(d['title']), buyer_name: "",
     sale_date: typeof d['sale_date'] === "string" ? d['sale_date'] : null,
     gross: Number(d['gross']) || 0, status: str(d['status']),
-    category: str(d['category']), reason: str(d['reason']),
+    category: str(d['category']), reason: str(d['reason']), invoice_number: str(d['invoice_number']),
   };
 }
 

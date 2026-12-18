@@ -757,6 +757,8 @@ export type SyncCategory = "nova" | "cancelamento" | "atualizada" | "ignorada" |
 export type SyncDetail = {
   order_key: string; channel: string; external_id: string; sku: string; title: string; buyer_name: string;
   sale_date: string; gross: number; status: string; category: SyncCategory; reason: string;
+  /** NF-e da venda (para ele cancelar/integrar a nota de devolução). */
+  invoice_number?: string;
 };
 
 export type SyncPlan = {
@@ -844,7 +846,7 @@ export function planSync(
     const base = {
       order_key: o.order_key, channel: o.channel, external_id: o.external_id, sku: o.sku,
       title: o.title ?? "", buyer_name: "", sale_date: o.sale_date, gross: Number(o.gross) || 0,
-      status: o.status ?? "",
+      status: o.status ?? "", invoice_number: o.invoice_number ?? "",
     };
     if (seen.has(o.order_key)) {
       plan.duplicates++;
@@ -980,7 +982,7 @@ export function planSync(
           usedPlaceholders.add(x.order_key);
         }
         plan.cancelled++;
-        plan.details.push({ ...base, order_key: target?.order_key ?? rowsToCancel[0]!.order_key, category: "cancelamento", reason: `Cancelamento da planilha aplicado à venda já cadastrada (exceção ao preservar): cancelada limpa em ${rowsToCancel.length} pacote(s), estorno ${fmtBRL(totalGross)}, resto zerado — resultado R$ 0.` });
+        plan.details.push({ ...base, order_key: target?.order_key ?? rowsToCancel[0]!.order_key, invoice_number: rowsToCancel.find((x) => x.invoice_number)?.invoice_number ?? base.invoice_number, gross: totalGross, category: "cancelamento", reason: `⚠ Cancelada na planilha, estava como venda no sistema — abra a venda, confira a NF-e da venda e lance a nota de devolução (campo NF-e devolução/Observação). Cancelamento aplicado (exceção ao preservar): cancelada limpa em ${rowsToCancel.length} pacote(s), estorno ${fmtBRL(totalGross)}, resto zerado — resultado R$ 0.` });
         continue;
       }
       if (target) {

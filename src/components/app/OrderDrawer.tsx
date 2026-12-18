@@ -62,10 +62,10 @@ function generalEditFrom(pkgs: Order[]): GeneralEdit {
 /** Edição dos campos da venda (valem para todos os pacotes). */
 type SaleEdit = {
   date: string; time: string; docType: string;
-  city: string; state: string; cancelled: boolean; invoice: string; g3Order: string;
+  city: string; state: string; cancelled: boolean; invoice: string; cancelInvoice: string; g3Order: string;
 };
 
-const emptySale: SaleEdit = { date: "", time: "", docType: "", city: "", state: "", cancelled: false, invoice: "", g3Order: "" };
+const emptySale: SaleEdit = { date: "", time: "", docType: "", city: "", state: "", cancelled: false, invoice: "", cancelInvoice: "", g3Order: "" };
 
 /** Pacote NOVO incluído nesta edição (kit solar com 2 cabos, por
  *  exemplo): ainda não existe no banco, só entra ao salvar. Pode ser
@@ -131,6 +131,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
       // Cupom fiscal É a NF-e: invoice_number; marcador antigo em
       // notes só entra se a NF-e estiver vazia (migra ao salvar).
       invoice: order.invoice_number?.trim() || fiscalCouponFromPackages(packagesProp?.length ? packagesProp : [order]),
+      cancelInvoice: order.cancel_invoice_number ?? "",
       g3Order: order.internal_order_id ?? "",
     } : emptySale);
     const prev = order ? loadPendencias()[order.order_key] : undefined;
@@ -350,7 +351,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
   };
   async function save(cancelNow = false) {
     if (!order) return;
-    const cancelled = cancelNow || cancelled;
+    const cancelled = cancelNow || sale.cancelled;
     if (locked) {
       const prevPend = loadPendencias()[order.order_key];
       const pendChanged = isPendencia !== Boolean(prevPend && !prevPend.resolved) ||
@@ -483,6 +484,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
       salePatch.status = cancelled ? "Cancelada" : "Concluída";
     }
     if (sale.invoice.trim() !== (order.invoice_number ?? "")) salePatch.invoice_number = sale.invoice.trim();
+    if (sale.cancelInvoice.trim() !== (order.cancel_invoice_number ?? "")) salePatch.cancel_invoice_number = sale.cancelInvoice.trim();
     if (sale.g3Order.trim() !== (order.internal_order_id ?? "")) salePatch.internal_order_id = sale.g3Order.trim();
     const notesToSave = notesWithoutMlDaughter(notesWithoutFiscalCoupon(notes));
     if (Object.keys(salePatch).length || packages.some((p) => notesWithMlDaughter(notesToSave, mlDaughterIdFromNotes(p.notes)) !== (p.notes ?? ""))) {
@@ -571,7 +573,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
         state: stateValue,
         cep: "",
         invoiceNumber: sale.invoice.trim(),
-        cancelInvoiceNumber: order.cancel_invoice_number ?? "",
+        cancelInvoiceNumber: sale.cancelInvoice.trim(),
         internalOrderId: sale.g3Order.trim(),
         notes: notesWithoutMlDaughter(notesWithoutFiscalCoupon(notes)),
         stockSource: order.stock_source ?? "",
@@ -698,7 +700,11 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
             <dt className="text-muted-foreground">Pedido G3</dt>
             <dd><Input disabled={locked} value={sale.g3Order} onChange={(e) => setSaleField({ g3Order: e.target.value })} placeholder="Nº Pedido G3" className={`h-8 ${fieldClass}`} /></dd>
             <dt className="text-muted-foreground">Publicidade</dt><dd>{order.is_ad_sale ? "Sim" : "Não"}</dd>
-            <dt className="text-muted-foreground">NF-e devolução</dt><dd className="font-mono">{formatInvoiceNumber(order.cancel_invoice_number, order.channel) || "—"}</dd>
+            <dt className="text-muted-foreground">NF-e devolução</dt>
+            <dd>
+              <Input disabled={locked} value={sale.cancelInvoice} onChange={(e) => setSaleField({ cancelInvoice: e.target.value })} placeholder="Nota de devolução (manual)" className={`h-8 ${fieldClass}`} />
+              <p className="mt-1 text-xs text-muted-foreground">Nota de devolução da venda cancelada — lance aqui ou na Observação abaixo.</p>
+            </dd>
             <dt className="text-muted-foreground">Estoque</dt><dd>{stockSourceLabel(order.stock_source) || "—"}</dd>
             <dt className="text-muted-foreground">Recompra</dt><dd>{order.is_repeat_customer ? "Sim" : "—"}</dd>
             {order.purpose && <><dt className="text-muted-foreground">Finalidade</dt><dd>{order.purpose}</dd></>}

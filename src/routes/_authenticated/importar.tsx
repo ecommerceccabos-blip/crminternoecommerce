@@ -28,6 +28,7 @@ export const Route = createFileRoute("/_authenticated/importar")({
 type ReviewDetail = {
   order_key: string; channel: string; external_id: string; sku: string; title: string; buyer_name: string;
   sale_date: string | null; gross: number; status: string; category: string; reason: string;
+  invoice_number: string;
   /** Posição na lista (a order_key se repete entre ignoradas da mesma venda). */
   idx: number;
   /** Linha original da planilha (só nas ignoradas internas): permite
@@ -58,6 +59,7 @@ function toReviewDetail(d: SyncDetail | InternalDetail, idx = 0): ReviewDetail {
     order_key: d.order_key, channel: d.channel, external_id: d.external_id, sku: d.sku,
     title: d.title ?? "", buyer_name: "", sale_date: d.sale_date ?? null,
     gross: Number(d.gross) || 0, status: d.status ?? "", category: d.category, reason: d.reason,
+    invoice_number: d.invoice_number ?? "",
     idx, row: (d as InternalDetail).row,
   };
 }
@@ -71,7 +73,7 @@ function toRejectedDetail(r: RejectedInternalRow | RejectedPlatformRow, idx = 0)
     order_key: `rejeitada:${r.external_id}`, channel: platform.channel ?? "manual", external_id: r.external_id,
     sku: platform.sku ?? "", title: platform.title ?? "", buyer_name: "",
     sale_date: null, gross: platform.gross ?? 0, status: "Rejeitada",
-    category: "rejeitada", reason: r.reason, idx,
+    category: "rejeitada", reason: r.reason, invoice_number: "", idx,
   };
 }
 
@@ -88,7 +90,7 @@ const EMPTY_REVIEW: ReviewRecord = { note: "", status: "pendente", flagged: [], 
 const flagDetailOf = (d: ReviewDetail): ImportFlagDetail => ({
   external_id: d.external_id, channel: d.channel, sku: d.sku, title: d.title,
   buyer_name: "", sale_date: d.sale_date, gross: d.gross,
-  status: d.status, category: d.category, reason: d.reason,
+  status: d.status, category: d.category, reason: d.reason, invoice_number: d.invoice_number,
 });
 function loadReview(file: string, at: string): ReviewRecord {
   try {
@@ -119,6 +121,23 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const [visible, setVisible] = useState(PAGE);
   const [review, setReview] = useState<ReviewRecord>(() => loadReview(result.file, result.at));
+  // Canceladas na planilha que estavam como venda no sistema: apontadas
+  // automaticamente nas Pendências (marcadas na revisão) para ele ir
+  // uma a uma conferindo a NF-e da venda e lançando a nota de devolução.
+  useEffect(() => {
+    const cancels = result.details.filter((d) => d.category === "cancelamento" || d.category === "cancelada");
+    if (!cancels.length) return;
+    setReview((prev) => {
+      const missing = cancels.filter((d) => !prev.flagged.includes(d.order_key));
+      if (!missing.length) return prev;
+      const flaggedDetails = { ...prev.flaggedDetails };
+      for (const d of missing) flaggedDetails[d.order_key] = flagDetailOf(d);
+      const rec = { ...prev, flagged: [...prev.flagged, ...missing.map((d) => d.order_key)], flaggedDetails, updatedAt: new Date().toISOString() };
+      persistReview(result.file, result.at, rec);
+      return rec;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result.file, result.at]);
   // Linha ignorada aberta para corrigir e salvar como venda.
   const [editing, setEditing] = useState<{ detail: ReviewDetail; row: InternalRow } | null>(null);
   const [editForm, setEditForm] = useState({ sku: "", gross: "", meters: "", invoice: "", g3Order: "", buyer: "" });
@@ -348,12 +367,13 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
               <div className="overflow-x-auto rounded-md border">
                 <table className="tabular w-full text-sm">
                   <thead className="bg-muted text-left text-xs text-muted-foreground">
-                    <tr><th className="p-2">Revisar</th><th className="p-2">ID da venda</th><th className="p-2">SKU</th><th className="p-2">Produto</th><th className="p-2">Data</th><th className="p-2 text-right">Valor bruto</th><th className="p-2">Status</th><th className="p-2">Motivo</th><th className="p-2">Ação</th></tr>
+                    <tr><th className="p-2">Revisar</th><th className="p-2">ID da venda</th><th className="p-2">NF-e da venda</th><th className="p-2">SKU</th><th className="p-2">Produto</th><th className="p-2">Data</th><th className="p-2 text-right">Valor bruto</th><th className="p-2">Status</th><th className="p-2">Motivo</th><th className="p-2">Ação</th></tr>
                   </thead>
                   <tbody>{filtered.slice(0, visible).map((d) => (
                     <tr key={`${d.order_key}:${d.idx}`} className={`border-t ${review.flagged.includes(d.order_key) ? "bg-accent/40" : ""}`}>
                       <td className="p-2"><input type="checkbox" checked={review.flagged.includes(d.order_key)} onChange={() => toggleFlag(d.order_key)} title="Marcar para revisar depois" /></td>
                       <td className="whitespace-nowrap p-2 font-mono text-xs">{d.external_id}</td>
+                      <td className="whitespace-nowrap p-2 font-mono text-xs">{d.invoice_number || "—"}</td>
                       <td className="p-2 font-mono text-xs">{d.sku || "—"}</td>
                       <td className="max-w-48 truncate p-2" title={d.title}>{d.title || "—"}</td>
                       <td className="whitespace-nowrap p-2">{d.sale_date ? fmtDate(d.sale_date) : "—"}</td>
@@ -361,6 +381,11 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
                       <td className="max-w-32 truncate p-2" title={d.status}>{d.status || "—"}</td>
                       <td className="p-2 text-xs">{d.reason}</td>
                       <td className="whitespace-nowrap p-2">
+                        {(d.category === "cancelamento" || d.category === "cancelada") && d.order_key.includes("|") && (
+                          <Button variant="outline" size="sm" asChild title="Abrir a venda para conferir a NF-e e lançar a nota de devolução">
+                            <a href={`/pedidos?venda=${encodeURIComponent(d.order_key)}`}>Abrir venda</a>
+                          </Button>
+                        )}
                         {d.category === "ignorada" && d.row && (
                           <Button variant="outline" size="sm" onClick={() => openEdit(d)} title="Corrigir os dados se preciso e salvar esta linha como venda (novo pacote)">
                             Salvar como venda

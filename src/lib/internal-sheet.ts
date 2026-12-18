@@ -304,6 +304,7 @@ export type InternalCategory = "inserida" | "complementada" | "cancelada" | "ign
 export type InternalDetail = {
   order_key: string; channel: string; external_id: string; sku: string; title: string; buyer_name: string;
   sale_date: string | null; gross: number; status: string; category: InternalCategory; reason: string;
+  invoice_number?: string;
   /** Linha original da planilha (só nas ignoradas): permite abrir, corrigir
    *  e salvar a linha como venda no relatório de importação. */
   row?: InternalRow;
@@ -332,7 +333,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
   const base = (r: InternalRow, order_key: string, channel?: string) => ({
     order_key, channel: channel ?? r.channel ?? "manual", external_id: r.external_id, sku: r.sku,
     title: "", buyer_name: "", sale_date: r.sale_date, gross: Number(r.gross) || 0,
-    status: r.status ?? "", ...(r.date_assumed_note ? { date_assumed_note: r.date_assumed_note } : {}),
+    status: r.status ?? "", invoice_number: r.invoice_number ?? "", ...(r.date_assumed_note ? { date_assumed_note: r.date_assumed_note } : {}),
   });
   // Regra da venda: duas linhas da mesma venda são o mesmo pacote só
   // quando TODOS os campos batem. Basta 1 campo diferente (bruto,
@@ -536,7 +537,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         if (!cand.is_cancelled) cancelled++;
         seen.add(cand.order_key);
       }
-      details.push({ ...base(r, e?.order_key ?? cands[0]?.order_key ?? ""), category: "cancelada", reason: `Cancelamento da planilha aplicado à venda já cadastrada (exceção ao preservar): cancelada limpa em ${cands.length} pacote(s), estorno ${fmtBRL(totalGross)}, resto zerado — resultado R$ 0.`, row: r });
+      details.push({ ...base(r, e?.order_key ?? cands[0]?.order_key ?? ""), invoice_number: cands.find((x) => x.invoice_number)?.invoice_number ?? r.invoice_number ?? "", gross: totalGross, category: "cancelada", reason: `⚠ Cancelada na planilha, estava como venda no sistema — abra a venda, confira a NF-e da venda e lance a nota de devolução (campo NF-e devolução/Observação). Cancelamento aplicado (exceção ao preservar): cancelada limpa em ${cands.length} pacote(s), estorno ${fmtBRL(totalGross)}, resto zerado — resultado R$ 0.`, row: r });
       continue;
     }
     if (preserve && identity.existing.length && e) {

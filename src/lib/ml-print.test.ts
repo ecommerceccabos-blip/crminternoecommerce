@@ -456,3 +456,82 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
     expect(mlPrintPreview(f)).toEqual([]);
   });
 });
+
+describe("parseMlPrintText — venda cancelada preenche normal e marca cancelada", () => {
+  // Caso real sanitizado 2026-12-18 (sem nome/documento — LGPD):
+  // cancelada pelo comprador, recebimento zerado, preço cheio no
+  // cancelamento do produto. Cancelada entra na comissão/meta e
+  // no dashboard pelo bruto, então nada pode vir vazio.
+  const cancelledPdf = [
+    "18/12/2026, 11:20 Status da venda",
+    "Vendas Detalhe da venda Informações da venda",
+    "Pagamento 2 jun DEVOLVIDO 22:17 h",
+    "Cabo Manga 3x26awg Preto Sem Blindagem 50 Metros - 3 Vias",
+    "#2000013311109793 | #47209384962 | 2 jun 19:17 hs | Reputação não afetada.",
+    "Total a receber R$ 0,00",
+    "Anúncio Premium e Envios no Mercado Livre",
+    "Recebimento por produto R$ 0,00",
+    "Cabo Manga 3x26awg Preto Sem Blindagem 50 Metros - 3 Vias R$ 114,62",
+    "Cancelamento de Cabo Manga 3x26awg Preto Sem Blindagem 50 Metros - 3 Vias - R$ 114,62",
+    "Cancelada pelo comprador",
+    "Cancelou porque se arrependeu da compra.",
+    "R$ 114,62 1 unidade",
+    "Cor: Preto | SKU 104002",
+    "Venda por publicidade",
+    "Tarifa de venda R$ 0,00",
+    "Anúncio Premium (18%) - R$ 20,63",
+    "Cancelamento de Anúncio Premium (18%) R$ 20,63",
+    "Custo de envio R$ 0,00",
+    "Envios no Mercado Livre por sua conta - R$ 16,85",
+    "Cancelamento de Envios no Mercado Livre por sua conta R$ 16,85",
+    "Dados para a NF-e",
+    "Os dados para a NF-e só estarão disponíveis quando o pagamento for aprovado.",
+    "Documento fiscal não emitido",
+    "A venda foi cancelada antes de emitir o documento.",
+    "Observações Adicionar nota",
+    "Planilhado | Documento fiscal não emitido.",
+  ].join("\n");
+
+  it("bruto cheio, estorno = bruto, resto zerado, informações preservadas", () => {
+    const f = parseMlPrintText(cancelledPdf);
+    expect(f.saleNumber).toBe("2000013311109793");
+    expect(f.date).toBe("2026-06-02");
+    expect(f.time).toBe("19:17");
+    expect(f.sku).toBe("104002");
+    expect(f.meters).toBe(50);
+    expect(f.quantity).toBe(1);
+    expect(f.isAdSale).toBe(true);
+    expect(f.platform).toBe("mercadolivre");
+    expect(f.isCancelled).toBe(true);
+    expect(f.gross).toBe(114.62);
+    expect(f.refunds).toBe(114.62);
+    expect(f.platformFees).toBeUndefined();
+    expect(f.shippingFees).toBeUndefined();
+    expect(f.coupon).toBeUndefined();
+    expect(f.bonuses).toBeUndefined();
+    expect(f.otherFees).toBeUndefined();
+    expect(f.reverseShipping).toBeUndefined();
+    expect(f.totalToReceive).toBeUndefined();
+    expect(f.invoice).toBeUndefined();
+    expect(f.g3Order).toBeUndefined();
+    expect(f.city).toBeUndefined();
+    expect(f.state).toBeUndefined();
+  });
+
+  it("cancelamento parcial NÃO marca venda cancelada", () => {
+    const f = parseMlPrintText([
+      "Mercado Livre Detalhe da venda",
+      "#2000019921980240 | #48696919363 | 1 dez 19:08 hs",
+      "18/12/2026 Status da venda",
+      "Cabo 50 Metros SKU 120004 1 unidade",
+      "Recebimento por produto R$ 430,00",
+      "Cancelamento parcial de Cabo - R$ 100,00",
+      "Estorno parcial R$ 100,00",
+      "Tarifa de venda - R$ 58,05",
+      "Custo de envio - R$ 32,45",
+      "Total a receber R$ 239,50",
+    ].join("\n"));
+    expect(f.isCancelled).toBeUndefined();
+    expect(f.gross).toBe(430);
+  });
+});

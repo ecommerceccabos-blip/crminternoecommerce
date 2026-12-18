@@ -273,12 +273,15 @@ export function NewManualOrder({ open, onOpenChange, onSaved, initialOrderNumber
           : p)));
       }
       }
-      // Venda cancelada ativa vence a leitura: mesmo que o arquivo
-      // traga taxas/frete/cupom/bônus, tudo zera e o estorno
-      // acompanha o bruto lido; Custo G3 dos pacotes também zera.
-      if (form.cancelled) {
+      // Venda cancelada no arquivo (ou já marcada na tela) vence a
+      // leitura: preenche normal e marca "Venda cancelada" —
+      // taxas/frete/cupom/bônus zeram, estorno acompanha o bruto
+      // lido, Custo G3 dos pacotes zera, e as informações
+      // (SKU/LANCE/quantidade/data/NF-e/Pedido G3/cidade) salvam.
+      if (form.cancelled || mlFields.isCancelled) {
         setForm((prev) => ({
-          ...prev, platformFees: "0,00", shippingFees: "0,00", coupon: "0,00",
+          ...prev, cancelled: true,
+          platformFees: "0,00", shippingFees: "0,00", coupon: "0,00",
           bonuses: "0,00", otherFees: "0,00", reverseShipping: "0,00",
           refunds: prev.gross || "0,00",
         }));
