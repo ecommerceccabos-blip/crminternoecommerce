@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   importFlagExternalId, parseReviewKey, rejectedExternalId, removeImportFlag,
-  resolveSaleIdentity, saleIdentityFromOrderKey, type ExistingSaleRef,
+  findSaleByDeepLink, resolveSaleIdentity, saleIdentityFromOrderKey, type ExistingSaleRef,
 } from "./pendencias";
 
 const ref = (order_key: string, channel: string, external_id: string): ExistingSaleRef =>
@@ -65,6 +65,42 @@ describe("deep-link da venda a partir da pendência", () => {
         kind: "ambiguous", external_id: "2000009931041900",
         identities: ["mercadolivre|2000009931041900", "mercadolivre|2000009931041900#2"],
       });
+  });
+});
+
+describe("Abrir venda não pode ser clique morto", () => {
+  it("Shopee registrada resolve e abre", () => {
+    const existing = [ref("shopee|260901ABC|101131|vol1", "shopee", "260901ABC")];
+    expect(resolveSaleIdentity("shopee|260901ABC|101131|vol1", existing, "shopee"))
+      .toEqual({ kind: "sale", identity: "shopee|260901ABC" });
+  });
+
+  it("marca com canal divergente resolve pelo nº da venda", () => {
+    const existing = [ref("shopee|260901ABC|101131|vol1", "shopee", "260901ABC")];
+    expect(resolveSaleIdentity("manual|260901ABC|101131|vol1", existing, "manual"))
+      .toEqual({ kind: "sale", identity: "shopee|260901ABC" });
+  });
+
+  it("filha ML resolve para a mãe pelo alias em notes", () => {
+    const existing = [{
+      order_key: "mercadolivre|200001|104004|vol1", channel: "mercadolivre",
+      external_id: "200001", notes: "[[ml-filha:200002]]",
+    }];
+    expect(resolveSaleIdentity("mercadolivre|200002|104004|vol1", existing, "mercadolivre"))
+      .toEqual({ kind: "sale", identity: "mercadolivre|200001" });
+  });
+
+  it("deep-link acha por identidade, order_key, nº puro e alias da filha", () => {
+    const sales = [
+      { key: "shopee|260901ABC", external_id: "260901ABC", packages: [{ order_key: "shopee|260901ABC|101131|vol1", external_id: "260901ABC", notes: "" }] },
+      { key: "mercadolivre|200001", external_id: "200001", packages: [{ order_key: "mercadolivre|200001|104004|vol1", external_id: "200001", notes: "[[ml-filha:200002]]" }] },
+    ];
+    expect(findSaleByDeepLink(sales, "shopee|260901ABC")?.key).toBe("shopee|260901ABC");
+    expect(findSaleByDeepLink(sales, "shopee|260901ABC|101131|vol1")?.key).toBe("shopee|260901ABC");
+    expect(findSaleByDeepLink(sales, "260901ABC")?.key).toBe("shopee|260901ABC");
+    expect(findSaleByDeepLink(sales, "mercadolivre|200002")?.key).toBe("mercadolivre|200001");
+    expect(findSaleByDeepLink(sales, "200002")?.key).toBe("mercadolivre|200001");
+    expect(findSaleByDeepLink(sales, "999")).toBeUndefined();
   });
 });
 

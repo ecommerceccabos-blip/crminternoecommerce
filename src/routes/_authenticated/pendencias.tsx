@@ -147,15 +147,34 @@ function Pendencias() {
     queryKey: ["pendencias-vendas-existentes", externalIds],
     enabled: externalIds.length > 0,
     queryFn: async (): Promise<ExistingSaleRef[]> => {
-      const { data, error } = await supabase
+      // Em pedaços e paginado: com centenas de marcas (brutas ML +
+      // Shopee) a consulta única estourava o limite de linhas/URL e
+      // a venda existente caía como "não encontrada" — o clique não
+      // abria. notes entra para resolver filha ML para a mãe (alias).
+      const refs: ExistingSaleRef[] = [];
+      for (let i = 0; i < externalIds.length; i += 100) {
+        for (let page = 0; ; page++) {
+          const { data, error } = await supabase
+            .from("orders")
+            .select("order_key,channel,external_id,notes")
+            .in("external_id", externalIds.slice(i, i + 100))
+            .range(page * 1000, page * 1000 + 999);
+          if (error) throw error;
+          refs.push(...(data ?? []));
+          if (!data || data.length < 1000) break;
+        }
+      }
+      const { data: mothers, error: aliasError } = await supabase
         .from("orders")
-        .select("order_key,channel,external_id")
-        .in("external_id", externalIds);
-      if (error) throw error;
-      return data ?? [];
+        .select("order_key,channel,external_id,notes")
+        .ilike("notes", "%[[ml-filha:%")
+        .range(0, 999);
+      if (aliasError) throw aliasError;
+      refs.push(...(mothers ?? []));
+      return refs;
     },
   });
-  const checking = externalIds.length > 0 && existing.isLoading;
+  const checking = externalIds.length > 0 && (existing.isLoading || existing.isError);
   const refs = existing.data ?? [];
   const resolutionFor = (orderKey: string, channelHint?: string): SaleResolution | null =>
     checking ? null : resolveSaleIdentity(orderKey, refs, channelHint);
@@ -175,6 +194,13 @@ function Pendencias() {
         Vendas marcadas como pendência no painel lateral e linhas marcadas para revisar no relatório de importação.
         “Abrir venda” abre a venda registrada direto para consertar. Fica salvo neste navegador/dispositivo — ao recarregar, a lista reaparece.
       </p>
+
+      {existing.isError && (
+        <p className="text-sm text-destructive">
+          Não consegui conferir as vendas no banco agora.{" "}
+          <button type="button" className="underline" onClick={() => void existing.refetch()}>Tentar de novo</button>
+        </p>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         {(["pendentes", "resolvidas", "todas"] as const).map((f) => (

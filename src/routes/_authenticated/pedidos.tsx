@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { usePeriod } from "@/lib/hooks";
 import { channelLabel, computeDre, stockSourceLabel, presentChannelOptions, consolidateSales, formatInvoiceNumber, fmtBRL, fmtNum, fmtDate, getWeekdayLabel, type ConsolidatedSale } from "@/lib/finance";
 import { countMissingG3Sales, countNegativeSales, countProblemSales, saleMatchesFilters, saleProblems } from "@/lib/order-filter";
+import { findSaleByDeepLink } from "@/lib/pendencias";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
   head: () => ({ meta: [{ title: "Pedidos — Ccabos Gestão" }, { name: "description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:title", content: "Pedidos — Ccabos Gestão" }, { property: "og:description", content: "Lista de pedidos e detalhes financeiros." }, { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary_large_image" }] }),
@@ -99,11 +100,11 @@ function Pedidos() {
   // pacote. Venda inexistente avisa e limpa o parâmetro (sem clique morto).
   const handledVenda = useRef<string | null>(null);
   useEffect(() => {
-    if (!venda || loading || handledVenda.current === venda) return;
+    if (!venda) { handledVenda.current = null; return; }
+    if (loading || handledVenda.current === venda) return;
     handledVenda.current = venda;
     const all = consolidateSales(orders, costs, costNames);
-    const sale = all.find((g) => g.key === venda) ??
-      all.find((g) => g.packages.some((p) => p.order_key === venda));
+    const sale = findSaleByDeepLink(all, venda);
     if (sale) {
       setOpen(sale);
     } else {

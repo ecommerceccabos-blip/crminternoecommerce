@@ -1,4 +1,5 @@
 import { saleIdentityKey, type Order } from "@/lib/finance";
+import { mlDaughterIdFromNotes } from "@/lib/ml-pack";
 
 /**
  * Pendências marcadas pelo usuário.
@@ -90,7 +91,7 @@ export function rejectedExternalId(orderKey: string): string | null {
   return key.startsWith("rejeitada:") ? key.slice("rejeitada:".length) : null;
 }
 
-export type ExistingSaleRef = { order_key: string; channel: string; external_id: string };
+export type ExistingSaleRef = { order_key: string; channel: string; external_id: string; notes?: string | null };
 
 export type SaleResolution =
   | { kind: "sale"; identity: string }
@@ -127,6 +128,18 @@ export function resolveSaleIdentity(
   if (identity && existing.some((o) => saleIdentityKey(o) === identity)) {
     return { kind: "sale", identity };
   }
+  // Fallback pelo nº da venda: a marca pode ter sido gravada com canal
+  // divergente (ex.: manual) ou a venda foi reagrupada depois (mãe/
+  // filhas) — se o nº existe numa única venda, abre essa venda em vez
+  // de dizer "não encontrada". Filha ML resolve para a mãe pelo alias
+  // em notes. ID repetido em vendas distintas continua ambíguo.
+  const channel = channelHint && channelHint !== "manual" ? channelHint : orderKey.split("|")[0];
+  const byId = existing.filter((o) => o.external_id === externalId &&
+    (!channel || channel === "manual" || o.channel === channel));
+  const alias = existing.filter((o) => mlDaughterIdFromNotes(o.notes) === externalId);
+  const identities = [...new Set([...byId, ...alias].map((o) => saleIdentityKey(o)))];
+  if (identities.length === 1) return { kind: "sale", identity: identities[0]! };
+  if (identities.length > 1) return { kind: "ambiguous", external_id: externalId, identities };
   return { kind: "not-found", external_id: externalId };
 }
 
@@ -329,4 +342,22 @@ export function mergeAutoPendencias(
     };
   }
   return next;
+}
+
+/**
+ * Acha a venda do deep-link `/pedidos?venda=...` na lista consolidada:
+ * identidade `canal|id`, order_key de pacote, nº puro da venda
+ * (Shopee/Amazon inclusive) e alias da filha ML (abre a mãe).
+ */
+export function findSaleByDeepLink<T extends {
+  key: string; external_id: string;
+  packages: { order_key: string; external_id: string; notes?: string | null }[];
+}>(sales: T[], venda: string): T | undefined {
+  const target = String(venda ?? "").trim().replace(/^#/, "");
+  if (!target) return undefined;
+  const bareId = target.includes("|") ? target.split("|")[1]?.replace(/#\d+$/, "") ?? target : target;
+  return sales.find((g) => g.key === target) ??
+    sales.find((g) => g.packages.some((p) => p.order_key === target)) ??
+    sales.find((g) => g.external_id === bareId) ??
+    sales.find((g) => g.packages.some((p) => mlDaughterIdFromNotes(p.notes) === bareId));
 }
