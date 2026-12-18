@@ -23,8 +23,9 @@ const REGION_BY_KEY: Record<string, DashboardRegion> = {
   sul: "Sul",
 };
 
-/** Região do pedido: UF conhecida vence; destino só com região resolve pelos helpers compartilhados. */
-export function regionOfOrder(order: Pick<Order, "state" | "city">): DashboardRegion | null {
+/** Região do pedido: UF conhecida vence; destino só com região resolve pelos helpers compartilhados.
+ * Sem região identificável (antigo N/I) conta como Sudeste — regra do Kah (2026-12-18). */
+export function regionOfOrder(order: Pick<Order, "state" | "city">): DashboardRegion {
   const uf = String(order.state ?? "").trim().toUpperCase();
   const byUf = BR_STATES[uf]?.region;
   if (byUf && (DASHBOARD_REGIONS as readonly string[]).includes(byUf)) return byUf as DashboardRegion;
@@ -39,7 +40,7 @@ export function regionOfOrder(order: Pick<Order, "state" | "city">): DashboardRe
     const member = BR_STATES[states[0] ?? ""]?.region;
     if (member && (DASHBOARD_REGIONS as readonly string[]).includes(member)) return member as DashboardRegion;
   }
-  return null;
+  return "Sudeste";
 }
 
 export function filterOrdersByRegion(orders: Order[], region: DashboardRegion | null): Order[] {
@@ -51,19 +52,19 @@ export type RegionTotal = { region: string; gross: number; refunds: number };
 
 /**
  * Bruto e cancelamentos por região. Inclui canceladas para somar com o
- * DRE; pedidos sem região identificável entram em "N/I" (só quando
- * existem) para a soma continuar fechando com o painel fixo.
+ * DRE; pedidos sem região identificável somam no Sudeste (regra do Kah,
+ * 2026-12-18 — não existe mais linha N/I), soma fechando com o painel.
  */
 export function regionTotals(orders: Order[]): RegionTotal[] {
   const map = new Map<string, RegionTotal>(DASHBOARD_REGIONS.map((r) => [r, { region: r, gross: 0, refunds: 0 }]));
   for (const o of orders) {
-    const region = regionOfOrder(o) ?? "N/I";
+    const region = regionOfOrder(o);
     const entry = map.get(region) ?? { region, gross: 0, refunds: 0 };
     entry.gross += Number(o.gross) || 0;
     entry.refunds += lineRefunds(o);
     map.set(region, entry);
   }
-  return [...map.values()].filter((r) => r.region !== "N/I" || r.gross !== 0 || r.refunds !== 0);
+  return [...map.values()];
 }
 
 /** Fluxo de faturamento por mês do ano (bruto, canceladas incluídas). */

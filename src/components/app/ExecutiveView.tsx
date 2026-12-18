@@ -89,7 +89,7 @@ function RegionRows({
     <div className="flex h-[calc(100%-2rem)] flex-col justify-evenly">
       {visible.map((r) => {
         const pct = pctOf(r.value, total);
-        const clickable = r.region !== "N/I";
+        const clickable = true; // sem região identificável soma no Sudeste; toda barra filtra
         return (
           <button
             key={r.region}

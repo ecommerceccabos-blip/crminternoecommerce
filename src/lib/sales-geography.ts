@@ -28,7 +28,9 @@ export function shadedStates(orders: LocationOrder[], cities?: Record<string, [n
     const state = order.state.trim().toUpperCase();
     if (cities?.[`${state}|${normCity(order.city)}`]) continue;
     const region = regionStates(order.state) ?? regionStates(order.city);
-    const states = region ?? (/^[A-Z]{2}$/.test(state) ? [state] : []);
+    // Sem região identificável (antigo N/I) pinta o Sudeste — regra do Kah (2026-12-18).
+    const knownUf = Object.values(REGION_STATES).some((ufs) => ufs.includes(state));
+    const states = region ?? (knownUf ? [state] : REGION_STATES.sudeste!);
     for (const uf of states) {
       const ids = sales.get(uf) ?? new Set<string>();
       ids.add(saleIdentityKey(order));

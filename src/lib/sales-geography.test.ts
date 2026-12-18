@@ -28,6 +28,10 @@ describe("destinos regionais", () => {
     ];
     expect([...shadedStates(orders)]).toEqual([["PR", 1], ["RS", 1], ["SC", 1], ["ES", 2], ["MG", 2], ["RJ", 2], ["SP", 2]]);
   });
+  it("sem região identificável pinta o Sudeste (antigo N/I)", () => {
+    expect([...shadedStates([{ ...sale }])]).toEqual([["ES", 1], ["MG", 1], ["RJ", 1], ["SP", 1]]);
+    expect([...shadedStates([{ ...sale, state: "XX" }])]).toEqual([["ES", 1], ["MG", 1], ["RJ", 1], ["SP", 1]]);
+  });
   it("não pinta canceladas e mantém a cidade reconhecida como ponto", () => {
     expect([...shadedStates([{ ...sale, state: "Sul", is_cancelled: true }])]).toEqual([]);
     expect([...shadedStates([{ ...sale, state: "SP", city: "Campinas" }], { "SP|campinas": [-22.9, -47.1] })]).toEqual([]);

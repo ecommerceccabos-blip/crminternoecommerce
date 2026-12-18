@@ -33,10 +33,11 @@ describe("dashboard aggregates", () => {
     expect(regionOfOrder(o({ state: "SP" }))).toBe("Sudeste");
     expect(regionOfOrder(o({ state: "Sudeste" }))).toBe("Sudeste");
     expect(regionOfOrder(o({ state: "", city: "Nordeste" }))).toBe("Nordeste");
-    expect(regionOfOrder(o({ state: "XX" }))).toBeNull();
+    expect(regionOfOrder(o({ state: "XX" }))).toBe("Sudeste"); // sem região identificável = Sudeste (Kah, 2026-12-18)
+    expect(regionOfOrder(o({ state: "", city: "" }))).toBe("Sudeste");
   });
 
-  it("regiões somam bruto e cancelamentos do DRE, incluindo canceladas e N/I", () => {
+  it("regiões somam bruto e cancelamentos do DRE, incluindo canceladas; sem região soma no Sudeste", () => {
     const orders = [
       o({ external_id: "1", state: "SP", gross: 450, refunds: 450, is_cancelled: true }),
       o({ external_id: "1", order_key: "mercadolivre|1|A|vol2", state: "SP", gross: 450, is_cancelled: true }),
@@ -46,9 +47,9 @@ describe("dashboard aggregates", () => {
     const totals = regionTotals(orders);
     expect(totals.reduce((s, r) => s + r.gross, 0)).toBe(1050);
     expect(totals.reduce((s, r) => s + r.refunds, 0)).toBe(460);
-    expect(totals.find((r) => r.region === "Sudeste")).toMatchObject({ gross: 900, refunds: 450 });
-    expect(totals.find((r) => r.region === "N/I")).toMatchObject({ gross: 50, refunds: 10 });
-    expect(filterOrdersByRegion(orders, "Sudeste")).toHaveLength(2);
+    expect(totals.find((r) => r.region === "Sudeste")).toMatchObject({ gross: 950, refunds: 460 });
+    expect(totals.find((r) => r.region === "N/I")).toBeUndefined();
+    expect(filterOrdersByRegion(orders, "Sudeste")).toHaveLength(3);
     expect(filterOrdersByRegion(orders, null)).toHaveLength(4);
   });
 
