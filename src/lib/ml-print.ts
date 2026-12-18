@@ -250,7 +250,14 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     /(?:n[ºo°.]?\s*(?:da\s*)?venda|venda)\s*[:#]\s*(\d[\d.\s]{10,}\d)/i,
     /#\s*(\d{12,})/,
   ]);
-  if (hashSales[0]) out.saleNumber = hashSales[0];
+  // O 1º # longo pode ser o id do PAGAMENTO ("# 2000016710015727
+  // 01:18 hs"), não a venda. A venda de verdade aparece na URL do
+  // rodapé (vendas/<id>/detalhe) e na linha "#<venda> | #<pacote>".
+  const urlSale = flat.match(/vendas\/(\d{12,20})\b/)?.[1];
+  const pipeSale = flat.match(/#\s*(\d{12,20})\s*\|/)?.[1];
+  if (urlSale) out.saleNumber = urlSale;
+  else if (pipeSale) out.saleNumber = pipeSale;
+  else if (hashSales[0]) out.saleNumber = hashSales[0];
   else if (labeledSale) out.saleNumber = digits(labeledSale);
   else {
     const long = flat.match(/\d{12,}/g)?.sort((a, b) => b.length - a.length)[0];
@@ -422,11 +429,33 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     if (uf) out.state = uf;
   }
   if (!out.city || !out.state) {
-    const buyerCityState = flat.match(/endere[çc]o\b.+?[-–]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?)\s*[-–]\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?)\s*[-–]\s*(?:cp|cep)\b/i);
+    // LGPD: dos blocos "Dados para a NF-e"/"Dados do comprador"
+    // só cidade/UF saem — nome, documento, rua/número, bairro e
+    // CEP do endereço nunca são coletados nem exibidos.
+    // Formato real: "Endereço Rua X, 123 - Cidade - Estado - CP: ..."
+    const buyerStart = flat.search(/dados\s+para\s+a\s+nf-?e|dados\s+do\s+comprador/i);
+    const buyerBlock = buyerStart >= 0
+      ? flat.slice(buyerStart, buyerStart + 700).split(/notas\s+fiscais|tipo\s+de\s+contribuinte/i)[0]!
+      : flat;
+    const stateAlt = [
+      "Mato Grosso do Sul", "Rio Grande do Norte", "Rio Grande do Sul", "Distrito Federal",
+      "Espírito Santo", "Minas Gerais", "Santa Catarina", "Rio de Janeiro", "Mato Grosso",
+      "São Paulo", "Acre", "Alagoas", "Amapá", "Amazonas", "Bahia", "Ceará", "Goiás",
+      "Maranhão", "Pará", "Paraíba", "Paraná", "Pernambuco", "Piauí", "Rondônia",
+      "Roraima", "Sergipe", "Tocantins",
+    ].map((n) => n.replace(/ /g, "\\s+")).join("|");
+    const buyerCityState = buyerBlock.match(new RegExp(
+      `endere[çc]o\\s*:?\\s*.+?[-–,]\\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .']*?)\\s*(?:[-–]\\s*(${stateAlt})(?=\\s|[-–,:]|$)|\\/\\s*(?!(?:CP|CEP)\\b)([A-Z]{2})\\b|[-–]\\s*(?!(?:CP|CEP)\\b)([A-Z]{2})\\b)`,
+      "i",
+    )) ?? buyerBlock.match(/(?:cidade|munic[íi]pio)\s*:?\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?)\s+(?:estado|uf)\s*:?\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?)(?=\s+(?:cep|cp|notas|tipo)\b|$)/i);
     if (buyerCityState) {
-      out.city ??= buyerCityState[1]!.trim();
-      const uf = STATE_NAMES[noAccent(buyerCityState[2]!)] ?? (UFS.has(buyerCityState[2]!.trim().toUpperCase()) ? buyerCityState[2]!.trim().toUpperCase() : undefined);
-      if (uf) out.state ??= uf;
+      const city = buyerCityState[1]!.replace(/\s+/g, " ").trim();
+      const stateRaw = (buyerCityState[2] ?? buyerCityState[3] ?? buyerCityState[4] ?? "").trim();
+      const uf = STATE_NAMES[noAccent(stateRaw)] ?? (UFS.has(stateRaw.toUpperCase()) ? stateRaw.toUpperCase() : undefined);
+      if (city && uf && !/mercado|envio|coleta|dep[óo]sito/i.test(city)) {
+        out.city ??= city;
+        out.state ??= uf;
+      }
     }
   }
 
@@ -456,7 +485,12 @@ export function parseMlPrintText(raw: string): MlPrintFields {
 
   // Dinheiro, só com rótulo na mesma linha. Bruto nunca é o
   // "você recebe"/total líquido.
-  const recebimentoProduto = labeledMoney(lines, /recebimento\s+por\s+produtos?|receita\s+por\s+produtos?/i);
+  // Rótulo pode quebrar com o valor no meio ("Recebimento por\n
+  // R$430,00\nproduto", PDF real 2000019921980240): sem isso o
+  // bruto vinha vazio e o financeiro não preenchia.
+  const splitRecebimento = flat.match(/recebimento\s+por\s+-?\s*R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)(?:,(\d{2})|\.(\d{2}))\s+produtos?\b/i);
+  const recebimentoProduto = labeledMoney(lines, /recebimento\s+por\s+produtos?|receita\s+por\s+produtos?/i)
+    ?? (splitRecebimento ? Number(`${splitRecebimento[1]!.replace(/\./g, "")}.${splitRecebimento[2] ?? splitRecebimento[3]}`) : undefined);
   out.gross = recebimentoProduto
     ?? labeledMoney(lines, /pre[çc]o\s+original|pre[çc]o\s+do\s+produto|valor\s+do\s+produto|subtotal|pre[çc]o\s+unit[áa]rio/i)
     ?? labeledMoney(lines, /total\s+da\s+venda|valor\s+da\s+venda|total\s+do\s+pedido/i);

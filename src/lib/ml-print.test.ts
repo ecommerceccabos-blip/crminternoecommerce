@@ -148,7 +148,7 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
     expect(mlPrintPreview(f)).toContainEqual({ label: "Pedido G3", value: "62561" });
   });
 
-  it("PDF ML real 2000016378874533: bruto, tipo/cidade, cupom pela chave, data do pagamento", () => {
+  it("PDF ML real 2000016378874541 (id da venda/URL; 4533 é pagamento): bruto, tipo/cidade, cupom pela chave, data do pagamento", () => {
     const f = parseMlPrintText([
       "17/12/2026, 12:43 Status da venda",
       "V e n d a D e ta lh e d a ve n d a Im p rim ir d a d o s I n fo rm a çõ es d a v en d a P a g a m e n to 1 d ic 0 9 :4 8 AP R O V AD #2 0 0 0 0 16 3 7 8 8 7 4 5 3 3 hs",
@@ -170,7 +170,7 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
       "C h a ve d e a ce sso 3 5 2 6 12 3 6 19 9 3 3 2 0 0 0 19 4 5 5 0 0 2 0 0 0 0 0 6 2 2 2 15 3 7 14 6 8 6 7",
     ].join("\n"));
     expect(f).toMatchObject({
-      saleNumber: "2000016378874533",
+      saleNumber: "2000016378874541",
       date: "2026-12-01",
       time: "09:48",
       sku: "104095",
@@ -386,6 +386,44 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
     // Observações vazia não pega número do rodapé.
     const empty = parseMlPrintText("Mercado Livre\nObservações Adicionar nota\nTrabalhe conosco CEP 06233-903 Copyright 1999-2026");
     expect(empty.g3Order).toBeUndefined();
+  });
+
+  it("check-up: id do pagamento não vira nº da venda; venda sai da URL/linha com pacote", () => {
+    const f = parseMlPrintText([
+      "Pagamento 17 dic APROVAD # 2000016710015727 01:18 hs",
+      "Total a receber #2000016710015735 | #48861452241 | 16 dez 22:18 hs R$99,00",
+      "Recebimento por produto R$131,91 Tarifa de venda - R$13,86",
+      "https://vendedores.mercadolivre.com.br/vendas/2000016710015735/detalhe",
+    ].join("\n"));
+    expect(f.saleNumber).toBe("2000016710015735");
+    const g = parseMlPrintText("Pagamento # 2000020263620654 16:16 hs\n#2000020263620654 | #48855892594 | 16 dez 13:16 hs\nRecebimento por produto R$328,80");
+    expect(g.saleNumber).toBe("2000020263620654");
+  });
+
+  it("check-up: recebimento com valor no meio do rótulo preenche o bruto cheio", () => {
+    const f = parseMlPrintText([
+      "Total a receber #2000019921980240 | #48696919363 R$339,50",
+      "Recebimento por", "R$430,00", "produto",
+      "Desconto oferecido por cupom - R$10,00",
+      "Tarifa de venda - R$58,05", "Custo de envio - R$32,45",
+    ].join("\n"));
+    expect(f.gross).toBe(440);
+    expect(f.coupon).toBe(10);
+    expect(f.platformFees).toBe(58.05);
+    expect(f.shippingFees).toBe(32.45);
+  });
+
+  it("cidade/UF dos Dados para a NF-e/comprador, sem dados pessoais (LGPD)", () => {
+    for (const [block, city, state] of [
+      ["Dados para a NF-e\nDados do comprador\nNome completo Cliente Exemplo\nCPF 123.456.789-00\nEndereço Rua Exemplo, 123 - Teresina - Piauí - CP: 64000000", "Teresina", "PI"],
+      ["Dados do comprador Endereço Avenida Exemplo, 777 - Ouro Branco - Minas Gerais - CP: 36492000 Tipo de contribuinte Não contribuinte", "Ouro Branco", "MG"],
+      ["Dados para a NF-e Endereço Rua Exemplo, 10, Curitiba/PR - CEP 80000000", "Curitiba", "PR"],
+    ] as const) {
+      const f = parseMlPrintText(`Mercado Livre\nRecebimento por produto R$100,00\n${block}`);
+      expect(f.city).toBe(city);
+      expect(f.state).toBe(state);
+      expect(JSON.stringify(f)).not.toMatch(/Cliente Exemplo|Rua Exemplo|64000000|36492000|80000000/);
+    }
   });
 
   it("não inventa quando nada é reconhecido", () => {
