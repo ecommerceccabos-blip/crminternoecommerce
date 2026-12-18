@@ -8,6 +8,23 @@ type InternalFields = "invoice_number" | "cancel_invoice_number" | "internal_ord
 export type OrderInput = Omit<Order, "id" | "created_at" | "updated_at" | "import_position" | "notes" | InternalFields> & { notes?: string } & Partial<Pick<Order, InternalFields>>;
 export type CostMap = Record<string, number>;
 
+/** Preço por período (regra dele, 2026-12-18): os preços que ele
+ *  está cadastrando em sku_costs são de dez/2026 e 2027 pra frente.
+ *  Venda ANTES de dez/2026 mantém o preço do custo do mês gravado
+ *  na própria venda (TOTAL G3 / METRO REAL da linha); do cadastro
+ *  atual só se usa o NOME do cabo por SKU, que atualiza a exibição
+ *  de todas as vendas. Preço atual nunca repricifica nem serve de
+ *  fallback para venda antiga — sem custo gravado, ela cai em
+ *  Sem Custo G3/COM PROBLEMA para completar com o preço do mês. */
+export const CURRENT_SKU_PRICE_FROM = "2026-12-01T03:00:00.000Z"; // 01/12/2026 00:00 America/Sao_Paulo
+export function usesCurrentSkuPrice(saleDate: string | null | undefined): boolean {
+  if (!saleDate) return false;
+  // Data só (formulário): compara o dia, sem fuso derrubar 01/12.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(saleDate)) return saleDate >= "2026-12-01";
+  const t = new Date(saleDate).getTime();
+  return isFinite(t) && t >= new Date(CURRENT_SKU_PRICE_FROM).getTime();
+}
+
 export const CHANNEL_LABEL: Record<string, string> = {
   mercadolivre: "Mercado Livre",
   shopee: "Shopee",
@@ -165,10 +182,15 @@ export function meterPriceTotal(
  *  calcular pelo preço do metro (sem preço cadastrado ou sem LANCE).
  *  Zero gravado NÃO é problema — desova/estoque velho de propósito. */
 export function isMissingG3Cost(
-  o: Pick<Order, "sku"> & { g3_cost?: number | null; g3_unit_cost?: number | null; total_meters?: number | null; quantity?: number | null },
+  o: Pick<Order, "sku"> & { g3_cost?: number | null; g3_unit_cost?: number | null; total_meters?: number | null; quantity?: number | null; sale_date?: string | null },
   costs: CostMap,
 ): boolean {
-  return o.g3_cost == null && packageMeterTotal(o) == null && meterPriceTotal(o, costs) == null;
+  // Antes de dez/2026 o preço atual não conta como custo: sem
+  // total/metro gravado na venda, é Sem Custo G3 mesmo com preço
+  // cadastrado hoje.
+  if (costs[o.sku] === 0 && packageMeters(o) > 0) return false; // desova zero cadastrado
+  return o.g3_cost == null && packageMeterTotal(o) == null &&
+    (!usesCurrentSkuPrice(o.sale_date) || meterPriceTotal(o, costs) == null);
 }
 
 /** Custo pelo METRO G3 gravado no próprio pacote (g3_unit_cost):
@@ -196,9 +218,10 @@ export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { 
   if (isCleanCancelled(o)) return 0;
   if (o.g3_cost != null) return Number(o.g3_cost);
   if (o.is_cancelled || isImmutableSaleDate(o.sale_date)) return 0;
-  // Metro gravado no pacote manda; senão, preço do metro cadastrado.
-  // Ambos × LANCE × quantidade (qtd 2 × 100 m × R$ 3,45 = R$ 690).
-  return packageMeterTotal(o) ?? meterPriceTotal(o, costs) ?? 0;
+  // Metro gravado no pacote (preço do mês da venda) manda sempre.
+  // Preço atual cadastrado só é fallback de dez/2026 em diante;
+  // antes disso, sem custo gravado vale 0 e fica Sem Custo G3.
+  return packageMeterTotal(o) ?? (usesCurrentSkuPrice(o.sale_date) ? meterPriceTotal(o, costs) : null) ?? 0;
 }
 
 /**

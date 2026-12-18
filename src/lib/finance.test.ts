@@ -35,7 +35,7 @@ describe("canais exibíveis", () => {
 describe("DRE", () => {
   it("lucro = líquido - deduções + bônus - Custo G3 - ADS das vendas", () => {
     const d = computeDre(
-      [o({ external_id: "1", gross: 100, platform_fees: 15, shipping_fees: 10, bonuses: 5, quantity: 2, total_meters: 2 }),
+      [o({ external_id: "1", gross: 100, platform_fees: 15, shipping_fees: 10, bonuses: 5, quantity: 2, total_meters: 2, sale_date: "2026-12-10T10:00:00-03:00" }),
        o({ external_id: "2", gross: 50, refunds: 50, is_cancelled: true, reverse_shipping: 8 })],
       { A: 20 },
     );
@@ -371,7 +371,7 @@ describe("preço do metro (base do Custo G3)", () => {
   it("sem total gravado: custo do pacote = preço do metro × LANCE × quantidade", () => {
     const venda = o({ sku: "104095", quantity: 1, total_meters: 30, sale_date: "2026-01-02T09:40:00-03:00" });
     expect(meterPriceTotal(venda, { "104095": 2.5 })).toBe(75);
-    expect(lineCmv(venda, { "104095": 2.5 })).toBe(75);
+    expect(lineCmv(venda, { "104095": 2.5 })).toBe(0); // jan/2026: preço atual não é fallback
     // quantidade 2 de lance 100 m = 200 m (teste dele 2026-12-16)
     const dois = o({ sku: "105030", quantity: 2, total_meters: 100, sale_date: "2026-12-16T16:41:00-03:00" });
     expect(meterPriceTotal(dois, { "105030": 2.5 })).toBe(500);
@@ -412,8 +412,8 @@ describe("preço do metro (base do Custo G3)", () => {
     expect(isMissingG3Cost(semPreco, {})).toBe(true);
     expect(lineCmv(semLance, { "104095": 2.5 })).toBe(0);
     expect(isMissingG3Cost(semLance, { "104095": 2.5 })).toBe(true);
-    // com preço + LANCE sai do aviso mesmo sem total gravado
-    expect(isMissingG3Cost(semPreco, { "104095": 2.5 })).toBe(false);
+    // jan/2026 com preço atual + LANCE continua sem custo: preço é dez/2026+
+    expect(isMissingG3Cost(semPreco, { "104095": 2.5 })).toBe(true);
     // zero gravado (desova) nunca é sem custo
     expect(isMissingG3Cost(o({ sku: "104095", g3_cost: 0, total_meters: 30 }), {})).toBe(false);
   });
@@ -425,8 +425,8 @@ describe("preço do metro (base do Custo G3)", () => {
     const comLance = o({ external_id: "1", sku: "104095", total_meters: 30, gross: 139, sale_date: "2026-01-10T10:00:00-03:00" });
     const semLance = o({ external_id: "2", sku: "104004", total_meters: 0, gross: 100, sale_date: "2026-01-10T10:00:00-03:00" });
     const d = computeDre([comLance, semLance], { "104095": 2.5, "104004": 1.8 });
-    expect(d.cmv).toBe(75);
-    expect(d.missingCostSkus).toEqual(["104004"]);
+    expect(d.cmv).toBe(0); // jan/2026 sem custo gravado não usa preço atual
+    expect(d.missingCostSkus).toEqual(["104095", "104004"]);
   });
 });
 
@@ -446,5 +446,32 @@ describe("série da NF-e por plataforma", () => {
     expect(formatInvoiceNumber("", "mercadolivre")).toBe("");
     expect(formatInvoiceNumber(null, "shopee")).toBe("");
     expect(formatInvoiceNumber("123456 Série 02", "mercadolivre")).toBe("123456 Série 02");
+  });
+});
+
+describe("preço por período: cadastro atual é dez/2026 em diante", () => {
+  const costs = { "104095": 2.5 };
+  it("nov/2026 sem custo gravado não usa preço atual e cai em Sem Custo G3", () => {
+    const nov = o({ sku: "104095", quantity: 1, total_meters: 30, sale_date: "2026-11-30T23:59:00-03:00" });
+    expect(lineCmv(nov, costs)).toBe(0);
+    expect(isMissingG3Cost(nov, costs)).toBe(true);
+  });
+  it("dez/2026 sem custo gravado usa o preço cadastrado", () => {
+    const dez = o({ sku: "104095", quantity: 1, total_meters: 30, sale_date: "2026-12-01T00:00:00-03:00" });
+    expect(lineCmv(dez, costs)).toBe(75);
+    expect(isMissingG3Cost(dez, costs)).toBe(false);
+  });
+  it("venda antiga com custo/metro gravado mantém o preço do mês", () => {
+    const antiga = o({ sku: "104095", quantity: 1, total_meters: 30, g3_cost: 60, sale_date: "2026-06-10T10:00:00-03:00" });
+    expect(lineCmv(antiga, costs)).toBe(60);
+    expect(isMissingG3Cost(antiga, costs)).toBe(false);
+    const metroGravado = o({ sku: "104095", quantity: 1, total_meters: 30, g3_unit_cost: 2, sale_date: "2026-06-10T10:00:00-03:00" });
+    expect(lineCmv(metroGravado, costs)).toBe(60);
+  });
+  it("nome atual do cadastro atualiza a exibição da venda antiga, sem tocar em número", () => {
+    const antiga = o({ sku: "104095", title: "nome velho", total_meters: 30, g3_cost: 60, sale_date: "2026-06-10T10:00:00-03:00" });
+    const [c] = consolidateSales([antiga], costs, { "104095": "CABO NOVO 104095" });
+    expect(c!.titleLabel).toBe("CABO NOVO 104095");
+    expect(c!.totalG3).toBe(60);
   });
 });

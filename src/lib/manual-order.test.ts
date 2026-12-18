@@ -75,10 +75,11 @@ describe("Novo Pedido manual — LGPD", () => {
 
 describe("Novo Pedido manual — sugestão pelo preço do metro", () => {
   it("sugere preço do metro do SKU x LANCE x quantidade; sem preço ou sem LANCE, nada", () => {
-    expect(suggestedManualG3("104095", 30, { "104095": 2.5 })).toBe(75);
-    expect(suggestedManualG3("105030", 100, { "105030": 2.5 }, 2)).toBe(500);
-    expect(suggestedManualG3("104095", 0, { "104095": 2.5 })).toBeNull();
-    expect(suggestedManualG3("999999", 30, { "104095": 2.5 })).toBeNull();
+    expect(suggestedManualG3("104095", 30, { "104095": 2.5 }, 1, "2026-12-10")).toBe(75);
+    expect(suggestedManualG3("104095", 30, { "104095": 2.5 }, 1, "2026-11-10")).toBeNull();
+    expect(suggestedManualG3("105030", 100, { "105030": 2.5 }, 2, "2027-01-10")).toBe(500);
+    expect(suggestedManualG3("104095", 0, { "104095": 2.5 }, 1, "2026-12-10")).toBeNull();
+    expect(suggestedManualG3("999999", 30, { "104095": 2.5 }, 1, "2026-12-10")).toBeNull();
   });
   it("grava g3_unit_cost junto quando a sugestão é usada", () => {
     const rows = buildManualOrderRows({

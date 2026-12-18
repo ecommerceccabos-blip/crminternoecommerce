@@ -142,7 +142,7 @@ const emptyPackage = (): PackageFields => ({ sku: "", quantity: "1", meters: "",
  *  foi sugerido antes, sugere preço do metro do SKU × LANCE ×
  *  quantidade do pacote (editável — digitar por cima desliga a
  *  sugestão). Sem preço/LANCE, limpa a sugestão. */
-function withG3Suggestion(pkg: PackageFields, patch: Partial<PackageFields>, costs: CostMap): PackageFields {
+function withG3Suggestion(pkg: PackageFields, patch: Partial<PackageFields>, costs: CostMap, saleDate?: string | null): PackageFields {
   const next = { ...pkg, ...patch };
   if ("g3" in patch) return { ...next, g3Auto: false };
   if (!("sku" in patch) && !("meters" in patch) && !("quantity" in patch)) return next;
@@ -150,7 +150,7 @@ function withG3Suggestion(pkg: PackageFields, patch: Partial<PackageFields>, cos
   const meters = parseDecimal(next.meters);
   const qty = parseDecimal(next.quantity);
   const suggested = meters != null && !Number.isNaN(meters)
-    ? suggestedManualG3(next.sku, meters, costs, qty)
+    ? suggestedManualG3(next.sku, meters, costs, qty, saleDate)
     : null;
   if (suggested == null) return next.g3Auto ? { ...next, g3: "", g3Auto: false } : next;
   return { ...next, g3: suggested.toFixed(2).replace(".", ","), g3Auto: true };
@@ -176,7 +176,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved, initialOrderNumber
   const [pkgFields, setPkgFields] = useState<PackageFields[]>(initialPackages);
   const setPackage = (i: number, patch: Partial<PackageFields>) =>
     setPkgFields((prev) => prev.map((p, j) => (j === i
-      ? (form.cancelled ? { ...p, ...patch, g3: "0,00", g3Auto: false } : withG3Suggestion(p, patch, costs))
+      ? (form.cancelled ? { ...p, ...patch, g3: "0,00", g3Auto: false } : withG3Suggestion(p, patch, costs, form.date))
       : p)));
   // Toda vez que o formulário abre, data e hora voltam para agora —
   // se o usuário deixou a tela aberta por horas, não fica a hora velha.
@@ -239,7 +239,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved, initialOrderNumber
               ...(fields.sku ? { sku: fields.sku } : {}),
               ...(fields.quantity != null ? { quantity: String(fields.quantity) } : {}),
               ...(fields.meters != null ? { meters: String(fields.meters).replace(".", ",") } : {}),
-            }, costs)
+            }, costs, fields.date ?? form.date)
           : p)));
       } else {
         const fields = mlFields;
@@ -269,7 +269,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved, initialOrderNumber
               ...(fields.sku ? { sku: fields.sku } : {}),
               ...(fields.quantity != null ? { quantity: String(fields.quantity) } : {}),
               ...(fields.meters != null ? { meters: String(fields.meters).replace(".", ",") } : {}),
-            }, costs)
+            }, costs, fields.date ?? form.date)
           : p)));
       }
       }
@@ -597,7 +597,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved, initialOrderNumber
     const meters = parseDecimal(p.meters);
     const qty = parseDecimal(p.quantity);
     return meters != null && !Number.isNaN(meters)
-      ? suggestedManualG3(p.sku, meters, costs, qty)
+      ? suggestedManualG3(p.sku, meters, costs, qty, form.date)
       : null;
   });
   const summary = saleFinancialSummary({ ...accountMoney, packageCosts });

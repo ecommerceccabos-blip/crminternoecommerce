@@ -1,10 +1,13 @@
-import { meterPriceTotal, orderKeyWithVolume, type CostMap } from "./finance";
+import { meterPriceTotal, orderKeyWithVolume, usesCurrentSkuPrice, type CostMap } from "./finance";
 
 /** Sugestão de Custo G3 do pacote manual: preço do metro do SKU
  *  (aba Custo G3) × LANCE × quantidade do pacote. Sem preço
  *  cadastrado ou sem LANCE, null (campo fica vazio para preencher
  *  manual ou pela planilha). */
-export function suggestedManualG3(sku: string, totalMeters: number, costs: CostMap, quantity?: number | null): number | null {
+export function suggestedManualG3(sku: string, totalMeters: number, costs: CostMap, quantity?: number | null, saleDate?: string | null): number | null {
+  // Preço cadastrado é dez/2026 em diante: venda anterior mantém o
+  // preço do mês gravado/digitado, sem sugestão pelo preço atual.
+  if (!usesCurrentSkuPrice(saleDate)) return null;
   return meterPriceTotal({ sku: sku.trim(), total_meters: totalMeters, quantity }, costs);
 }
 

@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { channelLabel, formatInvoiceNumber, invoiceSeries, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, packageMeters, fmtNum, sortPackages, type CostMap, type Order } from "@/lib/finance";
+import { channelLabel, formatInvoiceNumber, invoiceSeries, isCleanCancelled, lineBonuses, lineRefunds, saleIdentitySegment, stockSourceLabel, fmtBRL, lineCmv, lineProfit, packageMeters, fmtNum, sortPackages, usesCurrentSkuPrice, type CostMap, type Order } from "@/lib/finance";
 import { loadPendencias, pendenciaFromOrder, persistPendencias } from "@/lib/pendencias";
 import { existingLockedBanner, existingLockedYearOf, immutableSaleYearOf, lockedYearOf, lockedYearReason } from "@/lib/locked-years";
 import { saleFinancialSummary } from "@/lib/platform-account";
@@ -82,7 +82,7 @@ function pkgEditFrom(p: Order, costs: CostMap = {}): PkgEdit {
   // METRO G3 inicial: o gravado; sem ele, o derivado do total gravado
   // (ex.: total 2,42 em 30 m mostra 0,0807/m para corrigir); sem
   // total, o preço do metro cadastrado do SKU.
-  const meter = p.g3_unit_cost ?? meterFromG3Total(p.g3_cost ?? null, Number(p.total_meters) || null, Number(p.quantity) || null) ?? costs[p.sku ?? ""] ?? null;
+  const meter = p.g3_unit_cost ?? meterFromG3Total(p.g3_cost ?? null, Number(p.total_meters) || null, Number(p.quantity) || null) ?? (usesCurrentSkuPrice(p.sale_date) ? costs[p.sku ?? ""] : undefined) ?? null;
   return {
     sku: p.sku ?? "",
     // Disjuntor excluído como produto: exibe só Desova, sem gravar
@@ -297,7 +297,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
       let meterAuto = np.meterAuto;
       if ("meter" in patch || "g3" in patch) meterAuto = false;
       if (("sku" in patch || "meters" in patch || "quantity" in patch) && meterAuto) {
-        const price = costs[next.sku.trim()];
+        const price = usesCurrentSkuPrice(packages[0]?.sale_date) ? costs[next.sku.trim()] : undefined;
         if (price != null) {
           next.meter = meterInputValue(price);
           const total = g3TotalFromMeter(price, parseDecimalInput(next.meters), parseDecimalInput(next.quantity));

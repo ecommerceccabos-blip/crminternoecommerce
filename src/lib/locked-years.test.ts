@@ -79,8 +79,11 @@ describe("blindagem de 2024", () => {
     const dre2025Gravado = computeDre([o({ sale_date: "2025-11-02T18:13:00-03:00", g3_cost: 33 })], { A: 999 });
     expect(dre2025Gravado.cmv).toBe(33);
 
-    const dre2026 = computeDre([o({ sale_date: "2026-11-02T18:13:00-03:00", total_meters: 2 })], { A: 20 });
-    expect(dre2026.cmv).toBe(80); // R$ 20/m x LANCE 2 m x qtd 2, ano aberto
+    // Antes de dez/2026 preço atual não é fallback; dez/2026 usa a tabela.
+    const dreNov2026 = computeDre([o({ sale_date: "2026-11-02T18:13:00-03:00", total_meters: 2 })], { A: 20 });
+    expect(dreNov2026.cmv).toBe(0);
+    const dre2026 = computeDre([o({ sale_date: "2026-12-02T18:13:00-03:00", total_meters: 2 })], { A: 20 });
+    expect(dre2026.cmv).toBe(80); // R$ 20/m x LANCE 2 m x qtd 2, dez/2026
   });
 
   it("recálculo de recompra nunca escreve em 2024/2025, mas usa os dois como referência", () => {
