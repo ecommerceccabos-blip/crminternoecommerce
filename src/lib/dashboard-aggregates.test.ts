@@ -128,6 +128,16 @@ describe("dashboard aggregates", () => {
     ])).toEqual([]);
   });
 
+  it("depósito vazio só vira Full no Mercado Livre; preenchido é Ccabos", () => {
+    const orders = [
+      o({ external_id: "ml-vazio", gross: 100, stock_source: "" }),
+      o({ external_id: "ml-deposito", order_key: "mercadolivre|2|A|vol1", gross: 50, stock_source: "Loja Ccabos" }),
+      o({ external_id: "shopee-vazio", channel: "shopee", order_key: "shopee|3|A|vol1", gross: 30, stock_source: "" }),
+      o({ external_id: "amazon-vazio", channel: "amazon", order_key: "amazon|4|A|vol1", gross: 20, stock_source: "" }),
+    ];
+    expect(stockSplit(orders).map((x) => [x.label, x.value, x.sales])).toEqual([["Ccabos", 50, 1], ["Full", 100, 1]]);
+  });
+
   it("fatia zerada some dos splits binários e origem nova de estoque aparece", () => {
     const orders = [o({ external_id: "1", gross: 100, buyer_name: "Ana" })];
     expect(stockSplit(orders).map((x) => x.label)).toEqual(["Ccabos"]);
@@ -135,7 +145,7 @@ describe("dashboard aggregates", () => {
     expect(repeatSplit(orders)).toEqual([]);
     expect(customerSplit(orders).map((x) => x.label)).toEqual(["B2C"]);
     const withNew = [...orders, o({ external_id: "2", order_key: "mercadolivre|2|A|vol1", gross: 50, stock_source: "parceiro-x" })];
-    expect(stockSplit(withNew).map((x) => [x.label, x.value])).toEqual([["Ccabos", 100], ["Parceiro X", 50]]);
+    expect(stockSplit(withNew).map((x) => [x.label, x.value])).toEqual([["Ccabos", 150]]);
   });
 
   it("card CPF/CNPJ: 2025 sempre oculto, sem documento oculto, com documento aparece", () => {
@@ -154,16 +164,17 @@ describe("dashboard aggregates", () => {
       o({ external_id: "1", gross: 100, stock_source: "", buyer_name: "", document: "" }),
       o({ external_id: "2", order_key: "mercadolivre|2|A|vol1", gross: 50, stock_source: "", buyer_name: "—", document: "" }),
     ];
-    expect(stockSplit(semDado)).toEqual([]);
+    // ML com depósito vazio = Full (2026-12-18), retroativo.
+    expect(stockSplit(semDado).map((x) => [x.label, x.value, x.sales])).toEqual([["Full", 150, 2]]);
     expect(repeatSplit(semDado)).toEqual([]);
     expect(topClients(semDado)).toEqual([]);
-    // Só as vendas preenchidas entram; a sem dado não assume Ccabos nem cliente novo.
+    // ML vazio entra como Full; preenchido mantém o lado dele.
     const misto = [
       ...semDado,
       o({ external_id: "3", order_key: "mercadolivre|3|A|vol1", gross: 30, stock_source: "full", buyer_name: "Ana" }),
       o({ external_id: "4", order_key: "mercadolivre|4|A|vol1", gross: 20, stock_source: "ccabos", document: "12345678901", is_repeat_customer: true }),
     ];
-    expect(stockSplit(misto).map((x) => [x.label, x.value, x.sales])).toEqual([["Ccabos", 20, 1], ["Full", 30, 1]]);
+    expect(stockSplit(misto).map((x) => [x.label, x.value, x.sales])).toEqual([["Ccabos", 20, 1], ["Full", 180, 3]]);
     expect(repeatSplit(misto)).toEqual([]);
     expect(topClients(misto)).toEqual([]);
     // Top SKU sem SKU/título também não inventa linha em branco.

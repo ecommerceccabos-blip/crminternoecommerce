@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { channelLabel, computeDre, formatInvoiceNumber, invoiceSeries, consolidateSales, dedupeOrderWrites, groupOrderWritesByShape, isMissingG3Cost, lineCmv, lineMeterCost, meterPriceTotal, monthlyGoalProgress, presentChannelOptions, sanitizeOrderWrite, type Order } from "./finance";
+import { channelLabel, computeDre, formatInvoiceNumber, invoiceSeries, consolidateSales, dedupeOrderWrites, groupOrderWritesByShape, isMissingG3Cost, lineCmv, lineMeterCost, meterPriceTotal, monthlyGoalProgress, presentChannelOptions, sanitizeOrderWrite, stockSourceLabel, type Order } from "./finance";
 import { parseDate, parseMercadoLivreRows, parseShopeeRows, planSync } from "./parsers";
 
 const o = (p: Partial<Order>): Order => ({
@@ -8,6 +8,17 @@ const o = (p: Partial<Order>): Order => ({
   bonuses: 0, refunds: 0, is_ad_sale: false, buyer_name: "", document: "", doc_type: "", city: "", state: "", cep: "",
   notes: "", created_at: "", updated_at: "", invoice_number: "", cancel_invoice_number: "", internal_order_id: "",
   import_position: 1, total_meters: 0, g3_unit_cost: null, g3_cost: null, stock_source: "ccabos", is_repeat_customer: false, discounts: 0, purpose: "", ...p,
+});
+
+describe("origem do estoque (depósito ML)", () => {
+  it("ML vazio = Full, ML com depósito = Ccabos, outra plataforma vazia fica em branco", () => {
+    expect(stockSourceLabel("", "mercadolivre")).toBe("Full");
+    expect(stockSourceLabel(null, "mercadolivre")).toBe("Full");
+    expect(stockSourceLabel("Loja Ccabos", "mercadolivre")).toBe("Ccabos");
+    expect(stockSourceLabel("full", "mercadolivre")).toBe("Full");
+    expect(stockSourceLabel("", "shopee")).toBe("");
+    expect(stockSourceLabel("", "amazon")).toBe("");
+  });
 });
 
 describe("canais exibíveis", () => {

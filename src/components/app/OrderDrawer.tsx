@@ -707,7 +707,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
               <Input disabled={locked} value={sale.cancelInvoice} onChange={(e) => setSaleField({ cancelInvoice: e.target.value })} placeholder="Nota de devolução (manual)" className={`h-8 ${fieldClass}`} />
               <p className="mt-1 text-xs text-muted-foreground">Nota de devolução da venda cancelada — lance aqui ou na Observação abaixo.</p>
             </dd>
-            <dt className="text-muted-foreground">Estoque</dt><dd>{stockSourceLabel(order.stock_source) || "—"}</dd>
+            <dt className="text-muted-foreground">Estoque</dt><dd>{stockSourceLabel(order.stock_source, order.channel) || "—"}</dd>
             <dt className="text-muted-foreground">Recompra</dt><dd>{order.is_repeat_customer ? "Sim" : "—"}</dd>
             {order.purpose && <><dt className="text-muted-foreground">Finalidade</dt><dd>{order.purpose}</dd></>}
           </dl>

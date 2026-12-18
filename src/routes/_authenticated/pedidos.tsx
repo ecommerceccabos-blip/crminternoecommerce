@@ -205,7 +205,7 @@ function Pedidos() {
                   <td className={`max-w-36 truncate px-2 ${g.isCancelled ? "text-destructive" : ""}`} title={g.status}>{g.status}</td>
                   <td className="whitespace-nowrap px-2 font-mono text-xs">{formatInvoiceNumber(g.cancelInvoiceNumber, g.channel)}</td>
                   <td className="whitespace-nowrap px-2 text-right">{money(g.refunds)}</td>
-                  <td className="px-2">{stockSourceLabel(o.stock_source)}</td>
+                  <td className="px-2">{stockSourceLabel(o.stock_source, o.channel)}</td>
                   <td className="px-2">{o.is_repeat_customer ? "Sim" : ""}</td>
                   <td className="px-2 text-right">{g.quantity}</td>
                 </tr>

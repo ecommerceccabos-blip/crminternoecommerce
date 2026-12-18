@@ -1,5 +1,5 @@
 import { BR_STATES } from "./br-geo";
-import { channelLabel, dayKey, getDayType, groupSales, lineRefunds, saleIdentityKey, weekdayIndexFromISO, type DayType, type Order } from "./finance";
+import { channelLabel, dayKey, effectiveStockSource, getDayType, groupSales, lineRefunds, saleIdentityKey, weekdayIndexFromISO, type DayType, type Order } from "./finance";
 import { regionStates } from "./sales-geography";
 import { canonicalSku, DESOVA_SKU, DESOVA_TITLE, isDesovaSku } from "./sku-costs";
 
@@ -191,15 +191,15 @@ export function hasIdentifiedClient(order: Pick<Order, "doc_type">): boolean {
 }
 
 /**
- * Origem do estoque derivada dos valores preenchidos (Ccabos, Full e
- * qualquer novo). Venda sem stock_source não assume Ccabos: fica fora
- * do card e, sem nenhuma preenchida no período, o card some.
+ * Origem do estoque pela interpretação central: ML com depósito
+ * vazio = Full, depósito preenchido = Ccabos (retroativo, sem
+ * regravar); outra plataforma sem depósito fica fora do card.
  */
 export function stockSplit(orders: Order[]): SplitSide[] {
   const labels: Record<string, string> = { ccabos: "Ccabos", full: "Full" };
   const bySource = new Map<string, { side: SplitSide; sales: Set<string> }>();
   for (const o of orders) {
-    const source = filledText(o.stock_source).toLowerCase();
+    const source = effectiveStockSource(o.channel, o.stock_source);
     if (!source) continue;
     const entry = bySource.get(source) ?? {
       side: { label: labels[source] ?? formatCategoryLabel(source), value: 0, sales: 0 },

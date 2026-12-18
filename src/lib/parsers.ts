@@ -461,6 +461,7 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
     sku: ix("SKU"), title: ix(["Título do anúncio", "Título", "Produto"]),
     pack: ix(["Pacote de diversos produtos", "Pacote de vários produtos", "Pacote de varios produtos"]),
     unitPrice: ix(["Preço unitário de venda do anúncio (BRL)", "Preço unitário de venda do anúncio"], "first", true),
+    warehouse: ix(["Depósito", "Deposito", "Estoque", "Origem do estoque"]),
     buyer: ix(["Comprador", "Dados pessoais ou da empresa"]), cpf: ix(["CPF", "CNPJ"]),
     doc: ix("Tipo e número do documento"), city: ix("Cidade"), uf: ix("Estado", "last"), cep: ix("CEP"),
   };
@@ -597,6 +598,9 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
       bonuses: round2(num(at(r, c.bonus)) + ship.shipping_excess + cancelIncome + Math.max(0, num(at(r, c.surcharge))) + totalBonus), refunds,
       ...(discounts !== undefined ? { discounts } : {}),
       is_ad_sale: /^sim/i.test(str(at(r, c.ads))), buyer_name: "",
+      // Depósito ML: preenchido = Ccabos; vazio fica vazio e a
+      // interpretação central mostra Full (sem inventar na gravação).
+      ...(c.warehouse >= 0 ? { stock_source: /^(-|—|–|n\/i|nao informado|não informado)$/i.test(str(at(r, c.warehouse))) || !str(at(r, c.warehouse)) ? "" : (/full/i.test(str(at(r, c.warehouse))) ? "full" : "ccabos") } : {}),
       ...(daughterId ? { notes: mlDaughterMarker(daughterId) } : {}),
       document: "", doc_type: docType(document), city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))),
       cep: "",

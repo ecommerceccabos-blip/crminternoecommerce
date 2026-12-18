@@ -315,6 +315,13 @@ describe("cabeçalho novo do Mercado Livre (dez/2025, VENDEAS_DEZ.xlsx)", () => 
       gross: 139, platform_fees: 25.02, shipping_fees: 18.76, bonuses: 0, refunds: 0,
       is_ad_sale: false, sku: "104095", city: "São Miguel do Guamá", state: "PA", cep: "", buyer_name: "", document: "", doc_type: "CPF" });
     expect(rows[1]).toMatchObject({ external_id: "2000010796576393", shipping_fees: 28.45, is_ad_sale: true, state: "PE" });
+    // Depósito preenchido ("Loja Ccabos") = Ccabos; vazio fica vazio
+    // na gravação e a interpretação central mostra Full.
+    expect(rows[0]!.stock_source).toBe("ccabos");
+    const semDeposito = parseMercadoLivreRows([header,
+      ["2000010797153399", "29 de dezembro de 2025 15:52 hs.", "", "Entregue", "", 1, 139, "", "", -25.02, 15.99, -34.75, "", "", 95.22, "não", "104095",
+        "Ccabos", 30, "Cliente", "12345678901", "Cidade", "Pará", "68660000"]]);
+    expect(semDeposito[0]!.stock_source).toBe("");
   });
   it("cancelamentos com sinal: positivo é tarifa devolvida (bônus), negativo é estorno", () => {
     const rows = parseMercadoLivreRows([header,

@@ -92,11 +92,31 @@ export function presentChannelOptions(orders: Pick<Order, "channel">[]): { value
     });
 }
 
-/** Rótulo da origem do estoque: sem preenchimento fica em branco,
- *  nunca assume Ccabos. Valor novo entra com nome formatado. */
-export function stockSourceLabel(source: string | null | undefined): string {
+/** Origem do estoque interpretada (2026-12-18): no Mercado Livre,
+ *  depósito vazio = Full e depósito preenchido (nome do depósito ou
+ *  Ccabos) = Ccabos — retroativo na exibição, sem regravar a venda.
+ *  Outra plataforma sem depósito não vira Full. Valor novo fora do ML
+ *  entra com o próprio nome. */
+export function effectiveStockSource(
+  channel: string | null | undefined,
+  source: string | null | undefined,
+): string {
   const key = String(source ?? "").trim().toLowerCase();
-  if (!key || /^(-|—|–|n\/i|nao informado|não informado)$/.test(key)) return "";
+  const empty = !key || /^(-|—|–|n\/i|nao informado|não informado)$/.test(key);
+  if (String(channel ?? "").trim().toLowerCase() === "mercadolivre") {
+    if (empty || key === "full") return "full";
+    return "ccabos";
+  }
+  return empty ? "" : key;
+}
+
+/** Rótulo da origem do estoque pela interpretação central. */
+export function stockSourceLabel(
+  source: string | null | undefined,
+  channel?: string | null,
+): string {
+  const key = effectiveStockSource(channel, source);
+  if (!key) return "";
   if (key === "full") return "Full";
   if (key === "ccabos") return "Ccabos";
   return key.replace(/[-_]+/g, " ").replace(/\s+/g, " ").split(" ").filter(Boolean)
