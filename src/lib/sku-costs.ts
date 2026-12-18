@@ -14,7 +14,7 @@ import type { CostMap } from "./finance";
  * é o cadastro certo e continua no Custo G3; disjuntor foi
  * EXCLUÍDO como produto de tudo. "Desova", "Desova/Cabo",
  * "Desova/Disjuntor", "Disjuntor" e os SKUs 1010057, 100038,
- * 101005 e 101013 são o MESMO cadastro — SKU canônico "Desova",
+ * 101005, 101013, 401012 e 401011 são o MESMO cadastro — SKU canônico "Desova",
  * título "Produto de Desova" e preço do metro R$ 0
  * cadastrado de propósito (estoque velho/desova). O alias vale só
  * para cadastro, custo e exibição: nenhuma venda é alterada (o SKU
@@ -24,7 +24,7 @@ import type { CostMap } from "./finance";
 export const DESOVA_SKU = "Desova";
 export const DESOVA_TITLE = "Produto de Desova";
 /** Todos os nomes/códigos que juntam no cadastro único Desova. */
-export const DESOVA_ALIASES = ["Desova", "Desova/Cabo", "Desova/Disjuntor", "Disjuntor", "1010057", "100038", "101005", "101013"] as const;
+export const DESOVA_ALIASES = ["Desova", "Desova/Cabo", "Desova/Disjuntor", "Disjuntor", "1010057", "100038", "101005", "101013", "401012", "401011"] as const;
 const DESOVA_ALIAS_SET = new Set<string>(DESOVA_ALIASES.map((a) => a.toLowerCase()));
 
 export function isDesovaSku(sku: string): boolean {
@@ -87,7 +87,7 @@ export function buildCostMap(rows: SkuCostRow[]): CostMap {
 
 /** Junta SKUs vendidos com o cadastro salvo. O título da venda não
  *  vira título cadastrado: aparece só como referência (soldTitle).
- *  Todo alias de desova (inclusive 1010057/100038/101005/101013)
+ *  Todo alias de desova (inclusive 1010057/100038/101005/101013/401012/401011)
  *  junta na linha única "Desova",
  *  primeira da lista, já com título e R$ 0 cadastrados — fora da
  *  lista de sem título/sem preço. */
