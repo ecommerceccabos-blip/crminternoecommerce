@@ -46,6 +46,10 @@ function Pedidos() {
   const [withProblem, setWithProblem] = useState(false);
   const [skuFilter, setSkuFilter] = useState(sku ?? "");
   const [open, setOpen] = useState<ConsolidatedSale | null>(null);
+  // Renderiza só as primeiras vendas da lista (100 por vez): montar
+  // milhares de linhas × 31 colunas de uma vez travava a troca de
+  // página. Contadores e DRE continuam sobre todas as vendas.
+  const [visibleCount, setVisibleCount] = useState(100);
   const [newOrderOpen, setNewOrderOpen] = useState(false);
   useEffect(() => { if (cadastrar) setNewOrderOpen(true); }, [cadastrar]);
   useEffect(() => { if (semCusto) setMissingG3(true); }, [semCusto]);
@@ -72,6 +76,8 @@ function Pedidos() {
     [allSales, q, skuFilter, channel, status, year, missingG3, negativeSale, withProblem, costs],
   );
   const filtered = useMemo(() => grouped.flatMap((g) => g.packages), [grouped]);
+  useEffect(() => { setVisibleCount(100); }, [q, skuFilter, channel, status, year, missingG3, negativeSale, withProblem, fromD, toD]);
+  const visibleSales = grouped.slice(0, visibleCount);
   // DRE do topo soma TUDO (normal + com problema): a separação do
   // painel não muda número nenhum.
   const dreOrders = useMemo(
@@ -164,7 +170,7 @@ function Pedidos() {
             <tr>{["CUPOM FISCAL (NF-e)", "PEDIDO", "ID DA VENDA", "DATA", "DIA DA SEMANA", "PLATAFORMA", "TIPO", "REGIÃO", "SKU", "LANCE TOTAL (m)", "VENDA BRUTA", "TARIFA PLATAFORMA", "CUPONS", "CUSTOS ENVIO", "ENVIO REVERSO", "OUTRAS TAXAS", "BÔNUS", "VENDA LÍQUIDA", "METRO G3", "TOTAL G3", "GORDURA", "ORIGEM DA VENDA", "PRODUTO", "CIDADE", "UF", "STATUS DO PEDIDO", "NF-e Devolução", "ESTORNO", "Estoque", "Recompra", "Qtd"].map((h) => <th key={h} className="whitespace-nowrap px-2 py-2 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody>
-            {grouped.map((g) => {
+            {visibleSales.map((g) => {
               const o = g.representative;
               // União ML + Shopee: campo que a plataforma não traz fica
               // em branco (nunca R$ 0,00 inventado). Valor presente na
@@ -215,6 +221,16 @@ function Pedidos() {
           </tbody>
         </table>
       </div>
+      {grouped.length > visibleCount && (
+        <div className="flex items-center gap-3">
+          <Button variant="outline" size="sm" onClick={() => setVisibleCount((v) => v + 100)}>
+            Mostrar mais vendas
+          </Button>
+          <span className="text-sm text-muted-foreground">
+            Mostrando {visibleCount} de {grouped.length} venda(s)
+          </span>
+        </div>
+      )}
       <OrderDrawer order={open?.representative ?? null} packages={open?.packages} costs={costs} onClose={closeSale} onSaved={() => setQ("")} />
       {newOrderOpen && <NewManualOrder open initialOrderNumber={cadastrar} onOpenChange={(o) => { setNewOrderOpen(o); if (!o && cadastrar) void navigate({ search: (prev) => ({ ...prev, cadastrar: undefined }), replace: true }); }} onSaved={() => setQ("")} />}
     </div>

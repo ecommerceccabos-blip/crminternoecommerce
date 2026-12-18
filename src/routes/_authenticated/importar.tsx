@@ -12,7 +12,7 @@ import { cleanCancelledRow, dedupeOrderWrites, fmtBRL, fmtDate, groupOrderWrites
 import { parseMercadoLivreWithRejections, parseShopeeWithRejections, planSync, type PlaceholderRow, type RejectedPlatformRow, type SyncDetail } from "@/lib/parsers";
 import { volumeOfOrderKey } from "@/lib/finance";
 import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type InternalRow, type RejectedInternalRow } from "@/lib/internal-sheet";
-import { autoFlagDetails, loadPendencias, mergeAutoPendencias, persistPendencias, pruneCancelledMarks, type ImportFlagDetail } from "@/lib/pendencias";
+import { autoFlagDetails, essentialProblems, loadPendencias, problemNoteFor, mergeAutoPendencias, persistPendencias, pruneAutoImportMarks, type ImportFlagDetail } from "@/lib/pendencias";
 import { saleProblems } from "@/lib/order-filter";
 import { buildCostMap } from "@/lib/sku-costs";
 import { errorMessage } from "@/lib/error-message";
@@ -122,14 +122,15 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
   const [search, setSearch] = useState("");
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const [visible, setVisible] = useState(PAGE);
-  // Marcas antigas de cancelada se concluem sozinhas ao abrir
-  // (2026-12-18): cancelada não fica em Revisão/Pendências.
-  const [review, setReview] = useState<ReviewRecord>(() => { pruneCancelledMarks(); return loadReview(result.file, result.at); });
-  // Deu ruim, vai sozinho para a aba Pendências (esquema da bruta,
-  // 2026-12-18): rejeitada, ignorada por motivo real e venda que
-  // continua com problema depois da planilha — uma a uma, com
-  // motivo e Abrir venda, sem duplicar marcação a cada subida.
-  // Cancelada não marca: cancela limpo e pronto.
+  // Marcas automáticas concluídas se limpam sozinhas ao abrir
+  // (2026-12-18): cancelada e problema da bruta Shopee em venda que
+  // já existia não ficam em Revisão/Pendências.
+  const [review, setReview] = useState<ReviewRecord>(() => { pruneAutoImportMarks(); return loadReview(result.file, result.at); });
+  // Marcação automática só para rejeitada de verdade e venda nova
+  // sem o essencial (2026-12-18, "Concluir essas marcas Shopee"):
+  // bruta que só completa venda existente não marca problema por
+  // campo que a plataforma não traz, e cancelada/ignorada não
+  // marcam. Sem duplicar marcação a cada subida.
   useEffect(() => {
     const bad = autoFlagDetails(result.details.map((d) => ({ ...flagDetailOf(d), order_key: d.order_key })));
     if (!bad.length) return;
@@ -705,10 +706,27 @@ function Importar() {
         }
       }
       await recomputeRepeatCustomersOpenYears();
-      // Depois da bruta, venda que continua com problema (sem custo/
-      // SKU/LANCE/NF-e/Pedido G3, negativa) vai apontada para as
-      // Pendências, uma a uma — estado final relido do banco, mãe
-      // concentrando as filhas como pacotes da mesma venda.
+      // Vendas que já existiam antes desta bruta (inclusive pré-
+      // cadastro manual aguardando a plataforma e filha já subida):
+      // completar venda existente NÃO marca problema. Só venda nova
+      // sem o essencial vai para as Pendências, e campo que a
+      // plataforma não traz (NF-e/Pedido G3/custo na Shopee, custo
+      // no ML) nunca marca — COM PROBLEMA em Pedidos conta pelo
+      // estado real, sem fila de revisão uma a uma.
+      const platformChannel = kind === "ml" ? "mercadolivre" : "shopee";
+      const segmentOf = (orderKey: string) => orderKey.split("|")[1] ?? "";
+      const existingSegments = new Set<string>();
+      for (const key of existing.keys()) {
+        if (key.split("|")[0] === platformChannel) existingSegments.add(segmentOf(key));
+      }
+      for (const list of placeholders.values()) {
+        for (const x of list) {
+          const ch = x.channel ?? x.order_key.split("|")[0];
+          if (ch === platformChannel || x.awaiting) existingSegments.add(segmentOf(x.order_key));
+        }
+      }
+      // Estado final relido do banco, mãe concentrando as filhas
+      // como pacotes da mesma venda.
       const finalRows: Order[] = [];
       for (let i = 0; i < saleIds.length; i += 200) {
         const { data, error } = await supabase.from("orders").select("*").in("external_id", saleIds.slice(i, i + 200));
@@ -725,16 +743,20 @@ function Importar() {
       }
       const problemDetails: ReviewDetail[] = [];
       for (const packages of bySale.values()) {
-        const problems = saleProblems(packages, costs);
-        if (!problems.length) continue;
         const first = packages[0]!;
+        // Venda que já existia: a bruta só completou — não marca.
+        const segments = [segmentOf(first.order_key),
+          ...packages.map((x) => mlDaughterIdFromNotes(x.notes)).filter((x): x is string => !!x)];
+        if (segments.some((s) => existingSegments.has(s))) continue;
+        const problems = essentialProblems(first.channel, saleProblems(packages, costs));
+        if (!problems.length) continue;
         problemDetails.push({
           order_key: first.order_key, channel: first.channel, external_id: first.external_id,
           sku: first.sku ?? "", title: "", buyer_name: "", sale_date: first.sale_date ?? null,
           gross: packages.reduce((sum, x) => sum + (Number(x.gross) || 0), 0),
           status: first.status ?? "", category: "problema", idx: 0,
           invoice_number: packages.find((x) => x.invoice_number)?.invoice_number ?? "",
-          reason: `Continua com problema depois da planilha: ${problems.join("; ")} — foi para a aba Pendências para mexer uma a uma.`,
+          reason: problemNoteFor(first.channel, problems),
         } as ReviewDetail);
       }
       const rejectedDetails = rejected.map(toRejectedDetail);
@@ -746,7 +768,7 @@ function Importar() {
         problems: problemDetails.length,
         details: [...baseDetails, ...problemDetails.map((d, i) => ({ ...d, idx: baseDetails.length + i }))],
       }, ...r]);
-      if (problemDetails.length) toast.warning(`${problemDetails.length} venda(s) continuam com problema depois da planilha — apontadas na aba Pendências, uma a uma.`);
+      if (problemDetails.length) toast.warning(`${problemDetails.length} venda(s) nova(s) sem o essencial — apontadas na aba Pendências.`);
       toast.success(`${file.name}: ${plan.created} novas, ${plan.cancelled} cancelamentos${rejected.length ? `, ${rejected.length} rejeitada(s)` : ""}`);
       if (plan.redundantExisting.length) toast.warning(`${plan.redundantExisting.length} linha(s) redundante(s) de venda mãe/filhas já subidas identificada(s) (${plan.redundantExisting.map((r) => r.external_id).join(", ")}) — nada foi apagado; limpeza só com backup e confirmação.`);
       qc.invalidateQueries({ queryKey: ["orders"] });

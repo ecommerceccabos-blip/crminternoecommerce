@@ -362,16 +362,16 @@ export function ExecutiveView({ mode }: { mode: "month" | "year" }) {
   // agregações; card inteiro sem dado é omitido e a grade encolhe.
   const periodYear = yearly ? year : month.slice(0, 4);
   const customerVisible = showCustomerCard(orders, periodYear);
-  const customerSides = customerSplit(filtered);
-  const platformSides = platformSplit(filtered);
-  const stockSides = stockSplit(filtered);
-  const organicSides = organicSplit(filtered);
-  const repeatSides = repeatSplit(filtered);
+  const customerSides = useMemo(() => customerSplit(filtered), [filtered]);
+  const platformSides = useMemo(() => platformSplit(filtered), [filtered]);
+  const stockSides = useMemo(() => stockSplit(filtered), [filtered]);
+  const organicSides = useMemo(() => organicSplit(filtered), [filtered]);
+  const repeatSides = useMemo(() => repeatSplit(filtered), [filtered]);
   const regionSalesRows = regions.filter((r) => r.gross !== 0).map((r) => ({ region: r.region, value: r.gross }));
   const regionCancelRows = regions.filter((r) => r.refunds !== 0).map((r) => ({ region: r.region, value: r.refunds }));
-  const dayRows = dayTypeRows(filtered);
-  const skuRows = topSkus(filtered);
-  const clientRows = topClients(filtered);
+  const dayRows = useMemo(() => dayTypeRows(filtered), [filtered]);
+  const skuRows = useMemo(() => topSkus(filtered), [filtered]);
+  const clientRows = useMemo(() => topClients(filtered), [filtered]);
   const stage3Count = (customerVisible && customerSides.length ? 1 : 0) + (platformSides.length ? 1 : 0) + (filtered.length ? 1 : 0);
   const diffCount = (stockSides.length ? 1 : 0) + (organicSides.length ? 1 : 0) + (repeatSides.length ? 1 : 0);
   const tableCount = (dayRows.length ? 1 : 0) + (skuRows.length ? 1 : 0) + (clientRows.length ? 1 : 0);

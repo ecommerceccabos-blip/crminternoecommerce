@@ -141,8 +141,8 @@ describe("marca de importação sem venda: remover e cadastrar", () => {
   });
 });
 
-describe("bruta: deu ruim vai sozinho para Pendências, sem duplicar", () => {
-  it("marca rejeitada, problema e ignorada real; cancelada e benigna não", async () => {
+describe("bruta: marca automática só rejeitada e venda nova sem essencial", () => {
+  it("marca rejeitada e problema; ignorada, cancelada e atualizada não", async () => {
     const { autoFlagDetails, mergeAutoPendencias } = await import("./pendencias");
     const base = { channel: "mercadolivre", sku: "104004", title: "", buyer_name: "", sale_date: null, gross: 10, status: "" };
     const details = [
@@ -154,6 +154,7 @@ describe("bruta: deu ruim vai sozinho para Pendências, sem duplicar", () => {
       { ...base, order_key: "mercadolivre|5|104004|vol1", external_id: "5", category: "ignorada", reason: "2025 blindado" },
       { ...base, order_key: "mercadolivre|3|104004|vol1", external_id: "3", category: "problema", reason: "dup" },
       { ...base, order_key: "mercadolivre|6|104004|vol1", external_id: "6", category: "atualizada", reason: "completou" },
+      { ...base, order_key: "shopee|7|104004|vol1", external_id: "7", channel: "shopee", category: "ignorada", reason: "venda já existia, só completou" },
     ];
     expect(autoFlagDetails(details).map((d) => d.external_id)).toEqual(["1", "3"]);
     const entry = { order_key: "mercadolivre|3|104004|vol1", external_id: "3", channel: "mercadolivre", sku: "104004", title: "", sale_date: null, gross: 10, status: "problema", packages: 1, note: "Sem Custo G3" };
@@ -202,5 +203,91 @@ describe("marcas antigas de cancelada se concluem sozinhas", () => {
     expect(store.has(onlyCancelled)).toBe(false);
     expect(Object.keys(loadPendencias()).sort())
       .toEqual(["mercadolivre|3|104004|vol1", "mercadolivre|8|104004|vol1"]);
+  });
+});
+
+describe("essencial por plataforma: campo que a bruta não traz não marca", () => {
+  it("Shopee sem NF-e/Pedido G3/custo não marca; sem SKU/LANCE/negativa marca", async () => {
+    const { essentialProblems } = await import("./pendencias");
+    expect(essentialProblems("shopee", ["Sem Custo G3", "Sem cupom fiscal (NF-e)", "Sem Pedido G3"])).toEqual([]);
+    expect(essentialProblems("shopee", ["Sem SKU", "Sem Custo G3", "Negativa"])).toEqual(["Sem SKU", "Negativa"]);
+    expect(essentialProblems("mercadolivre", ["Sem Custo G3", "Sem Pedido G3"])).toEqual(["Sem Pedido G3"]);
+    expect(essentialProblems("amazon", ["Sem Custo G3"])).toEqual(["Sem Custo G3"]);
+  });
+});
+
+describe("marcas automáticas de problema Shopee se concluem sozinhas", () => {
+  it("limpa Revisão e pendência Shopee antiga; mantém manual, rejeitada, ML e venda nova", async () => {
+    const { loadImportFlags, loadPendencias, pruneAutoImportMarks } = await import("./pendencias");
+    const store = new Map<string, string>();
+    // @ts-expect-error stub mínimo de localStorage para o teste
+    globalThis.localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() { return store.size; },
+    };
+    const old = "Continua com problema depois da planilha: Sem Custo G3; Sem cupom fiscal (NF-e) — foi para a aba Pendências para mexer uma a uma.";
+    const reviewKey = "revisao-importacao:Order.all.20260901_20260930.xlsx SETEMBRO.xlsx:2026-12-18T16:42:00.000Z";
+    store.set(reviewKey, JSON.stringify({
+      note: "", status: "pendente",
+      flagged: ["shopee|260901ABC|101131|vol1", "shopee|260902DEF|101131|vol1", "rejeitada:260903", "mercadolivre|200001|104004|vol1"],
+      flaggedDetails: {
+        "shopee|260901ABC|101131|vol1": { external_id: "260901ABC", channel: "shopee", category: "problema", reason: old },
+        "shopee|260902DEF|101131|vol1": { external_id: "260902DEF", channel: "shopee", category: "problema", reason: "Venda nova sem o essencial depois da planilha: Sem SKU — foi para a aba Pendências." },
+        "rejeitada:260903": { external_id: "260903", channel: "shopee", category: "rejeitada", reason: "data inválida" },
+        "mercadolivre|200001|104004|vol1": { external_id: "200001", channel: "mercadolivre", category: "problema", reason: old },
+      },
+    }));
+    store.set("pendencias-vendas:v1", JSON.stringify({
+      "shopee|260901ABC|101131|vol1": { order_key: "shopee|260901ABC|101131|vol1", external_id: "260901ABC", channel: "shopee", note: old },
+      "shopee|260904GHI|101131|vol1": { order_key: "shopee|260904GHI|101131|vol1", external_id: "260904GHI", channel: "shopee", note: "conferir o custo com o fornecedor" },
+      "shopee|260902DEF|101131|vol1": { order_key: "shopee|260902DEF|101131|vol1", external_id: "260902DEF", channel: "shopee", note: "Venda nova sem o essencial depois da planilha: Sem SKU — foi para a aba Pendências." },
+    }));
+    pruneAutoImportMarks();
+    expect(loadImportFlags().map((f) => f.order_key).sort())
+      .toEqual(["mercadolivre|200001|104004|vol1", "rejeitada:260903", "shopee|260902DEF|101131|vol1"]);
+    expect(Object.keys(loadPendencias()).sort())
+      .toEqual(["shopee|260902DEF|101131|vol1", "shopee|260904GHI|101131|vol1"]);
+    // Idempotente: abrir de novo não tira mais nada.
+    pruneAutoImportMarks();
+    expect(Object.keys(loadPendencias())).toHaveLength(2);
+  });
+});
+
+describe("abrir a venda em Pendências busca só os pacotes dela", () => {
+  it("identidade exata, canal divergente, filha→mãe e ID repetido sem abrir a errada", async () => {
+    const { packagesForIdentity } = await import("./pendencias");
+    const rows = [
+      { order_key: "shopee|260901ABC|101131|vol1", channel: "shopee", external_id: "260901ABC", notes: "" },
+      { order_key: "shopee|260901ABC|101132|vol2", channel: "shopee", external_id: "260901ABC", notes: "" },
+      { order_key: "mercadolivre|200001|104004|vol1", channel: "mercadolivre", external_id: "200001", notes: "[[ml-filha:200002]]" },
+      { order_key: "mercadolivre|200003|104004|vol1", channel: "mercadolivre", external_id: "200003", notes: "" },
+      { order_key: "mercadolivre|200003#2|101126|vol1", channel: "mercadolivre", external_id: "200003", notes: "" },
+    ];
+    expect(packagesForIdentity(rows, "shopee|260901ABC")).toHaveLength(2);
+    expect(packagesForIdentity(rows, "manual|260901ABC")).toHaveLength(2);
+    expect(packagesForIdentity(rows, "mercadolivre|200002").map((r) => r.external_id)).toEqual(["200001"]);
+    expect(packagesForIdentity(rows, "mercadolivre|200003#2")).toHaveLength(1);
+    expect(packagesForIdentity(rows, "manual|200003")).toEqual([]);
+    expect(packagesForIdentity(rows, "shopee|999")).toEqual([]);
+  });
+});
+
+describe("O que resolver mostra o motivo específico, sem frase genérica", () => {
+  it("marca antiga Shopee vira o que falta e de onde completar", async () => {
+    const { problemNoteFor, specificProblemNote } = await import("./pendencias");
+    const generic = "Continua com problema depois da planilha: Sem Custo G3; Sem LANCE; Sem cupom fiscal (NF-e); Sem Pedido G3 — foi para a aba Pendências para mexer uma a uma.";
+    expect(specificProblemNote(generic, "shopee")).toBe(
+      "Falta Custo G3 e LANCE: a bruta Shopee não traz custo nem metragem; completar pela manual/complemento. " +
+      "NF-e e Pedido G3 também não vêm da Shopee; completar pela manual/Novo Pedido.");
+    expect(problemNoteFor("shopee", ["Sem SKU", "Negativa"])).toBe(
+      "Falta SKU: a bruta Shopee não trouxe o SKU desta venda; completar pela manual/complemento. " +
+      "Resultado negativo: conferir taxas, frete e custo dentro da venda.");
+    expect(problemNoteFor("mercadolivre", ["Sem Pedido G3"])).toBe(
+      "Pedido G3 também não vem do Mercado Livre; completar pela manual/Novo Pedido.");
+    // Nota manual dele não é reescrita.
+    expect(specificProblemNote("conferir com o fornecedor", "shopee")).toBe("conferir com o fornecedor");
   });
 });

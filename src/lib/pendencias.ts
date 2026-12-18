@@ -33,7 +33,7 @@ export type Pendencia = {
 export type PendenciasMap = Record<string, Pendencia>;
 
 export function loadPendencias(): PendenciasMap {
-  pruneCancelledMarks();
+  pruneAutoImportMarks();
   try {
     const raw = localStorage.getItem(PENDENCIAS_KEY);
     if (!raw) return {};
@@ -209,7 +209,7 @@ export function removeImportFlag(flag: ImportFlag): void {
 }
 
 export function loadImportFlags(): ImportFlag[] {
-  pruneCancelledMarks();
+  pruneAutoImportMarks();
   const out: ImportFlag[] = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
@@ -240,29 +240,23 @@ export function loadImportFlags(): ImportFlag[] {
 /** Detalhe mínimo para decidir se a linha da importação "deu ruim". */
 export type AutoFlagDetail = ImportFlagDetail & { order_key: string };
 
-const BENIGN_IGNORED = /blindad|já cancelada|já importada|sem campo vazio|já cadastrada/i;
-
 /**
- * Esquema da bruta (2026-12-18): deu ruim, a venda vai sozinha para a
- * aba Pendências para ele mexer uma por uma — rejeitada, ignorada com
- * venda por motivo real e venda que continua com problema depois da
- * bruta (categoria "problema", montada na tela a partir do estado
- * final). Ignorada benigna (blindada, já cancelada/importada/
- * cadastrada) não marca. Cancelada NÃO marca (2026-12-18, "pode
- * concluir que eu não vou fazer isso"): cancelamento da planilha
- * cancela limpo e pronto, sem Revisão/Pendências para conferir nota
- * uma por uma — a lista Cancelamentos do relatório continua
- * mostrando o que foi cancelado naquela subida.
+ * Marcação automática da importação (regra fechada em 2026-12-18,
+ * "Concluir essas marcas Shopee"): só rejeitada de verdade e venda
+ * NOVA que entrou sem o essencial (categoria "problema", montada na
+ * tela só para venda nova). Bruta que só completa venda existente
+ * NÃO marca problema — campo que a plataforma não traz (NF-e, Pedido
+ * G3 e custo na Shopee; custo no ML) não vira fila de revisão uma a
+ * uma; o COM PROBLEMA em Pedidos continua contando pelo estado real
+ * da venda, sem marca persistente. Ignorada e cancelada também não
+ * marcam sozinhas (marcação manual no relatório continua valendo).
  * Dedupe por order_key: subir de novo não duplica a marcação.
  */
 export function autoFlagDetails<T extends AutoFlagDetail>(details: T[]): T[] {
   const seen = new Set<string>();
   const out: T[] = [];
   for (const d of details) {
-    const bad =
-      d.category === "rejeitada" ||
-      d.category === "problema" ||
-      (d.category === "ignorada" && !!d.external_id && !BENIGN_IGNORED.test(d.reason));
+    const bad = d.category === "rejeitada" || d.category === "problema";
     if (!bad || seen.has(d.order_key)) continue;
     seen.add(d.order_key);
     out.push(d);
@@ -270,18 +264,48 @@ export function autoFlagDetails<T extends AutoFlagDetail>(details: T[]): T[] {
   return out;
 }
 
+/**
+ * Problemas que são só campo que a plataforma não traz na bruta e,
+ * por isso, nunca marcam pendência automática: Shopee não traz NF-e,
+ * Pedido G3 nem custo; Mercado Livre não traz custo. O resto (sem
+ * SKU, sem LANCE, negativa e, no ML, sem NF-e/Pedido G3) é o
+ * essencial que falta numa venda nova.
+ */
+const PLATFORM_MISSING_FIELD: Record<string, RegExp> = {
+  shopee: /^(Sem Custo G3|Sem cupom fiscal \(NF-e\)|Sem Pedido G3)$/,
+  mercadolivre: /^Sem Custo G3$/,
+};
+
+export function essentialProblems(channel: string, problems: string[]): string[] {
+  const missing = PLATFORM_MISSING_FIELD[channel];
+  return missing ? problems.filter((p) => !missing.test(p)) : problems;
+}
+
 /** Motivo automático antigo de cancelada marcada para revisão. */
 const CANCELLED_MARK_NOTE =
   /^(⚠\s*)?Cancelada na planilha, estava como venda no sistema\b|^Cancelada limpa\b|^Cancelamento sem linha integrada\b|^(Pré-cadastro manual atualizado — status|Status) ".+" → "Cancelado"/;
 
 /**
- * Conclui sozinha as marcas antigas de cancelada (ex.: as 41 da bruta
- * ML de 2026-12-18) ao abrir Pendências/Importar: tira a marca de
- * Revisão (revisao-importacao:*) e a pendência automática de
- * cancelamento, sem tocar em marcação de outro motivo (problema,
- * rejeitada, ignorada real ou manual). Idempotente.
+ * Motivo automático antigo de problema marcado pela bruta em venda
+ * que já existia ("Continua com problema depois da planilha: …").
+ * A marca nova de venda nova sem o essencial tem outro texto, então
+ * não é concluída por esta limpeza.
  */
-export function pruneCancelledMarks(): void {
+const OLD_AUTO_PROBLEM_NOTE = /^Continua com problema depois da planilha:/;
+
+/**
+ * Conclui sozinhas, ao abrir Pendências/Importar, as marcas
+ * automáticas que ele mandou concluir: cancelada (ex.: as 41 da
+ * bruta ML de 2026-12-18) e problema de importação Shopee em venda
+ * que já existia (2026-12-18, "Concluir essas marcas Shopee" — a
+ * bruta Shopee só completava a manual e marcou dezenas por campo
+ * que a Shopee não traz). Tira a marca de Revisão
+ * (revisao-importacao:*) e a pendência automática, sem tocar em
+ * marcação manual, rejeitada ou problema de outra plataforma.
+ * Só marcação localStorage: nenhuma venda/campo é apagado.
+ * Idempotente.
+ */
+export function pruneAutoImportMarks(): void {
   try {
     const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
@@ -292,14 +316,19 @@ export function pruneCancelledMarks(): void {
       if (!parseReviewKey(k)) continue;
       const raw = localStorage.getItem(k);
       if (!raw) continue;
-      const p = JSON.parse(raw) as { flagged?: string[]; flaggedDetails?: Record<string, { category?: string; reason?: string }> };
+      const p = JSON.parse(raw) as { flagged?: string[]; flaggedDetails?: Record<string, { category?: string; channel?: string; reason?: string }> };
       const flagged = Array.isArray(p.flagged) ? p.flagged : [];
-      const isCancelled = (orderKey: string) => {
+      const isConcluded = (orderKey: string) => {
         const d = p.flaggedDetails?.[orderKey];
-        return d?.category === "cancelamento" || d?.category === "cancelada" ||
-          CANCELLED_MARK_NOTE.test(String(d?.reason ?? ""));
+        if (d?.category === "cancelamento" || d?.category === "cancelada" ||
+          CANCELLED_MARK_NOTE.test(String(d?.reason ?? ""))) return true;
+        // Problema automático antigo da bruta Shopee: só com o texto
+        // automático e canal Shopee — marca manual dele fica.
+        return d?.category === "problema" &&
+          (d?.channel === "shopee" || orderKey.startsWith("shopee|")) &&
+          OLD_AUTO_PROBLEM_NOTE.test(String(d?.reason ?? ""));
       };
-      const kept = flagged.filter((orderKey) => !isCancelled(orderKey));
+      const kept = flagged.filter((orderKey) => !isConcluded(orderKey));
       if (kept.length === flagged.length) continue;
       if (kept.length === 0) { localStorage.removeItem(k); continue; }
       const flaggedDetails = { ...(p.flaggedDetails ?? {}) };
@@ -310,7 +339,10 @@ export function pruneCancelledMarks(): void {
     if (rawMap) {
       const map = JSON.parse(rawMap) as PendenciasMap;
       const kept = Object.fromEntries(
-        Object.entries(map).filter(([, v]) => !CANCELLED_MARK_NOTE.test(String(v?.note ?? ""))),
+        Object.entries(map).filter(([orderKey, v]) =>
+          !CANCELLED_MARK_NOTE.test(String(v?.note ?? "")) &&
+          !((v?.channel === "shopee" || orderKey.startsWith("shopee|")) &&
+            OLD_AUTO_PROBLEM_NOTE.test(String(v?.note ?? "")))),
       );
       if (Object.keys(kept).length !== Object.keys(map).length) {
         localStorage.setItem(PENDENCIAS_KEY, JSON.stringify(kept));
@@ -320,6 +352,10 @@ export function pruneCancelledMarks(): void {
     /* armazenamento indisponível/corrompido: a marca só não sai */
   }
 }
+
+/** Nome antigo da limpeza (só canceladas); hoje conclui também as
+ *  marcas automáticas de problema da bruta Shopee. */
+export const pruneCancelledMarks = pruneAutoImportMarks;
 
 /**
  * Junta marcações automáticas nas Pendências sem duplicar: mesma
@@ -360,4 +396,85 @@ export function findSaleByDeepLink<T extends {
     sales.find((g) => g.packages.some((p) => p.order_key === target)) ??
     sales.find((g) => g.external_id === bareId) ??
     sales.find((g) => g.packages.some((p) => mlDaughterIdFromNotes(p.notes) === bareId));
+}
+
+/**
+ * Pacotes da venda clicada em Pendências, a partir das linhas
+ * buscadas só pelo nº dela (sem carregar a lista inteira): identidade
+ * exata `canal|segmento`; sem ela, identidade única pelo nº puro
+ * (canal divergente/manual) ou mãe pelo alias da filha ML. ID
+ * repetido em vendas distintas sem identidade exata não abre a
+ * errada: retorna vazio.
+ */
+export function packagesForIdentity<T extends {
+  order_key: string; channel: string; external_id: string; notes?: string | null;
+}>(rows: T[], identity: string): T[] {
+  const exact = rows.filter((o) => saleIdentityKey(o) === identity);
+  if (exact.length) return exact;
+  const bareId = identity.split("|")[1]?.replace(/#\d+$/, "") ?? identity;
+  const byId = rows.filter((o) => o.external_id === bareId);
+  const identities = [...new Set(byId.map((o) => saleIdentityKey(o)))];
+  if (identities.length === 1) return byId;
+  const alias = rows.filter((o) => mlDaughterIdFromNotes(o.notes) === bareId);
+  const aliasIdentities = [...new Set(alias.map((o) => saleIdentityKey(o)))];
+  if (aliasIdentities.length === 1) {
+    return rows.filter((o) => saleIdentityKey(o) === aliasIdentities[0]);
+  }
+  return [];
+}
+
+const PROBLEM_LABEL: Record<string, string> = {
+  "Sem Custo G3": "Custo G3",
+  "Sem LANCE": "LANCE",
+  "Sem SKU": "SKU",
+  "Sem cupom fiscal (NF-e)": "NF-e",
+  "Sem Pedido G3": "Pedido G3",
+};
+
+const joinPt = (items: string[]): string =>
+  items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} e ${items[items.length - 1]}`;
+
+/**
+ * Motivo real e específico da venda em "O que resolver": o que falta,
+ * o que a bruta da plataforma não traz e de onde completar
+ * (manual/complemento/cadastro/Novo Pedido) — sem a frase genérica
+ * "Continua com problema depois da planilha… uma a uma".
+ */
+export function problemNoteFor(channel: string, problems: string[]): string {
+  const platform = channel === "shopee" ? "Shopee" : channel === "mercadolivre" ? "Mercado Livre" : "plataforma";
+  const missing = problems.filter((p) => p !== "Negativa").map((p) => PROBLEM_LABEL[p] ?? p.replace(/^Sem /, ""));
+  const parts: string[] = [];
+  const fromSheet = missing.filter((m) => ["Custo G3", "LANCE", "SKU"].includes(m));
+  const fiscal = missing.filter((m) => ["NF-e", "Pedido G3"].includes(m));
+  const other = missing.filter((m) => !fromSheet.includes(m) && !fiscal.includes(m));
+  if (fromSheet.length) {
+    const brings = fromSheet.includes("Custo G3") && fromSheet.includes("LANCE")
+      ? "não traz custo nem metragem"
+      : fromSheet.includes("Custo G3") ? "não traz custo"
+      : fromSheet.includes("LANCE") ? "não trouxe a metragem desta venda"
+      : "não trouxe o SKU desta venda";
+    parts.push(`Falta ${joinPt(fromSheet)}: a bruta ${platform} ${brings}; completar pela manual/complemento.`);
+  }
+  if (fiscal.length) {
+    const from = channel === "mercadolivre" ? "do Mercado Livre" : `da ${platform}`;
+    parts.push(`${joinPt(fiscal)} também não ${fiscal.length > 1 ? "vêm" : "vem"} ${from}; completar pela manual/Novo Pedido.`);
+  }
+  if (other.length) parts.push(`Falta ${joinPt(other)}: completar pela manual/complemento.`);
+  if (problems.includes("Negativa")) {
+    parts.push("Resultado negativo: conferir taxas, frete e custo dentro da venda.");
+  }
+  return parts.join(" ") || "Conferir a venda.";
+}
+
+const GENERIC_PROBLEM_NOTE =
+  /^(?:Continua com problema depois da planilha|Venda nova sem o essencial depois da planilha): (.+?) — foi para a aba Pendências/;
+
+/**
+ * Na exibição, marca antiga com texto genérico vira o motivo
+ * específico daquela venda; nota manual dele fica como está.
+ */
+export function specificProblemNote(note: string, channel: string): string {
+  const m = String(note ?? "").match(GENERIC_PROBLEM_NOTE);
+  if (!m) return note;
+  return problemNoteFor(channel, m[1]!.split(";").map((x) => x.trim()).filter(Boolean));
 }

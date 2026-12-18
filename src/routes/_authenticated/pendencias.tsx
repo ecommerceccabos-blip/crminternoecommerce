@@ -1,14 +1,16 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { channelLabel, fmtBRL, fmtDate, type Order } from "@/lib/finance";
+import { channelLabel, consolidateSale, fmtBRL, fmtDate, type Order } from "@/lib/finance";
+import { OrderDrawer } from "@/components/app/OrderDrawer";
+import { buildCostMap, buildSkuNameMap } from "@/lib/sku-costs";
 import {
-  importFlagExternalId, loadImportFlags, loadPendencias, persistPendencias,
-  rejectedExternalId, removeImportFlag, resolveSaleIdentity,
+  importFlagExternalId, loadImportFlags, loadPendencias, packagesForIdentity, persistPendencias,
+  rejectedExternalId, removeImportFlag, resolveSaleIdentity, saleIdentityFromOrderKey, specificProblemNote,
   type ExistingSaleRef, type ImportFlag, type Pendencia, type SaleResolution,
 } from "@/lib/pendencias";
 
@@ -23,11 +25,15 @@ const CATEGORY_LABELS: Record<string, string> = {
   duplicada: "Repetida", rejeitada: "Rejeitada",
 };
 
-/** Botão que abre a venda registrada direto no Drawer de Pedidos. */
-function OpenSaleButton({ identity }: { identity: string }) {
+/** Botão que abre a venda ALI MESMO, no card dentro de Pendências
+ *  (2026-12-18): sem navegar para Pedidos e sem esperar carregar a
+ *  lista toda — busca só os pacotes da venda clicada. */
+function OpenSaleButton({ identity, onOpen, opening }: {
+  identity: string; onOpen: (identity: string) => void; opening: boolean;
+}) {
   return (
-    <Button asChild size="sm">
-      <Link to="/pedidos" search={{ venda: identity }}>Abrir venda</Link>
+    <Button size="sm" disabled={opening} onClick={() => onOpen(identity)}>
+      {opening ? "Abrindo…" : "Abrir venda"}
     </Button>
   );
 }
@@ -37,13 +43,22 @@ function OpenSaleButton({ identity }: { identity: string }) {
  * venda registrada abre o Drawer para consertar; linha rejeitada sem
  * venda diz isso claramente, sem clique morto.
  */
-function SaleAction({ resolution, checking, reason }: {
+function SaleAction({ resolution, checking, reason, directIdentity, onOpen, openingIdentity }: {
   resolution: SaleResolution | null; checking: boolean; reason?: string | undefined;
+  /** Identidade tirada da própria marca: abre direto, sem esperar a
+   *  conferência de todas as marcas no banco. */
+  directIdentity?: string | null;
+  onOpen: (identity: string) => void; openingIdentity: string | null;
 }) {
+  if (directIdentity) {
+    return <OpenSaleButton identity={directIdentity} onOpen={onOpen} opening={openingIdentity === directIdentity} />;
+  }
   if (checking || !resolution) {
     return <span className="text-xs text-muted-foreground">Conferindo se a venda está registrada…</span>;
   }
-  if (resolution.kind === "sale") return <OpenSaleButton identity={resolution.identity} />;
+  if (resolution.kind === "sale") {
+    return <OpenSaleButton identity={resolution.identity} onOpen={onOpen} opening={openingIdentity === resolution.identity} />;
+  }
   if (resolution.kind === "ambiguous") {
     return (
       <span className="flex flex-wrap items-center gap-2">
@@ -51,9 +66,8 @@ function SaleAction({ resolution, checking, reason }: {
           Há {resolution.identities.length} vendas registradas com o ID {resolution.external_id} — escolha qual abrir:
         </span>
         {resolution.identities.map((identity) => (
-          <Button key={identity} asChild variant="outline" size="sm">
-            <Link to="/pedidos" search={{ venda: identity }}>{identity}</Link>
-          </Button>
+          <Button key={identity} variant="outline" size="sm" disabled={openingIdentity === identity}
+            onClick={() => onOpen(identity)}>{identity}</Button>
         ))}
       </span>
     );
@@ -88,10 +102,15 @@ function SaleAction({ resolution, checking, reason }: {
  * - Vendas marcadas no painel lateral (Drawer), com a caixa "Marcar como pendência".
  * - Linhas marcadas "Revisar depois" no relatório de importação.
  * Salvo em localStorage (neste navegador/dispositivo, não no banco).
- * Clicar em "Abrir venda" leva a Pedidos e abre o Drawer da venda
- * direto, para consertar e salvar (2024 abre somente leitura).
+ * Clicar na venda/"Abrir venda" abre o card da venda ALI MESMO, sem
+ * sair de Pendências; fechar volta para a lista no mesmo ponto
+ * (2024 abre somente leitura).
  */
 function Pendencias() {
+  const qc = useQueryClient();
+  // Venda aberta ali mesmo: só a identidade clicada; a lista de
+  // Pendências continua montada atrás do card, no mesmo ponto.
+  const [openIdentity, setOpenIdentity] = useState<string | null>(null);
   const [items, setItems] = useState<Pendencia[]>(() => Object.values(loadPendencias()));
   const [importFlags, setImportFlags] = useState(() => loadImportFlags());
   const [filter, setFilter] = useState<"pendentes" | "resolvidas" | "todas">("pendentes");
@@ -146,38 +165,81 @@ function Pendencias() {
   const existing = useQuery({
     queryKey: ["pendencias-vendas-existentes", externalIds],
     enabled: externalIds.length > 0,
+    staleTime: 60_000,
     queryFn: async (): Promise<ExistingSaleRef[]> => {
-      // Em pedaços e paginado: com centenas de marcas (brutas ML +
-      // Shopee) a consulta única estourava o limite de linhas/URL e
-      // a venda existente caía como "não encontrada" — o clique não
-      // abria. notes entra para resolver filha ML para a mãe (alias).
-      const refs: ExistingSaleRef[] = [];
-      for (let i = 0; i < externalIds.length; i += 100) {
+      // Em pedaços de 100 em paralelo e paginado: com centenas de
+      // marcas (brutas ML + Shopee) a consulta única estourava o
+      // limite e a venda existente caía como "não encontrada".
+      // notes entra para resolver filha ML para a mãe (alias).
+      const chunks = Array.from({ length: Math.ceil(externalIds.length / 100) }, (_, i) =>
+        externalIds.slice(i * 100, i * 100 + 100));
+      const fetchChunk = async (ids: string[]): Promise<ExistingSaleRef[]> => {
+        const refs: ExistingSaleRef[] = [];
         for (let page = 0; ; page++) {
           const { data, error } = await supabase
             .from("orders")
             .select("order_key,channel,external_id,notes")
-            .in("external_id", externalIds.slice(i, i + 100))
+            .in("external_id", ids)
             .range(page * 1000, page * 1000 + 999);
           if (error) throw error;
           refs.push(...(data ?? []));
           if (!data || data.length < 1000) break;
         }
-      }
-      const { data: mothers, error: aliasError } = await supabase
-        .from("orders")
-        .select("order_key,channel,external_id,notes")
-        .ilike("notes", "%[[ml-filha:%")
-        .range(0, 999);
-      if (aliasError) throw aliasError;
-      refs.push(...(mothers ?? []));
-      return refs;
+        return refs;
+      };
+      const [chunkRefs, mothers] = await Promise.all([
+        Promise.all(chunks.map(fetchChunk)),
+        supabase.from("orders").select("order_key,channel,external_id,notes")
+          .ilike("notes", "%[[ml-filha:%").range(0, 999),
+      ]);
+      if (mothers.error) throw mothers.error;
+      return [...chunkRefs.flat(), ...(mothers.data ?? [])];
     },
   });
   const checking = externalIds.length > 0 && (existing.isLoading || existing.isError);
   const refs = existing.data ?? [];
   const resolutionFor = (orderKey: string, channelHint?: string): SaleResolution | null =>
     checking ? null : resolveSaleIdentity(orderKey, refs, channelHint);
+
+  // Busca só os pacotes da venda clicada (+ cadastro de SKU, pequeno)
+  // para abrir o card na hora, sem carregar Pedidos inteiro.
+  const openSale = useQuery({
+    queryKey: ["pendencia-venda", openIdentity],
+    enabled: !!openIdentity,
+    queryFn: async (): Promise<{ packages: Order[]; costs: ReturnType<typeof buildCostMap>; names: ReturnType<typeof buildSkuNameMap> }> => {
+      const bareId = openIdentity!.split("|")[1]?.replace(/#\d+$/, "") ?? openIdentity!;
+      const [{ data, error }, { data: costRows, error: costError }] = await Promise.all([
+        supabase.from("orders").select("*").eq("external_id", bareId),
+        supabase.from("sku_costs").select("sku,description,unit_cost"),
+      ]);
+      if (error) throw error;
+      if (costError) throw costError;
+      let rows = (data ?? []) as Order[];
+      let packages = packagesForIdentity(rows, openIdentity!);
+      if (!packages.length) {
+        // Filha ML: a venda é a mãe, achada pelo alias em notes.
+        const { data: mothers, error: aliasError } = await supabase
+          .from("orders").select("*").ilike("notes", `%[[ml-filha:${bareId}]]%`);
+        if (aliasError) throw aliasError;
+        rows = [...rows, ...((mothers ?? []) as Order[])];
+        packages = packagesForIdentity(rows, openIdentity!);
+      }
+      return { packages, costs: buildCostMap(costRows ?? []), names: buildSkuNameMap(costRows ?? []) };
+    },
+  });
+  useEffect(() => {
+    if (!openIdentity || !openSale.isSuccess || openSale.data.packages.length) return;
+    toast.error(`Venda ${openIdentity.split("|").pop() ?? openIdentity} não encontrada no banco — pode ter sido removida numa limpeza.`);
+    setOpenIdentity(null);
+  }, [openIdentity, openSale.isSuccess, openSale.data]);
+  useEffect(() => {
+    if (!openIdentity || !openSale.isError) return;
+    toast.error("Não consegui abrir a venda agora — tenta de novo.");
+    setOpenIdentity(null);
+  }, [openIdentity, openSale.isError]);
+  const openConsolidated = openSale.data?.packages.length
+    ? consolidateSale(openSale.data.packages, openSale.data.costs, openSale.data.names)
+    : null;
 
   const flagTitle = (f: ImportFlag) => {
     const d = f.detail;
@@ -192,7 +254,7 @@ function Pendencias() {
       <h1 className="text-lg font-semibold">Pendências {openCount > 0 ? `(${openCount} aberta(s))` : ""}</h1>
       <p className="text-sm text-muted-foreground">
         Vendas marcadas como pendência no painel lateral e linhas marcadas para revisar no relatório de importação.
-        “Abrir venda” abre a venda registrada direto para consertar. Fica salvo neste navegador/dispositivo — ao recarregar, a lista reaparece.
+        Apertar a venda abre o card aqui mesmo, sem sair desta tela. Fica salvo neste navegador/dispositivo — ao recarregar, a lista reaparece.
       </p>
 
       {existing.isError && (
@@ -223,18 +285,27 @@ function Pendencias() {
             return (
               <div key={p.order_key} className={`space-y-1 rounded-md border p-3 ${p.resolved ? "opacity-60" : ""}`}>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                  <span className="font-mono font-medium">
-                    {rejected ? `Linha rejeitada · ${p.external_id}` : `${channelLabel(p.channel) ? `${channelLabel(p.channel)} · ` : ""}${p.external_id}`}
-                  </span>
+                  {saleIdentityFromOrderKey(p.order_key) ? (
+                    <button type="button" className="font-mono font-medium underline decoration-dotted underline-offset-4 hover:opacity-70"
+                      title="Abrir a venda aqui mesmo"
+                      onClick={() => setOpenIdentity(saleIdentityFromOrderKey(p.order_key))}>
+                      {channelLabel(p.channel) ? `${channelLabel(p.channel)} · ` : ""}{p.external_id}
+                    </button>
+                  ) : (
+                    <span className="font-mono font-medium">
+                      {rejected ? `Linha rejeitada · ${p.external_id}` : `${channelLabel(p.channel) ? `${channelLabel(p.channel)} · ` : ""}${p.external_id}`}
+                    </span>
+                  )}
                   {p.packages > 1 && <span className="rounded bg-muted px-2 py-0.5 text-xs">{p.packages} pacotes</span>}
                   <span className="text-muted-foreground">{p.sale_date ? fmtDate(p.sale_date) : "—"}</span>
                   <span className="ml-auto font-medium">{fmtBRL(p.gross)}</span>
                 </div>
                 <p className="text-sm">{p.title || "—"} {p.sku ? <span className="font-mono text-xs text-muted-foreground">· {p.sku}</span> : null}</p>
-                {p.note && <p className="text-sm"><span className="font-medium">{rejected ? "Motivo: " : "O que resolver: "}</span>{p.note}</p>}
+                {p.note && <p className="text-sm"><span className="font-medium">{rejected ? "Motivo: " : "O que resolver: "}</span>{specificProblemNote(p.note, p.channel)}</p>}
                 <p className="text-xs text-muted-foreground">Marcada em {fmtDate(p.createdAt)} · Status: {p.status || "—"}</p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <SaleAction resolution={resolutionFor(p.order_key, p.channel)} checking={checking} reason={rejected ? p.note : undefined} />
+                  <SaleAction resolution={resolutionFor(p.order_key, p.channel)} checking={checking} reason={rejected ? p.note : undefined}
+                    directIdentity={saleIdentityFromOrderKey(p.order_key)} onOpen={setOpenIdentity} openingIdentity={openIdentity} />
                   {p.resolved ? (
                     <Button variant="outline" size="sm" onClick={() => update(p.order_key, { resolved: false })}>Reabrir</Button>
                   ) : (
@@ -263,7 +334,13 @@ function Pendencias() {
               return (
                 <div key={`${f.file}:${f.at}:${f.order_key}:${i}`} className="space-y-1 rounded-md border p-3">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                    <span className="font-mono font-medium">{channel}{externalId}</span>
+                    {saleIdentityFromOrderKey(f.order_key) ? (
+                      <button type="button" className="font-mono font-medium underline decoration-dotted underline-offset-4 hover:opacity-70"
+                        title="Abrir a venda aqui mesmo"
+                        onClick={() => setOpenIdentity(saleIdentityFromOrderKey(f.order_key))}>{channel}{externalId}</button>
+                    ) : (
+                      <span className="font-mono font-medium">{channel}{externalId}</span>
+                    )}
                     {category && <span className="rounded bg-muted px-2 py-0.5 text-xs">{category}</span>}
                     {d?.sale_date && <span className="text-muted-foreground">{fmtDate(d.sale_date)}</span>}
                     {d && d.gross > 0 && <span className="ml-auto font-medium">{fmtBRL(d.gross)}</span>}
@@ -274,7 +351,7 @@ function Pendencias() {
                       {d.sku ? <span className="font-mono text-xs text-muted-foreground"> · {d.sku}</span> : null}
                     </p>
                   )}
-                  {d?.reason && <p className="text-sm"><span className="font-medium">Motivo: </span>{d.reason}</p>}
+                  {d?.reason && <p className="text-sm"><span className="font-medium">Motivo: </span>{specificProblemNote(d.reason, d.channel)}</p>}
                   <p className="text-xs text-muted-foreground">
                     Arquivo: {f.file}{f.at ? ` · importado em ${fmtDate(f.at)}` : ""}
                     {f.note ? ` · Revisão: ${f.note}` : ""}
@@ -284,6 +361,8 @@ function Pendencias() {
                     <SaleAction
                       resolution={resolutionFor(f.order_key, d?.channel)}
                       checking={checking}
+                      directIdentity={saleIdentityFromOrderKey(f.order_key)}
+                      onOpen={setOpenIdentity} openingIdentity={openIdentity}
                       reason={d?.reason || "motivo não salvo nesta marcação antiga — se a venda real já entrou com outro número, remova a marcação; se falta integrar, cadastre pelo botão."}
                     />
                     <Button variant="ghost" size="sm" onClick={() => removeFlag(f)}>Remover marcação</Button>
@@ -295,6 +374,21 @@ function Pendencias() {
           {importFlags.length > 50 && <p className="text-xs text-muted-foreground">+ {importFlags.length - 50} marcada(s)</p>}
         </div>
       )}
+      {/* Card da venda dentro de Pendências: fechar volta para a
+          lista no mesmo ponto, sem navegar. */}
+      <OrderDrawer
+        order={openConsolidated?.representative ?? null}
+        packages={openConsolidated?.packages}
+        costs={openSale.data?.costs ?? {}}
+        onClose={() => setOpenIdentity(null)}
+        onSaved={() => {
+          refresh();
+          setImportFlags(loadImportFlags());
+          void qc.invalidateQueries({ queryKey: ["orders"] });
+          void qc.invalidateQueries({ queryKey: ["pendencias-vendas-existentes"] });
+          void qc.invalidateQueries({ queryKey: ["pendencia-venda"] });
+        }}
+      />
     </div>
   );
 }
