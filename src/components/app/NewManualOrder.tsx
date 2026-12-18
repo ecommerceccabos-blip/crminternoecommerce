@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { buildDateFromParts } from "@/lib/parsers";
-import { buildManualOrderRows, normalizeSaleNumber, suggestedManualG3 } from "@/lib/manual-order";
+import { buildManualOrderRows, normalizeSaleNumber, planCompleteExistingSale, suggestedManualG3, type ExistingSaleRow } from "@/lib/manual-order";
 import { fetchCosts } from "@/lib/data";
 import { fmtBRL, type CostMap } from "@/lib/finance";
 import { lockedDateReason } from "@/lib/locked-years";
@@ -479,15 +479,7 @@ export function NewManualOrder({ open, onOpenChange, onSaved, initialOrderNumber
     }
     setSaving(true);
     try {
-      // Não duplicar: se o número já existe, NÃO fica aberto com os
-      // dados na tela (mistura com o próximo) — fecha e limpa.
-      const { data: clash, error: clashError } = await supabase.from("orders").select("order_key").eq("external_id", externalId).limit(1);
-      if (clashError) throw clashError;
-      if (clash && clash.length > 0) {
-        finishAndClose(`Pedido ${externalId} já estava cadastrado — tela fechada e limpa.`);
-        return;
-      }
-      const rows = buildManualOrderRows({
+      const input = {
         externalId,
         saleDateIso: built.iso,
         packages,
@@ -506,7 +498,33 @@ export function NewManualOrder({ open, onOpenChange, onSaved, initialOrderNumber
         otherFees: money["Outras taxas"],
         reverseShipping: money["Frete reverso"],
         isCancelled: form.cancelled,
-      });
+      };
+      // Não duplicar: se o número já existe, completa só os campos
+      // vazios da venda registrada (preenchido prevalece, blindados
+      // intocados) e fecha/limpa — nunca fica aberto misturando com
+      // o próximo pedido.
+      const { data: clash, error: clashError } = await supabase.from("orders").select("*").eq("external_id", externalId).order("import_position");
+      if (clashError) throw clashError;
+      if (clash && clash.length > 0) {
+        const plan = planCompleteExistingSale(clash as ExistingSaleRow[], input);
+        if (plan.locked) {
+          finishAndClose(`Pedido ${externalId} já estava cadastrado em ano blindado — nada foi alterado.`);
+          return;
+        }
+        for (const u of plan.updates) {
+          const { error } = await supabase.from("orders").update(u.patch).eq("order_key", u.order_key);
+          if (error) throw error;
+        }
+        if (plan.inserts.length) {
+          const { error } = await supabase.from("orders").insert(plan.inserts);
+          if (error) throw error;
+        }
+        finishAndClose(plan.filled.length
+          ? `Pedido ${externalId} já estava cadastrado — completei: ${plan.filled.join(", ")}.`
+          : `Pedido ${externalId} já estava cadastrado — nada vazio para completar.`);
+        return;
+      }
+      const rows = buildManualOrderRows(input);
       const { error: insertError } = await supabase.from("orders").insert(rows);
       if (insertError) {
         // Duplicidade detectada pelo banco também fecha e limpa.

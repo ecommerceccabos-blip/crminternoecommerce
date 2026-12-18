@@ -118,3 +118,98 @@ export function buildManualOrderRows(input: ManualOrderInput) {
     stock_source: "ccabos",
   }));
 }
+
+/** Linha já registrada da venda (campos que o completar pode tocar). */
+export type ExistingSaleRow = {
+  order_key: string; channel: string; external_id: string;
+  sale_date: string | null; status: string | null; is_cancelled: boolean | null;
+  sku: string | null; quantity: number | null; total_meters: number | null;
+  g3_cost: number | null; g3_unit_cost: number | null;
+  gross: number | null; platform_fees: number | null; shipping_fees: number | null;
+  reverse_shipping: number | null; other_fees: number | null;
+  discounts: number | null; bonuses: number | null; refunds: number | null;
+  invoice_number: string | null; internal_order_id: string | null;
+  doc_type: string | null; city: string | null; state: string | null;
+  notes: string | null; is_ad_sale: boolean | null;
+};
+
+const emptyText = (v: string | null | undefined) => !String(v ?? "").trim();
+const emptyMoney = (v: number | null | undefined) => !(Number(v) > 0);
+
+/**
+ * Novo Pedido com número que JÁ existe: não duplica nem sobrescreve —
+ * completa só os campos vazios/zerados da venda registrada com os
+ * dados do arquivo/formulário (mesma regra da planilha de 2026 em
+ * diante). Campo preenchido prevalece, inclusive Custo G3 zero de
+ * desova. Venda de 2024/2025 blindada não muda nada. Cancelamento
+ * marcado no formulário cancela a venda existente como cancelada
+ * limpa; venda já cancelada nunca descancela. Pacote a mais no
+ * formulário entra como pacote novo da mesma venda.
+ */
+export function planCompleteExistingSale(existing: ExistingSaleRow[], input: ManualOrderInput) {
+  const year = existing[0]?.sale_date
+    ? Number(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric" }).format(new Date(existing[0].sale_date)))
+    : null;
+  if (year === 2024 || year === 2025) {
+    return { locked: true, updates: [] as { order_key: string; patch: Record<string, unknown> }[], inserts: [] as ReturnType<typeof buildManualOrderRows>, filled: [] as string[] };
+  }
+  const filled: string[] = [];
+  const updates: { order_key: string; patch: Record<string, unknown> }[] = [];
+  const cancelled = input.isCancelled ?? false;
+  const alreadyCancelled = existing.every((r) => r.is_cancelled);
+  if (alreadyCancelled) return { locked: false, updates, inserts: [] as ReturnType<typeof buildManualOrderRows>, filled };
+  if (cancelled) {
+    const gross = emptyMoney(existing[0]?.gross) ? (input.gross ?? 0) : Number(existing[0]!.gross);
+    existing.forEach((r, i) => updates.push({
+      order_key: r.order_key,
+      patch: {
+        status: "Cancelado", is_cancelled: true,
+        gross: i === 0 ? gross : 0, refunds: i === 0 ? gross : 0,
+        platform_fees: 0, shipping_fees: 0, reverse_shipping: 0, other_fees: 0,
+        discounts: 0, bonuses: 0, g3_cost: 0, g3_unit_cost: null,
+      },
+    }));
+    return { locked: false, updates, inserts: [] as ReturnType<typeof buildManualOrderRows>, filled: ["cancelamento"] };
+  }
+  const moneyMap: [keyof ExistingSaleRow, number | undefined, string][] = [
+    ["gross", input.gross, "bruto"], ["platform_fees", input.platformFees, "taxas"],
+    ["shipping_fees", input.shippingFees, "frete"], ["reverse_shipping", input.reverseShipping, "frete reverso"],
+    ["other_fees", input.otherFees, "outras taxas"], ["discounts", input.discounts, "cupom"],
+    ["bonuses", input.bonuses, "bônus"], ["refunds", input.refunds, "estorno"],
+  ];
+  existing.forEach((r, i) => {
+    const patch: Record<string, unknown> = {};
+    const pkg = input.packages[i];
+    if (pkg) {
+      if (emptyText(r.sku) && pkg.sku) { patch.sku = pkg.sku; filled.push("SKU"); }
+      if (!(Number(r.quantity) > 0) && pkg.quantity > 0) patch.quantity = pkg.quantity;
+      if (!(Number(r.total_meters) > 0) && pkg.totalMeters > 0) { patch.total_meters = pkg.totalMeters; filled.push("LANCE"); }
+      if (r.g3_cost == null && pkg.g3Cost != null) { patch.g3_cost = pkg.g3Cost; filled.push("Custo G3"); }
+      if (r.g3_unit_cost == null && pkg.g3UnitCost != null) patch.g3_unit_cost = pkg.g3UnitCost;
+    }
+    if (emptyText(r.invoice_number) && input.invoiceNumber) { patch.invoice_number = input.invoiceNumber; filled.push("NF-e"); }
+    if (emptyText(r.internal_order_id) && input.internalOrderId) { patch.internal_order_id = input.internalOrderId; filled.push("Pedido G3"); }
+    if (emptyText(r.doc_type) && (input.docType === "CPF" || input.docType === "CNPJ")) patch.doc_type = input.docType;
+    if (emptyText(r.city) && input.city?.trim()) { patch.city = input.city.trim(); filled.push("cidade"); }
+    if (emptyText(r.state) && input.state?.trim()) { patch.state = input.state.trim().toUpperCase(); filled.push("UF"); }
+    if (emptyText(r.notes) && input.notes.trim()) patch.notes = input.notes;
+    if (!r.is_ad_sale && input.isAdSale) patch.is_ad_sale = true;
+    if (i === 0) {
+      for (const [field, value, label] of moneyMap) {
+        if (emptyMoney(r[field] as number | null) && (value ?? 0) > 0) { patch[field] = value; filled.push(label); }
+      }
+    }
+    if (Object.keys(patch).length) updates.push({ order_key: r.order_key, patch });
+  });
+  const inserts = input.packages.slice(existing.length).map((pkg, j) => {
+    const i = existing.length + j;
+    filled.push(`pacote ${i + 1}`);
+    return {
+      ...buildManualOrderRows({ ...input, packages: [pkg], gross: 0, platformFees: 0, shippingFees: 0, reverseShipping: 0, otherFees: 0, discounts: 0, bonuses: 0, refunds: 0 })[0]!,
+      channel: existing[0]!.channel,
+      order_key: orderKeyWithVolume(existing[0]!.channel, existing[0]!.external_id, pkg.sku, i + 1),
+      sale_date: existing[0]!.sale_date ?? input.saleDateIso,
+    };
+  });
+  return { locked: false, updates, inserts, filled: [...new Set(filled)] };
+}

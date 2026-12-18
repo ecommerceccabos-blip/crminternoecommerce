@@ -143,3 +143,46 @@ describe("Novo Pedido — opção Venda cancelada", () => {
     expect(resultado).toBe(0);
   });
 });
+
+describe("Novo Pedido com número já cadastrado completa só o vazio", () => {
+  const existing = [{
+    order_key: "mercadolivre|200001|104004|vol1", channel: "mercadolivre", external_id: "200001",
+    sale_date: "2026-03-10T12:00:00-03:00", status: "Concluída", is_cancelled: false,
+    sku: "104004", quantity: 1, total_meters: 0, g3_cost: null, g3_unit_cost: null,
+    gross: 0, platform_fees: 10, shipping_fees: 0, reverse_shipping: 0, other_fees: 0,
+    discounts: 0, bonuses: 0, refunds: 0, invoice_number: "", internal_order_id: "",
+    doc_type: "", city: "", state: "", notes: "[[ml-filha:999]]", is_ad_sale: false,
+  }];
+  const input = {
+    externalId: "200001", saleDateIso: "2026-12-18T11:00:00-03:00",
+    packages: [{ sku: "999999", quantity: 1, totalMeters: 100, g3Cost: 177, g3UnitCost: 1.77 }],
+    invoiceNumber: "123", internalOrderId: "62500", notes: "obs",
+    docType: "CNPJ", city: "Blumenau", state: "sc",
+    gross: 500, platformFees: 99, shippingFees: 40,
+  };
+  it("preenchido prevalece, vazio completa, alias de filha preservado", async () => {
+    const { planCompleteExistingSale } = await import("./manual-order");
+    const plan = planCompleteExistingSale(existing as never, input);
+    expect(plan.locked).toBe(false);
+    expect(plan.inserts).toHaveLength(0);
+    const patch = plan.updates[0]!.patch;
+    expect(patch.sku).toBeUndefined();
+    expect(patch.platform_fees).toBeUndefined();
+    expect(patch.notes).toBeUndefined();
+    expect(patch).toMatchObject({
+      total_meters: 100, g3_cost: 177, gross: 500, shipping_fees: 40,
+      invoice_number: "123", internal_order_id: "62500", city: "Blumenau", state: "SC",
+    });
+  });
+  it("2025 blindado não muda e cancelamento limpa a existente", async () => {
+    const { planCompleteExistingSale } = await import("./manual-order");
+    const locked = planCompleteExistingSale(
+      [{ ...existing[0]!, sale_date: "2025-12-02T10:25:00-03:00" }] as never, input);
+    expect(locked.locked).toBe(true);
+    expect(locked.updates).toHaveLength(0);
+    const cancel = planCompleteExistingSale(existing as never, { ...input, isCancelled: true });
+    expect(cancel.updates[0]!.patch).toMatchObject({
+      is_cancelled: true, gross: 500, refunds: 500, platform_fees: 0, g3_cost: 0,
+    });
+  });
+});
