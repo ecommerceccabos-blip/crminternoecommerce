@@ -55,12 +55,12 @@ export function joinPdfTextItems(items: PdfTextItem[]): string {
     .trim();
 }
 
-/** Páginas do PDF da venda que são lidas: a 1ª traz a venda e a
- *  2ª traz as Observações, onde fica o número do Pedido G3
- *  (ex.: 62019 sozinho embaixo de "Observações"). PDF de uma
- *  página só lê a primeira. */
+/** Páginas do PDF da venda que são lidas: a 1ª traz a venda, a 2ª
+ *  as Observações/Pedido G3 (ML) ou produto/renda (Shopee, 3
+ *  páginas) e a nota fiscal (DANFE) pode vir anexa depois — lê até
+ *  4 páginas para a NF-e entrar junto, sem varrer PDF inteiro. */
 export function salePdfPageNumbers(numPages: number): number[] {
-  return numPages >= 2 ? [1, 2] : [1];
+  return Array.from({ length: Math.min(Math.max(numPages, 1), 4) }, (_, i) => i + 1);
 }
 
 /** Junta o texto das páginas lidas, na ordem, sem misturar linhas. */

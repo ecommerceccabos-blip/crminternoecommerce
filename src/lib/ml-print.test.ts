@@ -535,3 +535,73 @@ describe("parseMlPrintText — venda cancelada preenche normal e marca cancelada
     expect(f.gross).toBe(430);
   });
 });
+
+describe("PDF Shopee Central do Vendedor + nota fiscal anexa", () => {
+  const shopee = [
+    "Central do Vendedor da Shopee",
+    "A Enviar",
+    "Novo pedido",
+    "17/12/2026 20:06",
+    "ID do Pedido",
+    "26121876X5C8GT",
+    "Endereço Rua X, 20, Bairro Y, Madre de Deus, Bahia, 42600-000",
+    "CPF",
+    "Total de 1 produtos",
+    "1 Variação: 50 Metros 404,00 1 404,00",
+    "SKU da Variação: 111130",
+    "Subtotal dos Produtos R$383,80",
+    "Subtotal estimado do frete R$0,00",
+    "Taxas e Encargos -R$92,66",
+    "Renda estimada do pedido R$291,14",
+  ].join("\n");
+
+  it("lê pedido, data/hora, SKU, LANCE, bruto cheio, desconto, taxas, cidade/UF e B2C", () => {
+    const f = parseMlPrintText(shopee);
+    expect(f.platform).toBe("shopee");
+    expect(f.saleNumber).toBe("26121876X5C8GT");
+    expect(f.date).toBe("2026-12-17");
+    expect(f.time).toBe("20:06");
+    expect(f.sku).toBe("111130");
+    expect(f.meters).toBe(50);
+    expect(f.quantity).toBe(1);
+    expect(f.gross).toBe(404);
+    expect(f.coupon).toBe(20.2);
+    expect(f.platformFees).toBe(92.66);
+    expect(f.shippingFees).toBeUndefined();
+    expect(f.totalToReceive).toBe(291.14);
+    expect(f.city).toBe("Madre de Deus");
+    expect(f.state).toBe("BA");
+    expect(f.docType).toBe("CPF");
+    // Conta fecha: 404,00 - 20,20 - 92,66 = 291,14.
+    expect(Math.round((f.gross! - f.coupon! - f.platformFees!) * 100) / 100).toBe(f.totalToReceive);
+  });
+
+  it("nota fiscal anexa lê número/série da NF-e e Pedido G3 das informações complementares", () => {
+    const danfe = [
+      "DANFE Documento Auxiliar da Nota Fiscal Eletrônica",
+      "NF-e Nº 000.006.540 SÉRIE 4",
+      "Emitente CCABOS CNPJ 00.000.000/0001-00",
+      "Destinatário CPF Município Madre de Deus UF BA",
+      "Informações Complementares Pedido G3: 62584 Pedido Shopee 26121876X5C8GT",
+    ].join("\n");
+    const f = parseMlPrintText(`${shopee}\n${danfe}`);
+    expect(f.invoice).toBe("6540");
+    expect(f.invoiceSeries).toBe("04");
+    expect(f.g3Order).toBe("62584");
+    expect(f.docType).toBe("CPF");
+    expect(f.saleNumber).toBe("26121876X5C8GT");
+  });
+
+  it("DANFE sozinha com chave de acesso e série no cabeçalho", () => {
+    const f = parseMlPrintText([
+      "Nota Fiscal Eletrônica Número: 12345 Série: 04",
+      "Destinatário CNPJ Município São Paulo UF SP",
+      "Dados Adicionais 62585",
+    ].join("\n"));
+    expect(f.invoice).toBe("12345");
+    expect(f.invoiceSeries).toBe("04");
+    expect(f.docType).toBe("CNPJ");
+    expect(f.city).toBe("São Paulo");
+    expect(f.state).toBe("SP");
+  });
+});

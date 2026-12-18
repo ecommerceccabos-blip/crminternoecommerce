@@ -43,7 +43,8 @@ describe("arquivo da venda (PDF 1ª+2ª páginas ou imagem)", () => {
 
   it("lê a 2ª página para pegar o Pedido G3 das Observações", () => {
     expect(salePdfPageNumbers(2)).toEqual([1, 2]);
-    expect(salePdfPageNumbers(5)).toEqual([1, 2]);
+    expect(salePdfPageNumbers(5)).toEqual([1, 2, 3, 4]);
+    expect(salePdfPageNumbers(3)).toEqual([1, 2, 3]);
     expect(salePdfPageNumbers(1)).toEqual([1]);
     const text = joinSalePdfPages([
       "Mercado Livre\nVenda #2000016378874541\nNF-e #6222/2",

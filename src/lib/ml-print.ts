@@ -202,7 +202,7 @@ function labeledMoney(lines: string[], label: RegExp): number | undefined {
     const v = moneyAfterLabel(rest);
     if (v != null) return v;
     const next = lines[i + 1];
-    if (next && /R\$/.test(next) && !/tarifa|custo\s+de\s+envio|recebimento|total\s+a\s+receber/i.test(next)) {
+    if (next && /R\$/.test(next) && !/tarifa|taxas|custo\s+de\s+envio|recebimento|subtotal|renda|total\s+a\s+receber/i.test(next)) {
       const nv = moneyAfterLabel(next);
       if (nv != null) return nv;
     }
@@ -295,13 +295,16 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   if (/shopee/i.test(flat)) out.platform = "shopee";
   else if (/mercado\s*livre|tarifa\s+de\s+venda|recebimento\s+por\s+produto|venda\s+por\s+publicidade/i.test(flat)) out.platform = "mercadolivre";
 
-  const date = flat.match(/(?:data\s+da\s+venda|vendido\s+em|data)\s*[:#]?\s*(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/i);
+  const date = flat.match(/(?:data\s+da\s+venda|data\s+do\s+pedido|pedido\s+criado\s+em|novo\s+pedido|vendido\s+em|data)\s*[:#]?\s*(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})(?:\s+(\d{1,2})\s*:\s*(\d{2}))?\b/i);
   if (date) {
     const d = Number(date[1]), mo = Number(date[2]);
     let y = Number(date[3]);
     if (y < 100) y += 2000;
     if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12 && y >= 2000 && y <= 2100) {
       out.date = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      if (date[4] && Number(date[4]) <= 23 && Number(date[5]) <= 59) {
+        out.time = `${String(Number(date[4])).padStart(2, "0")}:${date[5]}`;
+      }
     }
   }
 
@@ -343,6 +346,23 @@ export function parseMlPrintText(raw: string): MlPrintFields {
       if (nf[2]) out.invoiceSeries = nf[2].padStart(2, "0");
     }
   }
+  // DANFE anexa (nota fiscal junto/no lugar da página do Pedido
+  // G3): "NF-e Nº 000.006.540 SÉRIE 4", "Nota Fiscal Eletrônica
+  // Número: 6540 Série: 04" ou só "Nº 000.006.540 SÉRIE 4" no
+  // cabeçalho. Número vai para o Cupom fiscal (NF-e); série é
+  // prévia (exibição automática ML 02/Shopee 04).
+  if (!out.invoice) {
+    const danfe = flat.match(/n\s*f\s*-?\s*e\s*(?:n[ºo°.]?|n[úu]mero)?\s*[:#]?\s*([\d.]{3,})\s*(?:\/|s[ée]rie\s*[:#]?)\s*(\d{1,3})\b/i)
+      ?? flat.match(/nota\s+fiscal\s+eletr[ôo]nica[^\d]{0,80}?(?:n[ºo°.]?|n[úu]mero)\s*[:#]?\s*([\d.]{3,})(?:[^\d]{0,40}?s[ée]rie\s*[:#]?\s*(\d{1,3}))?/i)
+      ?? flat.match(/\bn[ºo°]\s*([\d.]{6,})\s*s[ée]rie\s*[:#]?\s*(\d{1,3})\b/i);
+    if (danfe) {
+      const n = digits(danfe[1]!).replace(/^0+(?=\d)/, "");
+      if (n && n !== out.saleNumber) {
+        out.invoice = n;
+        if (danfe[2]) out.invoiceSeries = danfe[2].replace(/^0+(?=\d)/, "").padStart(2, "0");
+      }
+    }
+  }
   const chaveLabels = [...flat.matchAll(/c\s*h\s*a\s*v\s*e\s+d\s*e\s+a\s*c\s*e\s*s\s*s\s*o/gi)].map((m) => m.index ?? -1);
   for (const chaveLabel of chaveLabels) {
     const chave = digits(flat.slice(chaveLabel, chaveLabel + 140)).slice(0, 44);
@@ -365,7 +385,11 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   // autor na mesma linha ou espaçar os dígitos ("6 2 0 1 9") —
   // por isso a busca é no texto corrido depois de cada
   // "Observações", não só linha começando com o título.
-  for (const obs of flat.matchAll(/observa[çc][õo]es/gi)) {
+  const explicitG3 = flat.match(/pedido\s+g3\s*[:#]?\s*(\d{5,7})\b/i);
+  if (explicitG3 && explicitG3[1] !== out.saleNumber && explicitG3[1] !== out.invoice) {
+    out.g3Order = explicitG3[1];
+  }
+  for (const obs of flat.matchAll(/observa[çc][õo]es|informa[çc][õo]es\s+complementares|dados\s+adicionais/gi)) {
     if (out.g3Order) break;
     const after = flat.slice((obs.index ?? 0) + obs[0].length, (obs.index ?? 0) + obs[0].length + 260)
       .replace(/^\s*adicionar\s+nota\b/i, " ");
@@ -387,7 +411,7 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   }
 
   const sku = firstMatch(flat, [
-    /\bsku(?:\s+do\s+vendedor)?\s*[:#]?\s*([A-Za-z0-9-]{4,12})\b/i,
+    /\bsku(?:\s+(?:do\s+vendedor|da\s+varia[çc][ãa]o|do\s+produto))?\s*[:#]?\s*([A-Za-z0-9-]{4,12})\b/i,
     /(?:c[óo]digo\s+do\s+produto|c[óo]digo\s+do\s+vendedor)\s*[:#]\s*(\d{5,7})\b/i,
   ]);
   // SKU espaçado/quebrado em grupos no PDF: "SKU 10 4095".
@@ -406,6 +430,7 @@ export function parseMlPrintText(raw: string): MlPrintFields {
 
   const qty = firstMatch(flat, [
     /(?:quantidade|qtd\.?|unidades?)\s*[:#]?\s*(\d{1,3})\b/i,
+    /total\s+de\s+(\d{1,3})\s+produtos?\b/i,
     /\b(\d{1,3})\s*(?:unidades?|un\.?)\b/i,
   ]);
   if (qty) {
@@ -443,6 +468,13 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     "rio grande do norte": "RN", "rio grande do sul": "RS", rondonia: "RO", roraima: "RR",
     "santa catarina": "SC", "sao paulo": "SP", sergipe: "SE", tocantins: "TO",
   };
+  const stateAltNames = [
+    "Mato Grosso do Sul", "Rio Grande do Norte", "Rio Grande do Sul", "Distrito Federal",
+    "Espírito Santo", "Minas Gerais", "Santa Catarina", "Rio de Janeiro", "Mato Grosso",
+    "São Paulo", "Acre", "Alagoas", "Amapá", "Amazonas", "Bahia", "Ceará", "Goiás",
+    "Maranhão", "Pará", "Paraíba", "Paraná", "Pernambuco", "Piauí", "Rondônia",
+    "Roraima", "Sergipe", "Tocantins",
+  ].map((n) => n.replace(/ /g, "\\s+")).join("|");
   const noAccent = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
   const shippingIndex = lines.findIndex((l) => /dados\s+do\s+envio/i.test(l));
   const shippingLines = shippingIndex >= 0 ? lines.slice(shippingIndex, shippingIndex + 6) : [];
@@ -496,8 +528,31 @@ export function parseMlPrintText(raw: string): MlPrintFields {
       }
     }
   }
+  if (!out.city || !out.state) {
+    // Shopee/DANFE: "..., Bairro, Madre de Deus, Bahia, 42600-000"
+    // ou "Município Madre de Deus UF BA". Só cidade/UF saem; rua,
+    // número, bairro e CEP nunca são coletados.
+    const municipio = flat.match(/munic[íi]pio\s*:?\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'-]*?)\s+uf\s*:?\s*([A-Z]{2})\b/i);
+    const cityStateName = flat.match(new RegExp(
+      `,\\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .']*?),\\s*(${stateAltNames})\\s*,\\s*\\d{5}-?\\d{3}`,
+      "i",
+    ));
+    const found = municipio && UFS.has(municipio[2]!.toUpperCase())
+      ? { city: municipio[1]!.trim(), uf: municipio[2]!.toUpperCase() }
+      : cityStateName
+        ? { city: cityStateName[1]!.trim(), uf: STATE_NAMES[noAccent(cityStateName[2]!)] }
+        : null;
+    if (found?.city && found.uf && !/mercado|envio|coleta|dep[óo]sito/i.test(found.city)) {
+      out.city ??= found.city;
+      out.state ??= found.uf;
+    }
+  }
   if (/venda\s+por\s+publicidade|publicidade\s*[:#]?\s*sim\b/i.test(flat)) out.isAdSale = true;
-  const doc = firstMatch(flat, [
+  // DANFE: emitente tem CNPJ e destinatário pode ser CPF — o tipo
+  // da venda é o do destinatário, nunca o do emitente.
+  const destinatarioAt = flat.search(/destinat[áa]rio/i);
+  const docScope = destinatarioAt >= 0 ? flat.slice(destinatarioAt, destinatarioAt + 900) : flat;
+  const doc = firstMatch(docScope, [
     /(?:cnpj|cpf)(?:\s*\(mf\))?\s*[:#]?\s*([\d][\d.\/-]{9,}\d)/i,
     /\b(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})\b/,
     /\b(\d{3}\.\d{3}\.\d{3}-\d{2})\b/,
@@ -505,6 +560,16 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   if (doc) {
     const d = digits(doc);
     if ((d.length === 11 || d.length === 14) && d !== out.saleNumber) out.docType = d.length === 14 ? "CNPJ" : "CPF";
+  }
+  if (!out.docType) {
+    // Só o tipo, sem número: Shopee mostra "CPF"/"CNPJ" no bloco do
+    // comprador; DANFE traz emitente e destinatário — vale o do
+    // destinatário. Com os dois rótulos e sem destinatário claro,
+    // não chuta.
+    const scope = docScope;
+    const hasCpf = /\bcpf\b/i.test(scope);
+    const hasCnpj = /\bcnpj\b/i.test(scope);
+    if (hasCpf !== hasCnpj) out.docType = hasCnpj ? "CNPJ" : "CPF";
   }
 
   // Dinheiro, só com rótulo na mesma linha. Bruto nunca é o
@@ -614,6 +679,32 @@ export function parseMlPrintText(raw: string): MlPrintFields {
   // quando o arquivo não trouxe NF-e rotulada; nunca duplica.
   const fiscalCoupon = parseFiscalCouponText(flat);
   if (!out.invoice && fiscalCoupon && fiscalCoupon !== out.saleNumber && fiscalCoupon !== out.g3Order) out.invoice = fiscalCoupon;
+
+  // Central do Vendedor Shopee (PDF real 26121876X5C8GT): linha do
+  // produto traz preço cheio × quantidade; "Subtotal dos Produtos"
+  // já vem com desconto (404,00 -> 383,80), então bruto é o cheio
+  // e a diferença é cupom/desconto uma vez só. "Taxas e Encargos"
+  // é a taxa da plataforma; "Renda estimada" é o total a receber
+  // do documento, nunca bruto. Frete estimado R$ 0,00 fica vazio.
+  if (out.platform === "shopee") {
+    const subtotalProdutos = labeledMoney(lines, /subtotal\s+dos\s+produtos/i);
+    const productLine = lines
+      .map((l) => [...l.matchAll(/(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})/g)]
+        .map((m) => Number(`${m[1]!.replace(/\./g, "")}.${m[2]}`)))
+      .find((values, i) => values.length >= 2 && /varia[çc][ãa]o|sku/i.test(lines[i]!));
+    const lineGross = productLine ? Math.max(...productLine) : undefined;
+    if (lineGross != null && lineGross > 0) out.gross = lineGross;
+    if (out.gross != null && subtotalProdutos != null && out.gross > subtotalProdutos) {
+      out.coupon = Math.round((out.gross - subtotalProdutos) * 100) / 100;
+    }
+    const taxasEncargos = labeledMoney(lines, /taxas\s+e\s+encargos/i);
+    if (taxasEncargos != null) out.platformFees = taxasEncargos;
+    const freteShopee = labeledMoney(lines, /subtotal\s+estimado\s+do\s+frete|frete\s+estimado/i);
+    if (freteShopee != null) out.shippingFees = freteShopee;
+    else if (/subtotal\s+estimado\s+do\s+frete\s*-?\s*r\$\s*0,00/i.test(flat)) delete out.shippingFees;
+    const renda = labeledMoney(lines, /renda\s+estimada\s+do\s+pedido|valor\s+final/i);
+    if (renda != null) out.totalToReceive = renda;
+  }
 
   // Venda cancelada por inteiro (PDF real 2000013311109793):
   // "Cancelada pelo comprador", Recebimento por produto R$ 0,00,
