@@ -39,13 +39,27 @@ const norm = (v: unknown) => String(v ?? "").normalize("NFD").replace(/[\u0300-\
 const str = (v: unknown) => (v == null ? "" : String(v).trim());
 const abs = (v: unknown) => Math.abs(num(v));
 
+/** ID Shopee alfanumérico (6 dígitos + 8 letras/dígitos) nunca trunca
+ *  nos 6 primeiros dígitos: "ID do Pedido 260103CE1UJQ42 03/01/2026". */
+const shopeeIdOf = (s: string) => s.match(/\b\d{6}[A-Za-z0-9]{8}\b/)?.[0]?.toUpperCase();
+
 /** "#2000015826576379 #48410047384 2 nov 18:13 hs" + ano -> id limpo e data ISO. */
 export function splitSaleCell(v: unknown, year?: unknown): { id: string; date: string | null } {
   const s = str(v);
-  const id = (s.match(/\d{6,}/)?.[0] ?? s.replace(/\.0+$/, "")).trim();
+  const id = (shopeeIdOf(s) ?? s.match(/\d{6,}/)?.[0] ?? s.replace(/\.0+$/, "")).trim();
   const rest = s.replace(/#?\d{6,}/g, " ");
-  return { id, date: parsePtDate(rest, year) };
+  return { id, date: parsePtDate(rest, year) ?? parseDate(s.match(/\d{1,2}\/\d{1,2}\/\d{4}(?:\s+\d{1,2}:\d{2})?/)?.[0]) };
 }
+
+/** Texto de ausência na planilha trabalhada ("Não Possui", "Documento
+ *  fiscal não emitido", "Não Gerou", "Orçamento") não é número de
+ *  NF-e/Pedido G3 — vira vazio, senão toda venda parece cancelada. */
+const cleanDocNumber = (v: unknown): string => {
+  const s = str(v);
+  const n = norm(s);
+  if (!s || /nao possui|nao emitido|nao gerou|orcamento|documento fiscal/.test(n)) return "";
+  return s;
+};
 
 export function channelOf(v: unknown): InternalRow["channel"] {
   const s = norm(v);
@@ -69,7 +83,7 @@ export const yes = (v: unknown) => v === true || /^(sim|s|x|yes|1|true|recompra)
 /** Só o ID da célula da venda, sem tentar interpretar a data embutida nela. */
 const saleIdOf = (v: unknown): string => {
   const s = str(v);
-  return (s.match(/\d{6,}/)?.[0] ?? s.replace(/\.0+$/, "")).trim();
+  return (shopeeIdOf(s) ?? s.match(/\d{6,}/)?.[0] ?? s.replace(/\.0+$/, "")).trim();
 };
 
 export function parseInternalRows(rows: unknown[][]): InternalRow[] {
@@ -97,7 +111,7 @@ export function parseInternalRows(rows: unknown[][]): InternalRow[] {
  * data/hora, volta marcada `separator` e planInternal a conta como
  * ignorada com motivo, mantendo as somas do relatório fechando.
  */
-export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRow[]; rejected: RejectedInternalRow[] } {
+export function parseInternalRowsDetailed(rows: unknown[][], defaultYear?: number): { rows: InternalRow[]; rejected: RejectedInternalRow[] } {
   const isId = (x: string) => x === "venda" || x === "id da venda" || /^n\S*\s*(de )?venda$/.test(x);
   const isExtra = (x: string) => x === "sku" || x.startsWith("metragem") || x.includes("pedido g3");
   const hi = rows.findIndex((r) => r.map(norm).some(isId) && r.map(norm).some(isExtra));
@@ -117,16 +131,25 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
     g3: first(h.findIndex((x) => x.includes("pedido g3")), h.indexOf("pedido")),
     status: ix("status"), refund: ix("valor estornado", "estorno"),
     client: ix("cliente"), doc: ix("documento"), city: ix("cidade"), id: h.findIndex(isId), date: ix("data"), month: ix("mes"), year: ix("ano", "year", "exercicio"),
-    plat: ix("plataforma"), origin: ix("origem"), unitG3: h.findIndex((x) => x === "metro g3"), purpose: ix("finalidade"), dest: first(ix("uf", "estado", "destino"), ix("regiao")), sku: h.indexOf("sku"), qty: ix("lance"), product: ix("produto", "titulo", "descricao"),
+    plat: ix("plataforma"), origin: ix("origem"), unitG3: h.findIndex((x) => x === "metro g3" || x === "metro real"), purpose: ix("finalidade"), dest: first(ix("uf", "estado", "destino"), ix("regiao")), sku: h.indexOf("sku"), lance: ix("lance"), qty: ix("unidades", "quantidade", "qtd"), product: ix("produto", "titulo", "descricao"),
     gross: ix("venda bruta"), disc: ix("descontos", "cupons"), fee: ix("tarifa"), ship: ix("envio", "custos envio"), bonus: ix("bonificacao", "bonus"),
-    meters: ix("metro real", "metragem"), totalG3: ix("total g3"), stock: h.findIndex((x) => x === "full" || x.endsWith(" full")), rep: ix("recompra"),
+    meters: ix("metragem"), totalG3: ix("total g3"), stock: h.findIndex((x) => x === "full" || x.endsWith(" full")), rep: ix("recompra"),
   };
   const at = (r: unknown[], i: number) => (i >= 0 ? r[i] : undefined);
+  // Ano da planilha trabalhada sem coluna Ano: nome da aba ("Base De
+  // Dados 2026") ou ano explícito predominante nas células de venda
+  // (Shopee traz dd/mm/aaaa; ML traz só "2 jul 14:32 hs").
+  const cellYears = new Map<number, number>();
+  for (const r of rows.slice(hi + 1)) {
+    const m = str(at(r, c.id)).match(/\b(20\d{2})\b/);
+    if (m) cellYears.set(Number(m[1]), (cellYears.get(Number(m[1])) ?? 0) + 1);
+  }
+  const sheetYear = defaultYear ?? [...cellYears.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   const out: InternalRow[] = [];
   const rejected: RejectedInternalRow[] = [];
   const pendingDate: { row: InternalRow; raw: unknown }[] = [];
   for (const r of rows.slice(hi + 1)) {
-    const id = hasSeparateDate ? saleIdOf(at(r, c.id)) : splitSaleCell(at(r, c.id), at(r, c.year)).id;
+    const id = hasSeparateDate ? saleIdOf(at(r, c.id)) : splitSaleCell(at(r, c.id), at(r, c.year) ?? sheetYear).id;
     if (!id) continue;
     // Linha separadora/cabeçalho de data (ex.: FECHAMENTO 2025, IDs
     // 2507036/251008 com serial do Excel na Hora): sem SKU, bruto
@@ -138,9 +161,9 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
     // produto/data/bruto) completa a venda existente; ID longo de
     // plataforma (12+ dígitos) também não é separador. Separador fica
     // só para a linha sem dado nenhum e ID curto de cabeçalho de data.
-    const hasComplementData = num(at(r, c.meters)) > 0 || num(at(r, c.qty)) > 0
+    const hasComplementData = num(at(r, c.meters)) > 0 || num(at(r, c.lance)) > 0
       || abs(at(r, c.totalG3)) > 0 || abs(at(r, c.unitG3)) > 0
-      || !!str(at(r, c.nf)) || !!str(at(r, c.g3)) || !!str(at(r, c.status))
+      || !!cleanDocNumber(at(r, c.nf)) || !!cleanDocNumber(at(r, c.g3)) || !!str(at(r, c.status))
       || abs(at(r, c.fee)) > 0 || abs(at(r, c.ship)) > 0 || abs(at(r, c.disc)) > 0
       || num(at(r, c.bonus)) !== 0 || !!str(at(r, c.doc)) || !!str(at(r, c.city)) || !!str(at(r, c.dest));
     const separator = !str(at(r, c.sku)) && !(num(at(r, c.gross)) > 0)
@@ -172,7 +195,7 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
         assumedRaw = mo ? `${str(at(r, dayCol))}/${mo}` : null;
       }
     } else {
-      const cell = splitSaleCell(at(r, c.id), at(r, c.year));
+      const cell = splitSaleCell(at(r, c.id), at(r, c.year) ?? sheetYear);
       const dateRaw = at(r, c.date) ?? at(r, c.month);
       saleDate = cell.date ?? (dateRaw !== undefined && str(dateRaw) ? parseDate(dateRaw) : null);
       // Sem data válida: sobe igual com data assumida do ano da
@@ -180,30 +203,38 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
       // existente (usa a data dela) e nunca cria venda nova.
       if (!saleDate && !compact) {
         needsAssumedDate = true;
-        assumedRaw = dateRaw !== undefined && str(dateRaw) ? dateRaw : str(at(r, c.id));
+        // Dia/mês da célula da venda ("2 jul 14:32 hs") vencem a
+        // coluna Mês sozinha, que assumiria 01/01.
+        assumedRaw = dateRaw !== undefined && /\d/.test(str(dateRaw)) ? dateRaw : str(at(r, c.id)) || (dateRaw !== undefined && str(dateRaw) ? dateRaw : null);
       }
     }
     const status = str(at(r, c.status));
-    const nfd = str(at(r, c.nfd));
-    // LANCE = metragem vendida; METRO G3 = custo por metro (TOTAL G3 = METRO G3 x LANCE).
-    const lance = num(at(r, c.qty));
-    const meters = c.meters >= 0 ? num(at(r, c.meters)) : lance;
+    const nfd = cleanDocNumber(at(r, c.nfd));
+    // LANCE/METRAGEM = metragem vendida; METRO G3/METRO REAL = preço
+    // do metro daquela venda (TOTAL G3 = metro x LANCE, conferido na
+    // trabalhada 2026: 2.504 linhas batem). UNIDADES = quantidade.
+    const lance = num(at(r, c.lance));
+    const meters = c.meters >= 0 && num(at(r, c.meters)) > 0 ? num(at(r, c.meters)) : lance;
+    const quantity = c.qty >= 0 && num(at(r, c.qty)) > 0 ? num(at(r, c.qty)) : 1;
     const unit = abs(at(r, c.unitG3));
     const g3Raw = str(at(r, c.totalG3));
-    const g3 = g3Raw ? abs(g3Raw) : unit && meters ? Math.round(unit * meters * 100) / 100 : null;
+    const g3 = g3Raw ? abs(g3Raw) : unit && meters ? Math.round(unit * meters * quantity * 100) / 100 : null;
     const origin = norm(at(r, c.origin));
     const city = str(at(r, c.city));
     const destination = str(at(r, c.dest)) || (regionStates(city) ? city : "");
+    const purpose = str(at(r, c.purpose));
     const row: InternalRow = {
       external_id: id, sku: str(at(r, c.sku)), channel: /amazon/.test(norm(at(r, c.plat))) || /amazon/.test(origin) ? "amazon" : channelOf(at(r, c.plat)),
-      invoice_number: str(at(r, c.nf)), cancel_invoice_number: nfd, internal_order_id: str(at(r, c.g3)),
-      status, is_cancelled: isCancelledStatus(status) || !!nfd, refunds: abs(at(r, c.refund)),
+      invoice_number: cleanDocNumber(at(r, c.nf)), cancel_invoice_number: nfd, internal_order_id: cleanDocNumber(at(r, c.g3)),
+      // Cancelamento só com status explícito: NF-e de devolução ou
+      // "Não Possui" na coluna não cancela a venda.
+      status, is_cancelled: isCancelledStatus(status), refunds: abs(at(r, c.refund)),
       sale_date: saleDate,
-      purpose: str(at(r, c.purpose)), state: toUF(destination), quantity: c.meters >= 0 ? lance || 1 : 1,
+      purpose, state: toUF(destination), quantity,
       gross: num(at(r, c.gross)), discounts: abs(at(r, c.disc)), platform_fees: abs(at(r, c.fee)),
       shipping_fees: abs(at(r, c.ship)), bonuses: num(at(r, c.bonus)), total_meters: meters,
       g3_cost: g3, g3_unit_cost: c.unitG3 >= 0 && str(at(r, c.unitG3)) ? unit : null, is_ad_sale: c.origin >= 0 ? /public|ads|anunc|patroc/.test(origin) : null, stock_source: c.stock >= 0 ? stockOf(at(r, c.stock)) : null, is_repeat_customer: yes(at(r, c.rep)), compact,
-      buyer_name: "", document: "", doc_type: docType(str(at(r, c.doc))), city: regionStates(city) ? "" : city,
+      buyer_name: "", document: "", doc_type: docType(str(at(r, c.doc))) || (norm(purpose) === "cpf" ? "CPF" : norm(purpose) === "cnpj" ? "CNPJ" : ""), city: regionStates(city) ? "" : city,
       hour_assumed_midnight: hourAssumedMidnight,
       ...(separator ? { separator: true } : {}),
     };
@@ -211,7 +242,7 @@ export function parseInternalRowsDetailed(rows: unknown[][]): { rows: InternalRo
     out.push(row);
   }
   if (pendingDate.length) {
-    const year = predominantYear(out.map((r) => r.sale_date)) ?? currentYearSaoPaulo();
+    const year = predominantYear(out.map((r) => r.sale_date)) ?? sheetYear ?? currentYearSaoPaulo();
     for (const { row, raw } of pendingDate) {
       const assumed = assumedSaleDate(raw, year);
       row.sale_date = assumed.iso;
@@ -238,7 +269,7 @@ export function parseInternal(buf: ArrayBuffer) {
   for (const n of internalSheetNames(wb)) {
     const ws = wb.Sheets[n];
     if (!ws) continue;
-    const rows = parseInternalRows(XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" }));
+    const rows = parseInternalRowsDetailed(XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" }), Number(n.match(/\b(20\d{2})\b/)?.[1]) || undefined).rows;
     if (rows.length) return rows;
   }
   return [];
@@ -250,7 +281,7 @@ export function parseInternalWithRejections(buf: ArrayBuffer): { rows: InternalR
   for (const n of internalSheetNames(wb)) {
     const ws = wb.Sheets[n];
     if (!ws) continue;
-    const detailed = parseInternalRowsDetailed(XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" }));
+    const detailed = parseInternalRowsDetailed(XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, raw: true, defval: "" }), Number(n.match(/\b(20\d{2})\b/)?.[1]) || undefined);
     if (detailed.rows.length || detailed.rejected.length) return detailed;
   }
   return { rows: [], rejected: [] };

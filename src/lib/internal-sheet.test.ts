@@ -21,7 +21,7 @@ describe("planilha interna", () => {
     expect(noCol[0]!.stock_source).toBeNull();
   });
   it("padrão 2026+: planilha cancela venda existente (exceção) — cancelada limpa", () => {
-    const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
+    const rows = parseInternalRows([H, ["1", "99", "G1", "Cancelado", "30", "100", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
     const plan = planInternal(rows, [{ order_key: "mercadolivre|100|A", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" }]);
     // Sem linha extra: bruto conta uma vez, estorno = bruto (50, não
     // os 30 da planilha), taxas/frete/cupons/bônus/G3 zerados.
@@ -259,7 +259,7 @@ describe("pacotes múltiplos do mesmo SKU na planilha manual", () => {
     expect(plan.inserts.map((r) => r.order_key)).toEqual(["manual|555|X|vol1", "manual|555|X|vol2"]);
   });
   it("padrão 2026+: cancelamento cancela pacotes já cadastrados (exceção)", () => {
-    const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
+    const rows = parseInternalRows([H, ["1", "99", "G1", "Cancelado", "30", "100", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
     const existing = [
       { order_key: "mercadolivre|100|A|vol1", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
       { order_key: "mercadolivre|100|A|vol2", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
@@ -303,14 +303,14 @@ describe("pacotes múltiplos do mesmo SKU na planilha manual", () => {
   });
   it("linha de cancelamento na mesma importação cancela a venda criada, em vez de virar pacote vol2", () => {
     const rows = parseInternalRows([H,
-      ["1", "", "G1", "Integrado", 0, "2000009992274496", "02/11/2026", "", "Mercado Livre", "", "SP", "105030", 1, 450, 0, 0, 0, 0, 100, 345, 0, "", ""],
+      ["1", "", "G1", "Integrado", 0, "2000009992274496", "02/11/2026", "", "Mercado Livre", "", "SP", "105030", 100, 450, 0, 0, 0, 0, 3.45, 345, 0, "", ""],
       ["", "99", "G1", "Cancelado", 450, "2000009992274496", "02/11/2026", "", "Mercado Livre", "", "SP", "105030", 1, 450, 0, 0, 0, 0, 0, 0, 0, "", ""]]);
     const plan = planInternal(rows, []);
     expect(plan.inserts).toHaveLength(1); // sem vol2: bruto uma vez só
     expect(plan.updates).toHaveLength(0);
     expect(plan.cancelled).toBe(1);
     expect(plan.details.map((d) => d.category)).toEqual(["inserida", "cancelada"]);
-    expect(plan.inserts[0]).toMatchObject({ order_key: "mercadolivre|2000009992274496|105030|vol1", is_cancelled: true, status: "Cancelado", gross: 450, refunds: 450, g3_cost: 0, total_meters: 345 });
+    expect(plan.inserts[0]).toMatchObject({ order_key: "mercadolivre|2000009992274496|105030|vol1", is_cancelled: true, status: "Cancelado", gross: 450, refunds: 450, g3_cost: 0, total_meters: 100 });
   });
   it("segunda linha com 1 campo diferente (bruto 25,71 → 25,72) vira pacote novo, não repetida", () => {
     const rows = parseInternalRows([H,
@@ -362,7 +362,7 @@ describe("pacotes múltiplos do mesmo SKU na planilha manual", () => {
     expect(plan.details.filter((d) => d.reason.includes("Linha repetida"))).toHaveLength(0);
   });
   it("padrão 2026+: cancelamento de venda com 2 pacotes cadastrados cancela os dois", () => {
-    const rows = parseInternalRows([H, ["1", "99", "G1", "", "30", "100", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
+    const rows = parseInternalRows([H, ["1", "99", "G1", "Cancelado", "30", "100", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
     const existing = [
       { order_key: "mercadolivre|100|A|vol1", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
       { order_key: "mercadolivre|100|A|vol2", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
@@ -379,7 +379,7 @@ describe("relatório de importação interna: motivo por linha", () => {
     const rows = parseInternalRows([H,
       ["", "", "", "", "", "555", "02/11/2026", "", "Manual", "", "MG", "X", 2, 80, 0, 0, 0, 0, 80, 20, 30, 0, "", ""],
       ["1", "", "G1", "", "", "100", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""],
-      ["1", "99", "G1", "", "30", "200", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""],
+      ["1", "99", "G1", "Cancelado", "30", "200", "02/11/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""],
       ["", "", "", "", "", "300", "02/11/2026", "", "Mercado Livre", "", "", "A", 0, 0, 0, 0, 0, 0, "", "", "", "", ""]]);
     const existing = [
       { order_key: "mercadolivre|100|A", external_id: "100", sku: "A", channel: "mercadolivre", is_cancelled: false, status: "Entregue", refunds: 0, gross: 50, sale_date: "2026-11-02T00:00:00-03:00" },
@@ -575,8 +575,8 @@ describe("planilha interna sobre pré-cadastro manual com mais de 1 SKU", () => 
 
   it("cada linha complementa o pacote manual do seu SKU, sem duplicar", () => {
     const rows = parseInternalRows([H,
-      ["1", "", "G1", "", "", "900", "02/12/2026", "", "Mercado Livre", "", "SP", "B", 2, 80, 0, 5, 3, 0, 72, 25, 40, 0, "", ""],
-      ["1", "", "G1", "", "", "900", "02/12/2026", "", "Mercado Livre", "", "SP", "A", 1, 50, 0, 5, 3, 0, 42, 10, 20, 0, "", ""]]);
+      ["1", "", "G1", "", "", "900", "02/12/2026", "", "Mercado Livre", "", "SP", "B", 25, 80, 0, 5, 3, 0, 72, 1.6, 40, 0, "", ""],
+      ["1", "", "G1", "", "", "900", "02/12/2026", "", "Mercado Livre", "", "SP", "A", 10, 50, 0, 5, 3, 0, 42, 2, 20, 0, "", ""]]);
     const plan = planInternal(rows, manualPackages);
     expect(plan.inserts).toHaveLength(0);
     expect(plan.updates.map((u) => u.order_key).sort()).toEqual([
@@ -624,5 +624,29 @@ describe("planilha interna sobre pré-cadastro manual com mais de 1 SKU", () => 
     expect(internalSheetNames(wb)).toEqual(["Oculta"]);
     const buf = XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
     expect(parseInternal(buf).map((r) => r.external_id)).toEqual(["444"]);
+  });
+});
+
+describe("planilha trabalhada 2026 (FECHAMENTO_2026 real, 2026-12-18)", () => {
+  const HW = ["", "NF-e Saída", "NF-e Devolução", "PEDIDO G3", "Status Venda", "Valor Estornado", "VENDA", "Mês", "DIA DA SEMANA", "PLATAFORMA", "FINALIDADE", "DESTINO", "SKU", "LANCE", "VENDA BRUTA", "DESCONTOS", "TARIFA", "ENVIO", "BONIFICAÇÃO", "LIQUÍDO", "METRO REAL", "TOTAL G3", "GORDURA", "ORIGEM PEDIDO", "Full", "Recompra"];
+  it("METRO REAL é preço do metro, LANCE é metragem, Não Possui não cancela", () => {
+    const rows = parseInternalRowsDetailed([HW,
+      ["", "000.001.655/02", "Não Possui", "049838.0", "Integrada", 0, "Venda #2000010855208977 #48410047384 2 jul 14:32 hs", "JUL", "Quinta-feira", "Mercado Livre", "CPF", "Sudeste", "104004", 100, 289, 0, 40, 52.02, 0, 196.98, 2.83, 283, -86.02, "Orgânico", "Não", "Não"],
+      ["", "Documento fiscal não emitido", "Não Possui", "G3 não emitido.", "Integrado", 0, "ID do Pedido 260103CE1UJQ42 03/01/2026 12:34", "JAN", "", "Shopee", "CNPJ", "Sul", "105030", 50, 200, 0, 20, 10, 0, 170, 3.45, 172.5, -2.5, "Publicidade", "", ""],
+    ], 2026).rows;
+    expect(rows[0]).toMatchObject({
+      external_id: "2000010855208977", sale_date: "2026-07-02T14:32:00-03:00", is_cancelled: false,
+      total_meters: 100, quantity: 1, g3_unit_cost: 2.83, g3_cost: 283,
+      invoice_number: "000.001.655/02", cancel_invoice_number: "", doc_type: "CPF", state: "Sudeste",
+    });
+    expect(rows[1]).toMatchObject({
+      external_id: "260103CE1UJQ42", sale_date: "2026-01-03T12:34:00-03:00", is_cancelled: false,
+      total_meters: 50, g3_unit_cost: 3.45, g3_cost: 172.5, invoice_number: "", internal_order_id: "", doc_type: "CNPJ",
+    });
+  });
+  it("complemento ATUALIZAÇÃO_MANUAL: METRAGEM é LANCE e UNIDADES é quantidade", () => {
+    const rows = parseInternalRows([["", "VENDA", "METRAGEM", "PEDIDO", "UNIDADES"],
+      ["", "#2000019775233850", 100, "61778", 2]]);
+    expect(rows[0]).toMatchObject({ external_id: "2000019775233850", total_meters: 100, quantity: 2, internal_order_id: "61778", compact: true });
   });
 });
