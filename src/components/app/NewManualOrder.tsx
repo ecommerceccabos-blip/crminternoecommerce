@@ -166,7 +166,7 @@ function LanceField({ value, onChange }: { value: string; onChange: (meters: str
   );
 }
 
-export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean; onOpenChange: (open: boolean) => void; onSaved?: () => void }) {
+export function NewManualOrder({ open, onOpenChange, onSaved, initialOrderNumber }: { open: boolean; onOpenChange: (open: boolean) => void; onSaved?: () => void; initialOrderNumber?: string }) {
   const qc = useQueryClient();
   // Preços do metro por SKU (aba Custo G3) para sugerir o total.
   const costsQuery = useQuery({ queryKey: ["costs"], queryFn: fetchCosts, enabled: open, staleTime: 5 * 60_000 });
@@ -182,12 +182,14 @@ export function NewManualOrder({ open, onOpenChange, onSaved }: { open: boolean;
   // se o usuário deixou a tela aberta por horas, não fica a hora velha.
   useEffect(() => {
     if (open) {
-      setForm(initialForm());
+      // Vindo de uma pendência/marca de importação sem venda registrada,
+      // o nº já entra preenchido para corrigir e integrar a venda.
+      setForm({ ...initialForm(), orderNumber: initialOrderNumber ?? "" });
       setPkgFields(initialPackages());
       setError("");
       setPrintError("");
     }
-  }, [open]);
+  }, [open, initialOrderNumber]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   // Arquivo da venda: os dados reconhecidos preenchem os campos

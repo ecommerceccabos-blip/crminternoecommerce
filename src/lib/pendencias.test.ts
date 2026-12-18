@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  parseReviewKey, rejectedExternalId, resolveSaleIdentity,
-  saleIdentityFromOrderKey, type ExistingSaleRef,
+  importFlagExternalId, parseReviewKey, rejectedExternalId, removeImportFlag,
+  resolveSaleIdentity, saleIdentityFromOrderKey, type ExistingSaleRef,
 } from "./pendencias";
 
 const ref = (order_key: string, channel: string, external_id: string): ExistingSaleRef =>
@@ -73,5 +73,34 @@ describe("chave da revisão de importação", () => {
     expect(parseReviewKey("revisao-importacao:FECHAMENTO EM ANDAMENTO 2025.xlsx:2026-12-14T19:02:11.000Z"))
       .toEqual({ file: "FECHAMENTO EM ANDAMENTO 2025.xlsx", at: "2026-12-14T19:02:11.000Z" });
     expect(parseReviewKey("outra-chave")).toBeNull();
+  });
+});
+
+
+describe("marca de importação sem venda: remover e cadastrar", () => {
+  it("remove só a marca escolhida e apaga o registro quando esvazia", () => {
+    const store = new Map<string, string>();
+    // @ts-expect-error stub mínimo de localStorage para o teste
+    globalThis.localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() { return store.size; },
+    };
+    const key = "revisao-importacao:FECHAMENTO 2025.xlsx:2026-12-14T19:02:00.000Z";
+    store.set(key, JSON.stringify({
+      status: "pendente",
+      flagged: ["rejeitada:2507036", "rejeitada:251008"],
+      flaggedDetails: { "rejeitada:2507036": { external_id: "2507036" } },
+    }));
+    const flag = { file: "FECHAMENTO 2025.xlsx", at: "2026-12-14T19:02:00.000Z", note: "", status: "pendente", order_key: "rejeitada:2507036" };
+    expect(importFlagExternalId(flag)).toBe("2507036");
+    removeImportFlag(flag);
+    const left = JSON.parse(store.get(key)!);
+    expect(left.flagged).toEqual(["rejeitada:251008"]);
+    expect(left.flaggedDetails["rejeitada:2507036"]).toBeUndefined();
+    removeImportFlag({ ...flag, order_key: "rejeitada:251008" });
+    expect(store.has(key)).toBe(false);
   });
 });

@@ -7,9 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { channelLabel, fmtBRL, fmtDate, type Order } from "@/lib/finance";
 import {
-  loadImportFlags, loadPendencias, persistPendencias, rejectedExternalId,
-  resolveSaleIdentity, type ExistingSaleRef, type ImportFlag, type Pendencia,
-  type SaleResolution,
+  importFlagExternalId, loadImportFlags, loadPendencias, persistPendencias,
+  rejectedExternalId, removeImportFlag, resolveSaleIdentity,
+  type ExistingSaleRef, type ImportFlag, type Pendencia, type SaleResolution,
 } from "@/lib/pendencias";
 
 export const Route = createFileRoute("/_authenticated/pendencias")({
@@ -60,15 +60,25 @@ function SaleAction({ resolution, checking, reason }: {
   }
   if (resolution.kind === "rejected-no-sale") {
     return (
-      <span className="text-xs font-medium text-destructive">
-        Sem venda registrada — linha rejeitada na importação, não há venda para abrir.
-        {reason ? <span className="block font-normal text-muted-foreground">Motivo: {reason}</span> : null}
+      <span className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-destructive">
+          Sem venda registrada — linha rejeitada/ignorada na importação.
+          {reason ? <span className="block font-normal text-muted-foreground">Motivo: {reason}</span> : null}
+        </span>
+        <Button asChild size="sm">
+          <Link to="/pedidos" search={{ cadastrar: resolution.external_id }}>Cadastrar/corrigir venda</Link>
+        </Button>
       </span>
     );
   }
   return (
-    <span className="text-xs font-medium text-destructive">
-      Venda {resolution.external_id} não encontrada no banco — pode ter sido removida numa limpeza.
+    <span className="flex flex-wrap items-center gap-2">
+      <span className="text-xs font-medium text-destructive">
+        Venda {resolution.external_id} não encontrada no banco — pode ter sido removida numa limpeza.
+      </span>
+      <Button asChild size="sm">
+        <Link to="/pedidos" search={{ cadastrar: resolution.external_id }}>Cadastrar/corrigir venda</Link>
+      </Button>
     </span>
   );
 }
@@ -83,7 +93,7 @@ function SaleAction({ resolution, checking, reason }: {
  */
 function Pendencias() {
   const [items, setItems] = useState<Pendencia[]>(() => Object.values(loadPendencias()));
-  const [importFlags] = useState(() => loadImportFlags());
+  const [importFlags, setImportFlags] = useState(() => loadImportFlags());
   const [filter, setFilter] = useState<"pendentes" | "resolvidas" | "todas">("pendentes");
   const [search, setSearch] = useState("");
 
@@ -95,6 +105,12 @@ function Pendencias() {
     map[key] = { ...map[key], ...patch, updatedAt: new Date().toISOString() };
     persistPendencias(map);
     refresh();
+  };
+
+  const removeFlag = (f: ImportFlag) => {
+    removeImportFlag(f);
+    setImportFlags(loadImportFlags());
+    toast.success("Marcação removida");
   };
 
   const remove = (key: string) => {
@@ -211,7 +227,8 @@ function Pendencias() {
           <h2 className="font-medium">Marcadas na importação ({importFlags.length})</h2>
           <p className="text-xs text-muted-foreground">
             Linhas marcadas “Revisar depois” no relatório de importação. Se a venda está registrada,
-            “Abrir venda” abre direto para consertar; linha rejeitada sem venda diz isso no item.
+            “Abrir venda” abre direto para consertar; se não está, “Cadastrar/corrigir venda” abre o
+            Novo Pedido já com o número para integrar, e “Remover marcação” tira a marca da lista.
           </p>
           <div className="space-y-2">
             {importFlags.slice(0, 50).map((f, i) => {
@@ -241,8 +258,9 @@ function Pendencias() {
                     <SaleAction
                       resolution={resolutionFor(f.order_key, d?.channel)}
                       checking={checking}
-                      reason={d?.reason || "motivo não salvo nesta marcação antiga — abra o relatório na tela Importar ou importe a planilha de novo para ver o motivo."}
+                      reason={d?.reason || "motivo não salvo nesta marcação antiga — se a venda real já entrou com outro número, remova a marcação; se falta integrar, cadastre pelo botão."}
                     />
+                    <Button variant="ghost" size="sm" onClick={() => removeFlag(f)}>Remover marcação</Button>
                   </div>
                 </div>
               );

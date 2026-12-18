@@ -16,8 +16,12 @@ export const Route = createFileRoute("/_authenticated/pedidos")({
   // Deep-link da venda: /pedidos?venda=<canal|identidade> abre o Drawer
   // direto naquela venda (é o clique da aba Pendências). Fechar o Drawer
   // limpa o parâmetro.
-  validateSearch: (search: Record<string, unknown>): { venda?: string | undefined; semCusto?: boolean | undefined; sku?: string | undefined; busca?: string | undefined } => ({
+  validateSearch: (search: Record<string, unknown>): { venda?: string | undefined; semCusto?: boolean | undefined; sku?: string | undefined; busca?: string | undefined; cadastrar?: string | undefined } => ({
     venda: typeof search['venda'] === "string" && search['venda'] ? search['venda'] : undefined,
+    // Deep-link da aba Pendências: /pedidos?cadastrar=<nº da venda> abre
+    // o Novo Pedido já com o número, para corrigir e integrar a venda
+    // que foi rejeitada/ignorada na importação e não está registrada.
+    cadastrar: typeof search['cadastrar'] === "string" && search['cadastrar'] ? search['cadastrar'] : undefined,
     // Deep-link do aviso "SKUs sem Custo G3": /pedidos?semCusto=1 (e
     // &sku=<SKU> quando clica num SKU específico da lista).
     semCusto: search['semCusto'] === true || search['semCusto'] === "1" || search['semCusto'] === 1 ? true : undefined,
@@ -28,7 +32,7 @@ export const Route = createFileRoute("/_authenticated/pedidos")({
 });
 
 function Pedidos() {
-  const { venda, semCusto, sku, busca } = Route.useSearch();
+  const { venda, semCusto, sku, busca, cadastrar } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const [fromD, setFromD] = useState("");
   const [toD, setToD] = useState("");
@@ -42,6 +46,7 @@ function Pedidos() {
   const [skuFilter, setSkuFilter] = useState(sku ?? "");
   const [open, setOpen] = useState<ConsolidatedSale | null>(null);
   const [newOrderOpen, setNewOrderOpen] = useState(false);
+  useEffect(() => { if (cadastrar) setNewOrderOpen(true); }, [cadastrar]);
   useEffect(() => { if (semCusto) setMissingG3(true); }, [semCusto]);
   useEffect(() => { if (sku) setSkuFilter(sku); }, [sku]);
   useEffect(() => { if (busca) setQ(busca); }, [busca]);
@@ -210,7 +215,7 @@ function Pedidos() {
         </table>
       </div>
       <OrderDrawer order={open?.representative ?? null} packages={open?.packages} costs={costs} onClose={closeSale} onSaved={() => setQ("")} />
-      {newOrderOpen && <NewManualOrder open onOpenChange={setNewOrderOpen} onSaved={() => setQ("")} />}
+      {newOrderOpen && <NewManualOrder open initialOrderNumber={cadastrar} onOpenChange={(o) => { setNewOrderOpen(o); if (!o && cadastrar) void navigate({ search: (prev) => ({ ...prev, cadastrar: undefined }), replace: true }); }} onSaved={() => setQ("")} />}
     </div>
   );
 }

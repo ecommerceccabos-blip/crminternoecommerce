@@ -164,6 +164,35 @@ function sanitizeFlagDetail(v: unknown): ImportFlagDetail | undefined {
   };
 }
 
+/** Nº da venda de uma marca de importação (detalhe, rejeitada ou order_key). */
+export function importFlagExternalId(f: ImportFlag): string {
+  return f.detail?.external_id || rejectedExternalId(f.order_key) ||
+    f.order_key.split("|")[1]?.replace(/#\d+$/, "") || "";
+}
+
+/**
+ * Remove UMA marca "Revisar depois" do registro da importação
+ * (localStorage), sem tocar nas outras marcas do mesmo arquivo.
+ * Registro que fica sem marca nenhuma é apagado. É a saída para
+ * marca antiga que não tem venda para abrir (ex.: ID truncado de
+ * leitura antiga, cuja venda real já entrou com o ID inteiro).
+ */
+export function removeImportFlag(flag: ImportFlag): void {
+  try {
+    const key = `${REVIEW_PREFIX}${flag.file}:${flag.at}`;
+    const raw = localStorage.getItem(key);
+    if (!raw) return;
+    const p = JSON.parse(raw) as { flagged?: string[]; flaggedDetails?: Record<string, unknown> };
+    const flagged = (Array.isArray(p.flagged) ? p.flagged : []).filter((k) => k !== flag.order_key);
+    if (flagged.length === 0) { localStorage.removeItem(key); return; }
+    const flaggedDetails = { ...(p.flaggedDetails ?? {}) };
+    delete flaggedDetails[flag.order_key];
+    localStorage.setItem(key, JSON.stringify({ ...p, flagged, flaggedDetails }));
+  } catch {
+    /* armazenamento indisponível: a marca só não sai */
+  }
+}
+
 export function loadImportFlags(): ImportFlag[] {
   const out: ImportFlag[] = [];
   try {
