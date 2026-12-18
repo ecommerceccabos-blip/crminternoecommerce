@@ -104,3 +104,25 @@ describe("marca de importação sem venda: remover e cadastrar", () => {
     expect(store.has(key)).toBe(false);
   });
 });
+
+describe("bruta: deu ruim vai sozinho para Pendências, sem duplicar", () => {
+  it("marca rejeitada, cancelada, problema e ignorada real; benigna não", async () => {
+    const { autoFlagDetails, mergeAutoPendencias } = await import("./pendencias");
+    const base = { channel: "mercadolivre", sku: "104004", title: "", buyer_name: "", sale_date: null, gross: 10, status: "" };
+    const details = [
+      { ...base, order_key: "rejeitada:1", external_id: "1", category: "rejeitada", reason: "data inválida" },
+      { ...base, order_key: "mercadolivre|2|104004|vol1", external_id: "2", category: "cancelamento", reason: "⚠ Cancelada na planilha" },
+      { ...base, order_key: "mercadolivre|3|104004|vol1", external_id: "3", category: "problema", reason: "Sem Custo G3; Sem NF-e" },
+      { ...base, order_key: "mercadolivre|4|104004|vol1", external_id: "4", category: "ignorada", reason: "Sem campo vazio a completar: já cadastrada" },
+      { ...base, order_key: "mercadolivre|5|104004|vol1", external_id: "5", category: "ignorada", reason: "2025 blindado" },
+      { ...base, order_key: "mercadolivre|3|104004|vol1", external_id: "3", category: "problema", reason: "dup" },
+      { ...base, order_key: "mercadolivre|6|104004|vol1", external_id: "6", category: "atualizada", reason: "completou" },
+    ];
+    expect(autoFlagDetails(details).map((d) => d.external_id)).toEqual(["1", "2", "3"]);
+    const entry = { order_key: "mercadolivre|3|104004|vol1", external_id: "3", channel: "mercadolivre", sku: "104004", title: "", sale_date: null, gross: 10, status: "problema", packages: 1, note: "Sem Custo G3" };
+    const once = mergeAutoPendencias({}, [entry], "2026-12-18T16:00:00.000Z");
+    const twice = mergeAutoPendencias(once, [{ ...entry, note: "Sem NF-e" }], "2026-12-18T17:00:00.000Z");
+    expect(Object.keys(twice)).toHaveLength(1);
+    expect(twice[entry.order_key]).toMatchObject({ note: "Sem NF-e", createdAt: "2026-12-18T16:00:00.000Z" });
+  });
+});

@@ -8,11 +8,13 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { cleanCancelledRow, dedupeOrderWrites, fmtBRL, fmtDate, groupOrderWritesByShape, orderKeyWithVolume, sanitizeOrderWrite } from "@/lib/finance";
+import { cleanCancelledRow, dedupeOrderWrites, fmtBRL, fmtDate, groupOrderWritesByShape, orderKeyWithVolume, saleIdentityKey, sanitizeOrderWrite, type Order } from "@/lib/finance";
 import { parseMercadoLivreWithRejections, parseShopeeWithRejections, planSync, type PlaceholderRow, type RejectedPlatformRow, type SyncDetail } from "@/lib/parsers";
 import { volumeOfOrderKey } from "@/lib/finance";
 import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type InternalRow, type RejectedInternalRow } from "@/lib/internal-sheet";
-import { loadPendencias, persistPendencias, type ImportFlagDetail } from "@/lib/pendencias";
+import { autoFlagDetails, loadPendencias, mergeAutoPendencias, persistPendencias, type ImportFlagDetail } from "@/lib/pendencias";
+import { saleProblems } from "@/lib/order-filter";
+import { buildCostMap } from "@/lib/sku-costs";
 import { errorMessage } from "@/lib/error-message";
 import { existingLockedReason, existingLockedYearOf, lockedDateReason, lockedYearOf, lockedYearReason, saleYear } from "@/lib/locked-years";
 import { cleanYearBlockReason, cleanYearConfirmed, cleanYearOptions, yearRangeUtc } from "@/lib/clean-year";
@@ -39,7 +41,7 @@ type ReviewDetail = {
 type Result = {
   file: string; at: string; kind: "platform" | "internal";
   total: number; dedupedTotal: number; duplicates: number; rejected: number;
-  created: number; cancelled: number; updated: number; skipped: number;
+  created: number; cancelled: number; updated: number; skipped: number; problems?: number;
   details: ReviewDetail[];
 };
 
@@ -121,17 +123,26 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const [visible, setVisible] = useState(PAGE);
   const [review, setReview] = useState<ReviewRecord>(() => loadReview(result.file, result.at));
-  // Canceladas na planilha que estavam como venda no sistema: apontadas
-  // automaticamente nas Pendências (marcadas na revisão) para ele ir
-  // uma a uma conferindo a NF-e da venda e lançando a nota de devolução.
+  // Deu ruim, vai sozinho para a aba Pendências (esquema da bruta,
+  // 2026-12-18): rejeitada, cancelada na planilha que estava como
+  // venda, ignorada por motivo real e venda que continua com
+  // problema depois da planilha — uma a uma, com motivo e Abrir
+  // venda, sem duplicar marcação a cada subida.
   useEffect(() => {
-    const cancels = result.details.filter((d) => d.category === "cancelamento" || d.category === "cancelada");
-    if (!cancels.length) return;
+    const bad = autoFlagDetails(result.details.map((d) => ({ ...flagDetailOf(d), order_key: d.order_key })));
+    if (!bad.length) return;
+    const byKey = new Map(result.details.map((d) => [d.order_key, d]));
+    persistPendencias(mergeAutoPendencias(loadPendencias(), bad.map((d) => ({
+      order_key: d.order_key, external_id: d.external_id, channel: d.channel, sku: d.sku,
+      title: d.title, sale_date: d.sale_date, gross: d.gross,
+      status: d.category === "rejeitada" ? "Rejeitada" : d.status || d.category,
+      packages: 1, note: d.reason,
+    }))));
     setReview((prev) => {
-      const missing = cancels.filter((d) => !prev.flagged.includes(d.order_key));
+      const missing = bad.filter((d) => !prev.flagged.includes(d.order_key));
       if (!missing.length) return prev;
       const flaggedDetails = { ...prev.flaggedDetails };
-      for (const d of missing) flaggedDetails[d.order_key] = flagDetailOf(d);
+      for (const d of missing) flaggedDetails[d.order_key] = flagDetailOf(byKey.get(d.order_key)!);
       const rec = { ...prev, flagged: [...prev.flagged, ...missing.map((d) => d.order_key)], flaggedDetails, updatedAt: new Date().toISOString() };
       persistReview(result.file, result.at, rec);
       return rec;
@@ -313,6 +324,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
         <span>Ignoradas: <Count label="Ignoradas" count={result.skipped} cat="ignorada" /></span>
         {result.duplicates > 0 && <span>Repetidas: <Count label="Repetidas" count={result.duplicates} cat="duplicada" /></span>}
         {result.rejected > 0 && <span>Rejeitadas: <Count label="Rejeitadas" count={result.rejected} cat="rejeitada" tone="text-destructive" /></span>}
+        {(result.problems ?? 0) > 0 && <span>Com problema → Pendências: <Count label="Com problema" count={result.problems!} cat="problema" tone="text-destructive" /></span>}
         <span className="text-xs text-muted-foreground">
           Novas + cancelamentos + atualizadas + ignoradas = {result.dedupedTotal} linhas dedupadas
           {result.duplicates > 0 ? ` + ${result.duplicates} repetida(s)` : ""}
@@ -381,7 +393,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
                       <td className="max-w-32 truncate p-2" title={d.status}>{d.status || "—"}</td>
                       <td className="p-2 text-xs">{d.reason}</td>
                       <td className="whitespace-nowrap p-2">
-                        {(d.category === "cancelamento" || d.category === "cancelada") && d.order_key.includes("|") && (
+                        {(d.category === "cancelamento" || d.category === "cancelada" || d.category === "problema") && d.order_key.includes("|") && (
                           <Button variant="outline" size="sm" asChild title="Abrir a venda para conferir a NF-e e lançar a nota de devolução">
                             <a href={`/pedidos?venda=${encodeURIComponent(d.order_key)}`}>Abrir venda</a>
                           </Button>
@@ -691,13 +703,48 @@ function Importar() {
         }
       }
       await recomputeRepeatCustomersOpenYears();
+      // Depois da bruta, venda que continua com problema (sem custo/
+      // SKU/LANCE/NF-e/Pedido G3, negativa) vai apontada para as
+      // Pendências, uma a uma — estado final relido do banco, mãe
+      // concentrando as filhas como pacotes da mesma venda.
+      const finalRows: Order[] = [];
+      for (let i = 0; i < saleIds.length; i += 200) {
+        const { data, error } = await supabase.from("orders").select("*").in("external_id", saleIds.slice(i, i + 200));
+        if (error) throw error;
+        finalRows.push(...(data as Order[]));
+      }
+      const { data: costRows, error: costError } = await supabase.from("sku_costs").select("sku,description,unit_cost");
+      if (costError) throw costError;
+      const costs = buildCostMap(costRows ?? []);
+      const bySale = new Map<string, Order[]>();
+      for (const o of finalRows) {
+        const key = saleIdentityKey(o);
+        bySale.set(key, [...(bySale.get(key) ?? []), o]);
+      }
+      const problemDetails: ReviewDetail[] = [];
+      for (const packages of bySale.values()) {
+        const problems = saleProblems(packages, costs);
+        if (!problems.length) continue;
+        const first = packages[0]!;
+        problemDetails.push({
+          order_key: first.order_key, channel: first.channel, external_id: first.external_id,
+          sku: first.sku ?? "", title: "", buyer_name: "", sale_date: first.sale_date ?? null,
+          gross: packages.reduce((sum, x) => sum + (Number(x.gross) || 0), 0),
+          status: first.status ?? "", category: "problema", idx: 0,
+          invoice_number: packages.find((x) => x.invoice_number)?.invoice_number ?? "",
+          reason: `Continua com problema depois da planilha: ${problems.join("; ")} — foi para a aba Pendências para mexer uma a uma.`,
+        } as ReviewDetail);
+      }
       const rejectedDetails = rejected.map(toRejectedDetail);
+      const baseDetails = [...plan.details.map((d, i) => toReviewDetail(d, i)), ...rejectedDetails.map((d, i) => ({ ...d, idx: plan.details.length + i }))];
       setResults((r) => [{
         file: file.name, at: new Date().toISOString(), kind: "platform", total: rows.length + rejected.length,
         dedupedTotal: plan.dedupedTotal, duplicates: plan.duplicates, rejected: rejected.length,
         created: plan.created, cancelled: plan.cancelled, updated: plan.updated, skipped: plan.skipped,
-        details: [...plan.details.map((d, i) => toReviewDetail(d, i)), ...rejectedDetails.map((d, i) => ({ ...d, idx: plan.details.length + i }))],
+        problems: problemDetails.length,
+        details: [...baseDetails, ...problemDetails.map((d, i) => ({ ...d, idx: baseDetails.length + i }))],
       }, ...r]);
+      if (problemDetails.length) toast.warning(`${problemDetails.length} venda(s) continuam com problema depois da planilha — apontadas na aba Pendências, uma a uma.`);
       toast.success(`${file.name}: ${plan.created} novas, ${plan.cancelled} cancelamentos${rejected.length ? `, ${rejected.length} rejeitada(s)` : ""}`);
       if (plan.redundantExisting.length) toast.warning(`${plan.redundantExisting.length} linha(s) redundante(s) de venda mãe/filhas já subidas identificada(s) (${plan.redundantExisting.map((r) => r.external_id).join(", ")}) — nada foi apagado; limpeza só com backup e confirmação.`);
       qc.invalidateQueries({ queryKey: ["orders"] });

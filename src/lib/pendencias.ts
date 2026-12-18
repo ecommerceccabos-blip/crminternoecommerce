@@ -221,3 +221,56 @@ export function loadImportFlags(): ImportFlag[] {
   }
   return out;
 }
+
+/** Detalhe mínimo para decidir se a linha da importação "deu ruim". */
+export type AutoFlagDetail = ImportFlagDetail & { order_key: string };
+
+const BENIGN_IGNORED = /blindad|já cancelada|já importada|sem campo vazio|já cadastrada/i;
+
+/**
+ * Esquema da bruta (2026-12-18): deu ruim, a venda vai sozinha para a
+ * aba Pendências para ele mexer uma por uma — rejeitada, cancelada na
+ * planilha que estava como venda, ignorada com venda por motivo real
+ * e venda que continua com problema depois da bruta (categoria
+ * "problema", montada na tela a partir do estado final). Ignorada
+ * benigna (blindada, já cancelada/importada/cadastrada) não marca.
+ * Dedupe por order_key: subir de novo não duplica a marcação.
+ */
+export function autoFlagDetails<T extends AutoFlagDetail>(details: T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const d of details) {
+    const bad =
+      d.category === "rejeitada" ||
+      d.category === "cancelamento" || d.category === "cancelada" ||
+      d.category === "problema" ||
+      (d.category === "ignorada" && !!d.external_id && !BENIGN_IGNORED.test(d.reason));
+    if (!bad || seen.has(d.order_key)) continue;
+    seen.add(d.order_key);
+    out.push(d);
+  }
+  return out;
+}
+
+/**
+ * Junta marcações automáticas nas Pendências sem duplicar: mesma
+ * order_key reaproveita a pendência existente (mantém createdAt e o
+ * resolvido que ele já marcou), só atualiza motivo/dados.
+ */
+export function mergeAutoPendencias(
+  map: PendenciasMap,
+  entries: (Omit<Pendencia, "createdAt" | "updatedAt" | "resolved" | "buyer_name"> & { buyer_name?: string })[],
+  now = new Date().toISOString(),
+): PendenciasMap {
+  const next = { ...map };
+  for (const e of entries) {
+    const prev = next[e.order_key];
+    next[e.order_key] = {
+      ...e, buyer_name: "",
+      resolved: prev?.resolved ?? false,
+      createdAt: prev?.createdAt ?? now,
+      updatedAt: now,
+    };
+  }
+  return next;
+}
