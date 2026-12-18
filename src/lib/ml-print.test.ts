@@ -303,6 +303,30 @@ describe("parseMlPrintText — tela Mercado Livre", () => {
     expect(f.gross! - f.platformFees! + f.bonuses! - f.shippingFees! - f.coupon!).toBeCloseTo(250, 2);
   });
 
+  it("sem bonificação no documento: tarifa é a líquida e bônus não é inventado", () => {
+    // Print dele 2026-12-18: bruto 1.289,40, tarifa 174,08
+    // (13,50%), frete 70,95, total 1.044,37 — sem linha de
+    // bonificação. O app gravava taxas 322,35 (preço unitário
+    // repetido depois do "Anúncio Premium (13,50%) | 4
+    // unidades") e bônus inventado de 148,27 (322,35 - 174,08).
+    const f = parseMlPrintText([
+      "Total a receber",
+      "R$ 1.044,37 81%",
+      "Anúncio Premium e Envios no Mercado Livre",
+      "Recebimento por produto R$ 1.289,40",
+      "Cabo Manga 2x20awg Blindado | Rede Dados",
+      "Informática - 50m | 4 unidades",
+      "Tarifa de venda - R$ 174,08",
+      "Anúncio Premium (13,50%) | 4 unidades",
+      "Cabo Manga 2x20awg Blindado | Rede Dados Informática - 50m R$ 322,35 4 unidades",
+      "Custo de envio - R$ 70,95",
+      "Envios no Mercado Livre por sua conta",
+    ].join("\n"));
+    expect(f).toMatchObject({ gross: 1289.4, platformFees: 174.08, shippingFees: 70.95 });
+    expect(f.bonuses).toBeUndefined();
+    expect(f.gross! - f.platformFees! - f.shippingFees!).toBeCloseTo(1044.37, 2);
+  });
+
   it("PDF real completo 2000019923655818 (texto pdf.js juntado): bônus entra", () => {
     const f = parseMlPrintText([
       "17/12/2026, 16:39 (3) Status da venda",

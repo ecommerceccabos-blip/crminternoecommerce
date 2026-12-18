@@ -223,6 +223,25 @@ function moneyAfterPattern(text: string, label: RegExp): number | undefined {
   return undefined;
 }
 
+/** Tarifa cheia do anúncio: só o dinheiro colado no rótulo
+ *  ("Anúncio Premium (13,50%) - R$ 42,32"). Sem bonificação, o
+ *  detalhe traz só "Anúncio Premium (13,50%) | 4 unidades" sem
+ *  valor — o próximo R$ do texto juntado é o preço unitário
+ *  repetido do produto (R$ 322,35) e NÃO é tarifa; pegar ele
+ *  inventava bônus de 322,35 - 174,08 = 148,27. */
+function premiumFeeAttached(text: string): number | undefined {
+  const re = /(?:an[úu]ncio\s+)?(?:premium|cl[áa]ssico)(?!\s+e\s+envios)/gi;
+  for (const m of text.matchAll(re)) {
+    const rest = text.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 80);
+    const money = rest.match(/^\s*(?:\(\s*\d{1,2}[.,]\d{2}\s*%\s*\))?\s*(?:\|\s*\d+\s*unidades?\s*)?[:\-–—]?\s*-?\s*R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)(?:,(\d{2})|\.(\d{2}))/i);
+    if (money) {
+      const n = Number(`${money[1]!.replace(/\./g, "")}.${money[2] ?? money[3]}`);
+      if (Number.isFinite(n) && n > 0) return n;
+    }
+  }
+  return undefined;
+}
+
 const UFS = new Set("AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(" "));
 
 /** Parece print do Mercado Livre? (para o Ctrl+V decidir o leitor) */
@@ -503,13 +522,27 @@ export function parseMlPrintText(raw: string): MlPrintFields {
     lines.filter((l) => !/bonifica[çc][ãa]o|an[úu]ncio\s+(?:premium|cl[áa]ssico)/i.test(l)),
     /tarifa\s+de\s+venda|tarifa\s+do\s+mercado\s*livre/i,
   );
-  let premiumFee = moneyAfterPattern(flat, /an[úu]ncio\s+(?:premium|cl[áa]ssico)(?!\s+e\s+envios)/i)
-    ?? moneyAfterPattern(flat, /\b(?:premium|cl[áa]ssico)\s*\(\s*\d{1,2}[.,]\d{2}\s*%\s*\)/i);
+  let premiumFee = premiumFeeAttached(flat);
   let tariffBonus = moneyAfterPattern(flat, /bonifica[çc][ãa]o(?:\s+na\s+tarifa\s+de\s+venda)?/i)
     // Detalhe expandido do ML explica a bonificação em frase:
     // "Aplicamos uma redução de R$ 19,68 na sua tarifa de venda
     // porque você participou de uma campanha comercial."
     ?? moneyAfterPattern(flat, /redu[çc][ãa]o\s+de/i);
+  // Conferência pelo percentual do anúncio: tarifa cheia tem
+  // que bater com % × recebimento (13,50% × 313,49 = 42,32;
+  // 13,50% × 1.289,40 = 174,08, que já é a líquida). Candidata
+  // longe disso é outro valor do documento (preço unitário) —
+  // descarta para a reserva não inventar bônus da diferença.
+  const tariffPercent = flat.match(/(?:premium|cl[áa]ssico)\s*\(\s*(\d{1,2})[.,](\d{2})\s*%/i);
+  const tariffBase = recebimentoProduto ?? out.gross;
+  const expectedFullFee = tariffPercent && tariffBase
+    ? (Number(`${tariffPercent[1]}.${tariffPercent[2]}`) / 100) * tariffBase
+    : undefined;
+  const fullFeePlausible = (v: number) => expectedFullFee == null
+    || Math.abs(v - expectedFullFee) <= Math.max(0.05, expectedFullFee * 0.001);
+  if (tariffBonus == null && premiumFee != null && !fullFeePlausible(premiumFee)) {
+    premiumFee = undefined;
+  }
   // Rótulo da bonificação ilegível no PDF (espaçado/ligadura),
   // mas tarifa cheia e líquida legíveis: a diferença é a
   // bonificação (42,32 - 22,64 = 19,68), nunca bônus inventado
@@ -533,7 +566,9 @@ export function parseMlPrintText(raw: string): MlPrintFields {
         .map((m) => Number(`${m[1]!.replace(/\./g, "")}.${m[2] ?? m[3]}`))
         .filter((v, i, all) => v > 0 && v !== all[i - 1]);
       outer: for (const full of values) {
-        if (full <= tariffNet) continue;
+        // Sem bonificação, o bloco pode trazer o preço unitário
+        // repetido: só aceita cheia que bate com o % do anúncio.
+        if (full <= tariffNet || !fullFeePlausible(full)) continue;
         for (const bonus of values) {
           if (bonus > 0 && Math.abs(full - bonus - tariffNet) < 0.005) {
             premiumFee ??= full;
