@@ -32,6 +32,7 @@ export type Pendencia = {
 export type PendenciasMap = Record<string, Pendencia>;
 
 export function loadPendencias(): PendenciasMap {
+  pruneCancelledMarks();
   try {
     const raw = localStorage.getItem(PENDENCIAS_KEY);
     if (!raw) return {};
@@ -195,6 +196,7 @@ export function removeImportFlag(flag: ImportFlag): void {
 }
 
 export function loadImportFlags(): ImportFlag[] {
+  pruneCancelledMarks();
   const out: ImportFlag[] = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {
@@ -229,11 +231,15 @@ const BENIGN_IGNORED = /blindad|já cancelada|já importada|sem campo vazio|já 
 
 /**
  * Esquema da bruta (2026-12-18): deu ruim, a venda vai sozinha para a
- * aba Pendências para ele mexer uma por uma — rejeitada, cancelada na
- * planilha que estava como venda, ignorada com venda por motivo real
- * e venda que continua com problema depois da bruta (categoria
- * "problema", montada na tela a partir do estado final). Ignorada
- * benigna (blindada, já cancelada/importada/cadastrada) não marca.
+ * aba Pendências para ele mexer uma por uma — rejeitada, ignorada com
+ * venda por motivo real e venda que continua com problema depois da
+ * bruta (categoria "problema", montada na tela a partir do estado
+ * final). Ignorada benigna (blindada, já cancelada/importada/
+ * cadastrada) não marca. Cancelada NÃO marca (2026-12-18, "pode
+ * concluir que eu não vou fazer isso"): cancelamento da planilha
+ * cancela limpo e pronto, sem Revisão/Pendências para conferir nota
+ * uma por uma — a lista Cancelamentos do relatório continua
+ * mostrando o que foi cancelado naquela subida.
  * Dedupe por order_key: subir de novo não duplica a marcação.
  */
 export function autoFlagDetails<T extends AutoFlagDetail>(details: T[]): T[] {
@@ -242,7 +248,6 @@ export function autoFlagDetails<T extends AutoFlagDetail>(details: T[]): T[] {
   for (const d of details) {
     const bad =
       d.category === "rejeitada" ||
-      d.category === "cancelamento" || d.category === "cancelada" ||
       d.category === "problema" ||
       (d.category === "ignorada" && !!d.external_id && !BENIGN_IGNORED.test(d.reason));
     if (!bad || seen.has(d.order_key)) continue;
@@ -250,6 +255,57 @@ export function autoFlagDetails<T extends AutoFlagDetail>(details: T[]): T[] {
     out.push(d);
   }
   return out;
+}
+
+/** Motivo automático antigo de cancelada marcada para revisão. */
+const CANCELLED_MARK_NOTE =
+  /^(⚠\s*)?Cancelada na planilha, estava como venda no sistema\b|^Cancelada limpa\b|^Cancelamento sem linha integrada\b|^(Pré-cadastro manual atualizado — status|Status) ".+" → "Cancelado"/;
+
+/**
+ * Conclui sozinha as marcas antigas de cancelada (ex.: as 41 da bruta
+ * ML de 2026-12-18) ao abrir Pendências/Importar: tira a marca de
+ * Revisão (revisao-importacao:*) e a pendência automática de
+ * cancelamento, sem tocar em marcação de outro motivo (problema,
+ * rejeitada, ignorada real ou manual). Idempotente.
+ */
+export function pruneCancelledMarks(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k) keys.push(k);
+    }
+    for (const k of keys) {
+      if (!parseReviewKey(k)) continue;
+      const raw = localStorage.getItem(k);
+      if (!raw) continue;
+      const p = JSON.parse(raw) as { flagged?: string[]; flaggedDetails?: Record<string, { category?: string; reason?: string }> };
+      const flagged = Array.isArray(p.flagged) ? p.flagged : [];
+      const isCancelled = (orderKey: string) => {
+        const d = p.flaggedDetails?.[orderKey];
+        return d?.category === "cancelamento" || d?.category === "cancelada" ||
+          CANCELLED_MARK_NOTE.test(String(d?.reason ?? ""));
+      };
+      const kept = flagged.filter((orderKey) => !isCancelled(orderKey));
+      if (kept.length === flagged.length) continue;
+      if (kept.length === 0) { localStorage.removeItem(k); continue; }
+      const flaggedDetails = { ...(p.flaggedDetails ?? {}) };
+      for (const orderKey of flagged) if (!kept.includes(orderKey)) delete flaggedDetails[orderKey];
+      localStorage.setItem(k, JSON.stringify({ ...p, flagged: kept, flaggedDetails }));
+    }
+    const rawMap = localStorage.getItem(PENDENCIAS_KEY);
+    if (rawMap) {
+      const map = JSON.parse(rawMap) as PendenciasMap;
+      const kept = Object.fromEntries(
+        Object.entries(map).filter(([, v]) => !CANCELLED_MARK_NOTE.test(String(v?.note ?? ""))),
+      );
+      if (Object.keys(kept).length !== Object.keys(map).length) {
+        localStorage.setItem(PENDENCIAS_KEY, JSON.stringify(kept));
+      }
+    }
+  } catch {
+    /* armazenamento indisponível/corrompido: a marca só não sai */
+  }
 }
 
 /**

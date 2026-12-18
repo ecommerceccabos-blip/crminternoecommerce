@@ -543,7 +543,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         if (!cand.is_cancelled) cancelled++;
         seen.add(cand.order_key);
       }
-      details.push({ ...base(r, e?.order_key ?? cands[0]?.order_key ?? ""), invoice_number: cands.find((x) => x.invoice_number)?.invoice_number ?? r.invoice_number ?? "", gross: totalGross, category: "cancelada", reason: `⚠ Cancelada na planilha, estava como venda no sistema — abra a venda, confira a NF-e da venda e lance a nota de devolução (campo NF-e devolução/Observação). Cancelamento aplicado (exceção ao preservar): cancelada limpa em ${cands.length} pacote(s), estorno ${fmtBRL(totalGross)}, resto zerado — resultado R$ 0.`, row: r });
+      details.push({ ...base(r, e?.order_key ?? cands[0]?.order_key ?? ""), invoice_number: cands.find((x) => x.invoice_number)?.invoice_number ?? r.invoice_number ?? "", gross: totalGross, category: "cancelada", reason: `Cancelada na planilha, estava como venda no sistema. Cancelamento aplicado (exceção ao preservar): cancelada limpa em ${cands.length} pacote(s), estorno ${fmtBRL(totalGross)}, resto zerado — resultado R$ 0.`, row: r });
       continue;
     }
     if (preserve && identity.existing.length && e) {

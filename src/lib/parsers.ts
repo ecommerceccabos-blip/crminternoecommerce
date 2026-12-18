@@ -986,7 +986,7 @@ export function planSync(
           usedPlaceholders.add(x.order_key);
         }
         plan.cancelled++;
-        plan.details.push({ ...base, order_key: target?.order_key ?? rowsToCancel[0]!.order_key, invoice_number: rowsToCancel.find((x) => x.invoice_number)?.invoice_number ?? base.invoice_number, gross: totalGross, category: "cancelamento", reason: `⚠ Cancelada na planilha, estava como venda no sistema — abra a venda, confira a NF-e da venda e lance a nota de devolução (campo NF-e devolução/Observação). Cancelamento aplicado (exceção ao preservar): cancelada limpa em ${rowsToCancel.length} pacote(s), estorno ${fmtBRL(totalGross)}, resto zerado — resultado R$ 0.` });
+        plan.details.push({ ...base, order_key: target?.order_key ?? rowsToCancel[0]!.order_key, invoice_number: rowsToCancel.find((x) => x.invoice_number)?.invoice_number ?? base.invoice_number, gross: totalGross, category: "cancelamento", reason: `Cancelada na planilha, estava como venda no sistema. Cancelamento aplicado (exceção ao preservar): cancelada limpa em ${rowsToCancel.length} pacote(s), estorno ${fmtBRL(totalGross)}, resto zerado — resultado R$ 0.` });
         continue;
       }
       if (target) {

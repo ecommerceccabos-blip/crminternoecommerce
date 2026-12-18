@@ -12,7 +12,7 @@ import { cleanCancelledRow, dedupeOrderWrites, fmtBRL, fmtDate, groupOrderWrites
 import { parseMercadoLivreWithRejections, parseShopeeWithRejections, planSync, type PlaceholderRow, type RejectedPlatformRow, type SyncDetail } from "@/lib/parsers";
 import { volumeOfOrderKey } from "@/lib/finance";
 import { parseInternalWithRejections, planInternal, type Existing, type InternalDetail, type InternalRow, type RejectedInternalRow } from "@/lib/internal-sheet";
-import { autoFlagDetails, loadPendencias, mergeAutoPendencias, persistPendencias, type ImportFlagDetail } from "@/lib/pendencias";
+import { autoFlagDetails, loadPendencias, mergeAutoPendencias, persistPendencias, pruneCancelledMarks, type ImportFlagDetail } from "@/lib/pendencias";
 import { saleProblems } from "@/lib/order-filter";
 import { buildCostMap } from "@/lib/sku-costs";
 import { errorMessage } from "@/lib/error-message";
@@ -122,12 +122,14 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
   const [search, setSearch] = useState("");
   const [onlyFlagged, setOnlyFlagged] = useState(false);
   const [visible, setVisible] = useState(PAGE);
-  const [review, setReview] = useState<ReviewRecord>(() => loadReview(result.file, result.at));
+  // Marcas antigas de cancelada se concluem sozinhas ao abrir
+  // (2026-12-18): cancelada não fica em Revisão/Pendências.
+  const [review, setReview] = useState<ReviewRecord>(() => { pruneCancelledMarks(); return loadReview(result.file, result.at); });
   // Deu ruim, vai sozinho para a aba Pendências (esquema da bruta,
-  // 2026-12-18): rejeitada, cancelada na planilha que estava como
-  // venda, ignorada por motivo real e venda que continua com
-  // problema depois da planilha — uma a uma, com motivo e Abrir
-  // venda, sem duplicar marcação a cada subida.
+  // 2026-12-18): rejeitada, ignorada por motivo real e venda que
+  // continua com problema depois da planilha — uma a uma, com
+  // motivo e Abrir venda, sem duplicar marcação a cada subida.
+  // Cancelada não marca: cancela limpo e pronto.
   useEffect(() => {
     const bad = autoFlagDetails(result.details.map((d) => ({ ...flagDetailOf(d), order_key: d.order_key })));
     if (!bad.length) return;
@@ -394,7 +396,7 @@ function ResultPanel({ result, onDetailSaved }: { result: Result; onDetailSaved:
                       <td className="p-2 text-xs">{d.reason}</td>
                       <td className="whitespace-nowrap p-2">
                         {(d.category === "cancelamento" || d.category === "cancelada" || d.category === "problema") && d.order_key.includes("|") && (
-                          <Button variant="outline" size="sm" asChild title="Abrir a venda para conferir a NF-e e lançar a nota de devolução">
+                          <Button variant="outline" size="sm" asChild title="Abrir a venda">
                             <a href={`/pedidos?venda=${encodeURIComponent(d.order_key)}`}>Abrir venda</a>
                           </Button>
                         )}

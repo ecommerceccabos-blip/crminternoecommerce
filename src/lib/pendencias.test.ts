@@ -106,23 +106,65 @@ describe("marca de importação sem venda: remover e cadastrar", () => {
 });
 
 describe("bruta: deu ruim vai sozinho para Pendências, sem duplicar", () => {
-  it("marca rejeitada, cancelada, problema e ignorada real; benigna não", async () => {
+  it("marca rejeitada, problema e ignorada real; cancelada e benigna não", async () => {
     const { autoFlagDetails, mergeAutoPendencias } = await import("./pendencias");
     const base = { channel: "mercadolivre", sku: "104004", title: "", buyer_name: "", sale_date: null, gross: 10, status: "" };
     const details = [
       { ...base, order_key: "rejeitada:1", external_id: "1", category: "rejeitada", reason: "data inválida" },
-      { ...base, order_key: "mercadolivre|2|104004|vol1", external_id: "2", category: "cancelamento", reason: "⚠ Cancelada na planilha" },
+      { ...base, order_key: "mercadolivre|2|104004|vol1", external_id: "2", category: "cancelamento", reason: "Cancelada na planilha, estava como venda no sistema" },
+      { ...base, order_key: "mercadolivre|7|104004|vol1", external_id: "7", category: "cancelada", reason: "Cancelada limpa" },
       { ...base, order_key: "mercadolivre|3|104004|vol1", external_id: "3", category: "problema", reason: "Sem Custo G3; Sem NF-e" },
       { ...base, order_key: "mercadolivre|4|104004|vol1", external_id: "4", category: "ignorada", reason: "Sem campo vazio a completar: já cadastrada" },
       { ...base, order_key: "mercadolivre|5|104004|vol1", external_id: "5", category: "ignorada", reason: "2025 blindado" },
       { ...base, order_key: "mercadolivre|3|104004|vol1", external_id: "3", category: "problema", reason: "dup" },
       { ...base, order_key: "mercadolivre|6|104004|vol1", external_id: "6", category: "atualizada", reason: "completou" },
     ];
-    expect(autoFlagDetails(details).map((d) => d.external_id)).toEqual(["1", "2", "3"]);
+    expect(autoFlagDetails(details).map((d) => d.external_id)).toEqual(["1", "3"]);
     const entry = { order_key: "mercadolivre|3|104004|vol1", external_id: "3", channel: "mercadolivre", sku: "104004", title: "", sale_date: null, gross: 10, status: "problema", packages: 1, note: "Sem Custo G3" };
     const once = mergeAutoPendencias({}, [entry], "2026-12-18T16:00:00.000Z");
     const twice = mergeAutoPendencias(once, [{ ...entry, note: "Sem NF-e" }], "2026-12-18T17:00:00.000Z");
     expect(Object.keys(twice)).toHaveLength(1);
     expect(twice[entry.order_key]).toMatchObject({ note: "Sem NF-e", createdAt: "2026-12-18T16:00:00.000Z" });
+  });
+});
+
+describe("marcas antigas de cancelada se concluem sozinhas", () => {
+  it("limpa Revisão e pendência de cancelamento, mantém problema/rejeitada/manual", async () => {
+    const { loadImportFlags, loadPendencias, pruneCancelledMarks } = await import("./pendencias");
+    const store = new Map<string, string>();
+    // @ts-expect-error stub mínimo de localStorage para o teste
+    globalThis.localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() { return store.size; },
+    };
+    const reviewKey = "revisao-importacao:bruta-ml.xlsx:2026-12-18T16:25:00.000Z";
+    store.set(reviewKey, JSON.stringify({
+      note: "", status: "pendente",
+      flagged: ["mercadolivre|2|104004|vol1", "mercadolivre|3|104004|vol1", "rejeitada:1"],
+      flaggedDetails: {
+        "mercadolivre|2|104004|vol1": { external_id: "2", category: "cancelamento", reason: "⚠ Cancelada na planilha, estava como venda no sistema — abra a venda, confira a NF-e" },
+        "mercadolivre|3|104004|vol1": { external_id: "3", category: "problema", reason: "Sem Custo G3" },
+        "rejeitada:1": { external_id: "1", category: "rejeitada", reason: "data inválida" },
+      },
+    }));
+    const onlyCancelled = "revisao-importacao:outra.xlsx:2026-12-18T16:26:00.000Z";
+    store.set(onlyCancelled, JSON.stringify({
+      flagged: ["mercadolivre|9|104004|vol1"],
+      flaggedDetails: { "mercadolivre|9|104004|vol1": { external_id: "9", category: "cancelada", reason: "Cancelada limpa" } },
+    }));
+    store.set("pendencias-vendas:v1", JSON.stringify({
+      "mercadolivre|2|104004|vol1": { order_key: "mercadolivre|2|104004|vol1", external_id: "2", note: "⚠ Cancelada na planilha, estava como venda no sistema — abra a venda" },
+      "mercadolivre|3|104004|vol1": { order_key: "mercadolivre|3|104004|vol1", external_id: "3", note: "Continua com problema depois da planilha: Sem Custo G3" },
+      "mercadolivre|8|104004|vol1": { order_key: "mercadolivre|8|104004|vol1", external_id: "8", note: "conferir se foi cancelada pelo cliente" },
+    }));
+    pruneCancelledMarks();
+    expect(loadImportFlags().map((f) => f.order_key).sort())
+      .toEqual(["mercadolivre|3|104004|vol1", "rejeitada:1"]);
+    expect(store.has(onlyCancelled)).toBe(false);
+    expect(Object.keys(loadPendencias()).sort())
+      .toEqual(["mercadolivre|3|104004|vol1", "mercadolivre|8|104004|vol1"]);
   });
 });
