@@ -2,6 +2,7 @@ import { formatInvoiceNumber, isMissingG3Cost, lineProfit, type CostMap, type Or
 import { saleYear } from "./locked-years";
 import { fiscalCouponFromNotes } from "./fiscal-coupon";
 import { mlDaughterIdFromNotes } from "./ml-pack";
+import { canonicalSku, DESOVA_ALIASES, isDesovaSku } from "./sku-costs";
 
 /**
  * Busca e filtros da lista de Pedidos.
@@ -20,6 +21,8 @@ export function matchesOrderSearch(o: SearchablePackage, query: string): boolean
   return (
     o.external_id.toLowerCase().includes(s) ||
     String(o.sku ?? "").toLowerCase().includes(s) ||
+    // Busca por disjuntor/desova acha a venda Desova (alias único).
+    (isDesovaSku(String(o.sku ?? "")) && DESOVA_ALIASES.some((a) => a.toLowerCase().includes(s))) ||
     (!!o.invoice_number && formatInvoiceNumber(o.invoice_number, o.channel).toLowerCase().includes(s)) ||
     String(o.internal_order_id ?? "").toLowerCase().includes(s) ||
     fiscalCouponFromNotes(o.notes).toLowerCase().includes(s) || // marcador transitório antigo; cupom = NF-e
@@ -33,7 +36,7 @@ export function matchesOrderSearch(o: SearchablePackage, query: string): boolean
 export function matchesExactSku(o: Pick<Order, "sku">, sku: string): boolean {
   const wanted = sku.trim().toLowerCase();
   if (!wanted) return true;
-  return String(o.sku ?? "").trim().toLowerCase() === wanted;
+  return canonicalSku(String(o.sku ?? "").trim()).toLowerCase() === canonicalSku(wanted).toLowerCase();
 }
 
 /**

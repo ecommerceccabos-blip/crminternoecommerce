@@ -85,7 +85,9 @@ function pkgEditFrom(p: Order, costs: CostMap = {}): PkgEdit {
   const meter = p.g3_unit_cost ?? meterFromG3Total(p.g3_cost ?? null, Number(p.total_meters) || null, Number(p.quantity) || null) ?? costs[p.sku ?? ""] ?? null;
   return {
     sku: p.sku ?? "",
-    title: p.title ?? "",
+    // Disjuntor excluído como produto: exibe só Desova, sem gravar
+    // título novo na venda (diff abaixo ignora esse caso).
+    title: /\b(disjuntor(es)?|desova)\b/i.test(`${p.sku ?? ""} ${p.title ?? ""}`) ? "Produto de Desova" : (p.title ?? ""),
     quantity: String(Number(p.quantity) || 0),
     meters: Number(p.total_meters) ? String(Number(p.total_meters)).replace(".", ",") : "",
     meter: meterInputValue(meter),
@@ -507,7 +509,7 @@ export function OrderDrawer({ order, packages: packagesProp, costs, onClose, onS
         diff.sku = sku;
         if (finalKeys[i] !== p.order_key) diff.order_key = finalKeys[i];
       }
-      if (e.title.trim() !== (p.title ?? "")) diff.title = e.title.trim();
+      if (e.title.trim() !== (p.title ?? "") && e.title.trim() !== "Produto de Desova") diff.title = e.title.trim();
       const quantity = parseDecimalInput(e.quantity) ?? 0;
       if (quantity !== (Number(p.quantity) || 0)) diff.quantity = quantity;
       const meters = parseDecimalInput(e.meters) ?? 0;

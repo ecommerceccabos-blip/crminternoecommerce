@@ -35,6 +35,9 @@ describe("busca de Pedidos", () => {
     expect(matchesExactSku(o({ sku: "104015" }), "104015")).toBe(true);
     expect(matchesExactSku(o({ sku: "104015I" }), "104015")).toBe(false);
     expect(matchesExactSku(o({ sku: "desova" }), "Desova")).toBe(true);
+    // Disjuntor excluído como produto: busca acha a venda Desova.
+    expect(matchesOrderSearch(o({ sku: "Desova" }), "disjuntor")).toBe(true);
+    expect(matchesExactSku(o({ sku: "Desova/Disjuntor" }), "Disjuntor")).toBe(true);
   });
 });
 

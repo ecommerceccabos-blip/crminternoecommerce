@@ -168,6 +168,13 @@ describe("dashboard aggregates", () => {
     expect(topClients(misto)).toEqual([]);
     // Top SKU sem SKU/título também não inventa linha em branco.
     expect(topSkus([o({ sku: "", title: "", gross: 10 })])).toEqual([]);
+    // Disjuntor/desova agrupa só como Desova no Top 10.
+    const desova = topSkus([
+      o({ external_id: "d1", sku: "Disjuntor", title: "Disjuntor 32A", quantity: 2, gross: 50 }),
+      o({ external_id: "d2", sku: "Desova/Cabo", quantity: 3, gross: 70 }),
+      o({ external_id: "d3", sku: "1010057", quantity: 1, gross: 10 }),
+    ]);
+    expect(desova).toEqual([{ sku: "Desova", title: "Produto de Desova", qty: 6, gross: 130 }]);
   });
 
   it("região com caixa variante cai na região certa, sem N/I", () => {

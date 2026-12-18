@@ -10,23 +10,28 @@ import type { CostMap } from "./finance";
  * calcularia custo R$ 0 e sumiria do aviso "sem Custo G3".
  * Limpar preço e título apaga a linha inteira.
  *
- * Exceção Desova (2026-12-17): "Desova", "Desova/Cabo",
- * "Desova/Disjuntor" e os SKUs 1010057, 100038, 101005 e 101013
- * são o MESMO cadastro — SKU canônico "Desova",
- * título "Produto de Desova Cabo/Disjuntor" e preço do metro R$ 0
+ * Exceção Desova (2026-12-17, refinada em 2026-12-18): "Desova"
+ * é o cadastro certo e continua no Custo G3; disjuntor foi
+ * EXCLUÍDO como produto de tudo. "Desova", "Desova/Cabo",
+ * "Desova/Disjuntor", "Disjuntor" e os SKUs 1010057, 100038,
+ * 101005 e 101013 são o MESMO cadastro — SKU canônico "Desova",
+ * título "Produto de Desova" e preço do metro R$ 0
  * cadastrado de propósito (estoque velho/desova). O alias vale só
  * para cadastro, custo e exibição: nenhuma venda é alterada (o SKU
  * gravado na venda continua o que veio, inclusive nas blindadas
  * 2024/2025, que seguem usando só o custo gravado).
  */
 export const DESOVA_SKU = "Desova";
-export const DESOVA_TITLE = "Produto de Desova Cabo/Disjuntor";
+export const DESOVA_TITLE = "Produto de Desova";
 /** Todos os nomes/códigos que juntam no cadastro único Desova. */
-export const DESOVA_ALIASES = ["Desova", "Desova/Cabo", "Desova/Disjuntor", "1010057", "100038", "101005", "101013"] as const;
+export const DESOVA_ALIASES = ["Desova", "Desova/Cabo", "Desova/Disjuntor", "Disjuntor", "1010057", "100038", "101005", "101013"] as const;
 const DESOVA_ALIAS_SET = new Set<string>(DESOVA_ALIASES.map((a) => a.toLowerCase()));
 
 export function isDesovaSku(sku: string): boolean {
-  return DESOVA_ALIAS_SET.has(String(sku ?? "").trim().toLowerCase());
+  const v = String(sku ?? "").trim().toLowerCase();
+  // Disjuntor não é produto: qualquer variação com a palavra
+  // (ex.: "Disjuntor 32A") junta no cadastro único Desova.
+  return DESOVA_ALIAS_SET.has(v) || /\bdisjuntor(es)?\b/.test(v);
 }
 
 /** SKU canônico do cadastro: todo alias de desova vira "Desova". */

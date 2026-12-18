@@ -414,16 +414,22 @@ export function consolidateSale(packages: Order[], costs: CostMap, skuNames: Rec
   const totalMeters = sum((o) => packageMeters(o));
   const totalG3 = sum((o) => lineCmv(o, costs));
   const cancelled = sorted.find((o) => o.is_cancelled);
-  const distinctSkus = [...new Set(sorted.map((o) => o.sku).filter(Boolean))];
+  const distinctSkus = [...new Set(sorted.map((o) =>
+    /\b(disjuntor(es)?|desova)\b/i.test(o.sku ?? "") ? "Desova" : o.sku).filter(Boolean))];
   // Nome exibido = cadastrado por SKU (sku_costs.description);
   // título gravado na venda (planilha) só entra sem cadastro.
-  const displayNames = sorted.map((o) => skuNames[o.sku]?.trim() || o.title || "").filter(Boolean);
+  // Disjuntor foi excluído como produto: nome exibido é sempre
+  // "Produto de Desova", mesmo com título antigo gravado na venda.
+  const displayNames = sorted.map((o) =>
+    /\b(disjuntor(es)?|desova)\b/i.test(`${o.sku} ${o.title ?? ""}`) && !skuNames[o.sku]?.trim()
+      ? "Produto de Desova"
+      : skuNames[o.sku]?.trim() || o.title || "").filter(Boolean);
   const distinctTitles = [...new Set(displayNames)];
   return {
     key: saleIdentityKey(first),
     channel: first.channel, external_id: first.external_id,
     packages: sorted, representative: first, packageCount: sorted.length,
-    skuLabel: distinctSkus.length <= 1 ? (first.sku || "") : `${first.sku} +${distinctSkus.length - 1}`,
+    skuLabel: distinctSkus.length <= 1 ? (distinctSkus[0] ?? "") : `${distinctSkus[0]} +${distinctSkus.length - 1}`,
     titleLabel: distinctTitles.length <= 1 ? (distinctTitles[0] ?? "") : `${distinctTitles[0]} +${distinctTitles.length - 1}`,
     totalMeters, quantity: sum((o) => Number(o.quantity) || 0),
     gross: sum((o) => Number(o.gross) || 0),

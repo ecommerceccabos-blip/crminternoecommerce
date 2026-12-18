@@ -136,3 +136,24 @@ describe("skuCostWrite", () => {
     });
   });
 });
+
+describe("disjuntor excluído como produto, Desova é o cadastro certo", () => {
+  it("Disjuntor puro e variações juntam no Desova R$ 0, título sem disjuntor", () => {
+    expect(DESOVA_TITLE).toBe("Produto de Desova");
+    for (const sku of ["Disjuntor", "disjuntor", "Disjuntor 32A", "Desova/Disjuntor"]) {
+      expect(isDesovaSku(sku)).toBe(true);
+      expect(canonicalSku(sku)).toBe("Desova");
+      expect(skuCostWrite(sku, "Disjuntor", 9)).toEqual({
+        action: "upsert", row: { sku: "Desova", description: "Produto de Desova", unit_cost: 0 },
+      });
+    }
+    const rows = mergeSkuCostRows(
+      [{ sku: "Disjuntor", description: "Disjuntor", unit_cost: 5 }],
+      new Map([["Disjuntor", "Disjuntor 32A"]]),
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ sku: "Desova", description: "Produto de Desova", unit_cost: 0, locked: true });
+    expect(buildSkuNameMap([])["Disjuntor"]).toBe("Produto de Desova");
+    expect(buildCostMap([])["Disjuntor"]).toBe(0);
+  });
+});

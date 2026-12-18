@@ -1,6 +1,7 @@
 import { BR_STATES } from "./br-geo";
 import { channelLabel, dayKey, getDayType, groupSales, lineRefunds, saleIdentityKey, weekdayIndexFromISO, type DayType, type Order } from "./finance";
 import { regionStates } from "./sales-geography";
+import { canonicalSku, DESOVA_SKU, DESOVA_TITLE, isDesovaSku } from "./sku-costs";
 
 /**
  * Agregações do dashboard aprovado (mapa/regiões, fluxo mensal, cards e
@@ -277,8 +278,13 @@ export function topSkus(orders: Order[], limit = 10): { sku: string; title: stri
     if (o.is_cancelled) continue;
     // Sem SKU nem título não há produto para rankear: fora do Top 10.
     if (!filledText(o.sku) && !filledText(o.title)) continue;
-    const key = o.sku || o.title;
-    const entry = map.get(key) ?? { sku: o.sku, title: o.title, qty: 0, gross: 0 };
+    // Disjuntor/desova agrupa no SKU canônico Desova: nunca aparece
+    // como produto próprio no Top 10.
+    const desova = isDesovaSku(o.sku) || /\bdisjuntor(es)?\b/i.test(o.title ?? "");
+    const key = desova ? DESOVA_SKU : (o.sku || o.title);
+    const entry = map.get(key) ?? (desova
+      ? { sku: DESOVA_SKU, title: DESOVA_TITLE, qty: 0, gross: 0 }
+      : { sku: o.sku, title: o.title, qty: 0, gross: 0 });
     entry.qty += Number(o.quantity) || 0;
     entry.gross += Number(o.gross) || 0;
     map.set(key, entry);
