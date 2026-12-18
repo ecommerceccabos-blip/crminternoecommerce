@@ -17,7 +17,7 @@ describe("buildCostMap", () => {
       { sku: "Desova/Cabo", description: "Desova/Cabo", unit_cost: 0 },
       { sku: "Desova/Disjuntor", description: "", unit_cost: 0 },
     ]);
-    expect(map).toMatchObject({ Desova: 0, "Desova/Cabo": 0, "Desova/Disjuntor": 0, "1010057": 0, "100038": 0, "101005": 0, "101013": 0, "401012": 0, "401011": 0 });
+    expect(map).toMatchObject({ Desova: 0, "Desova/Cabo": 0, "Desova/Disjuntor": 0, "1010057": 0, "100038": 0, "101005": 0, "101013": 0, "401012": 0, "401011": 0, "104059": 0, "101143": 0 });
     const venda = { sku: "Desova/Cabo", total_meters: 100, quantity: 2 };
     expect(meterPriceTotal(venda, map)).toBe(0);
     expect(isMissingG3Cost({ ...venda, g3_cost: null, g3_unit_cost: null }, map)).toBe(false);
@@ -25,7 +25,7 @@ describe("buildCostMap", () => {
     // Blindada continua só com o custo gravado, alias não mexe.
     expect(lineCmv({ ...venda, is_cancelled: false, g3_cost: 50, g3_unit_cost: null, sale_date: "2025-06-10T10:00:00-03:00" }, map)).toBe(50);
     // SKUs numéricos de desova: ano aberto fecha R$ 0 sem aviso; blindada mantém o gravado.
-    for (const sku of ["1010057", "100038", "101005", "101013", "401012", "401011"]) {
+    for (const sku of ["1010057", "100038", "101005", "101013", "401012", "401011", "104059", "101143"]) {
       const v = { sku, total_meters: 100, quantity: 1, is_cancelled: false, g3_cost: null, g3_unit_cost: null };
       expect(isMissingG3Cost(v, map)).toBe(false);
       expect(lineCmv({ ...v, sale_date: "2026-12-10T10:00:00-03:00" }, map)).toBe(0);
@@ -50,7 +50,7 @@ describe("buildSkuNameMap", () => {
     expect(map["Desova/Cabo"]).toBe(DESOVA_TITLE);
     expect(map["Desova/Disjuntor"]).toBe(DESOVA_TITLE);
     expect(canonicalSku(" desova/disjuntor ")).toBe("Desova");
-    for (const sku of ["1010057", "100038", "101005", "101013", "401012", "401011"]) {
+    for (const sku of ["1010057", "100038", "101005", "101013", "401012", "401011", "104059", "101143"]) {
       expect(map[sku]).toBe(DESOVA_TITLE);
       expect(canonicalSku(sku)).toBe("Desova");
       expect(isDesovaSku(sku)).toBe(true);
@@ -82,7 +82,7 @@ describe("mergeSkuCostRows", () => {
     expect(row!.hasSaved).toBe(true);
   });
 
-  it("junta Desova, aliases e SKUs 1010057/100038/101005/101013/401012/401011 numa linha só, primeira, com título e R$ 0", () => {
+  it("junta Desova, aliases e SKUs 1010057/100038/101005/101013/401012/401011/104059/101143 numa linha só, primeira, com título e R$ 0", () => {
     const rows = mergeSkuCostRows(
       [
         { sku: "Desova", description: DESOVA_TITLE, unit_cost: 0 },
@@ -119,7 +119,7 @@ describe("skuCostWrite", () => {
       action: "upsert",
       row: { sku: "Desova", description: DESOVA_TITLE, unit_cost: 0 },
     });
-    for (const sku of ["1010057", "100038", "101005", "101013", "401012", "401011"]) {
+    for (const sku of ["1010057", "100038", "101005", "101013", "401012", "401011", "104059", "101143"]) {
       expect(skuCostWrite(sku, "qualquer", 5)).toEqual({
         action: "upsert",
         row: { sku: "Desova", description: DESOVA_TITLE, unit_cost: 0 },

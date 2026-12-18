@@ -1,6 +1,6 @@
 import type { Tables } from "@/integrations/supabase/types";
 import { isImmutableSaleDate, isLockedSaleDate, saleYear } from "./locked-years";
-import { canonicalSku } from "./sku-costs";
+import { canonicalSku, DESOVA_SKU } from "./sku-costs";
 
 export { EXISTING_LOCKED_YEARS, LOCKED_YEARS, existingLockedReason, existingLockedYearOf, isExistingLockedSaleDate, isImmutableSaleDate, isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
 
@@ -209,6 +209,8 @@ export function isMissingG3Cost(
   // Antes de dez/2026 o preço atual não conta como custo: sem
   // total/metro gravado na venda, é Sem Custo G3 mesmo com preço
   // cadastrado hoje.
+  if (canonicalSku(String(o.sku ?? "")) === DESOVA_SKU) return false; // desova custo zero
+  if (!String(o.sku ?? "").trim() && o.g3_cost != null && Number(o.g3_cost) === 0) return false; // sem SKU zero = desova
   if (costs[o.sku] === 0 && packageMeters(o) > 0) return false; // desova zero cadastrado
   return o.g3_cost == null && packageMeterTotal(o) == null &&
     (!usesCurrentSkuPrice(o.sale_date) || meterPriceTotal(o, costs) == null);
@@ -239,6 +241,7 @@ export function lineCmv(o: Pick<Order, "sku" | "quantity" | "is_cancelled"> & { 
   if (isCleanCancelled(o)) return 0;
   if (o.g3_cost != null) return Number(o.g3_cost);
   if (o.is_cancelled || isImmutableSaleDate(o.sale_date)) return 0;
+  if (canonicalSku(String(o.sku ?? "")) === DESOVA_SKU) return 0; // desova sem custo gravado = R$ 0
   // Metro gravado no pacote (preço do mês da venda) manda sempre.
   // Preço atual cadastrado só é fallback de dez/2026 em diante;
   // antes disso, sem custo gravado vale 0 e fica Sem Custo G3.
@@ -459,13 +462,14 @@ export function consolidateSale(packages: Order[], costs: CostMap, skuNames: Rec
   const totalG3 = sum((o) => lineCmv(o, costs));
   const cancelled = sorted.find((o) => o.is_cancelled);
   const distinctSkus = [...new Set(sorted.map((o) =>
-    /\b(disjuntor(es)?|desova)\b/i.test(o.sku ?? "") ? "Desova" : canonicalSku(o.sku ?? "")).filter(Boolean))];
+    /\b(disjuntor(es)?|desova)\b/i.test(o.sku ?? "") || (!String(o.sku ?? "").trim() && !o.is_cancelled && o.g3_cost != null && Number(o.g3_cost) === 0)
+      ? "Desova" : canonicalSku(o.sku ?? "")).filter(Boolean))];
   // Nome exibido = cadastrado por SKU (sku_costs.description);
   // título gravado na venda (planilha) só entra sem cadastro.
   // Disjuntor foi excluído como produto: nome exibido é sempre
   // "Produto de Desova", mesmo com título antigo gravado na venda.
   const displayNames = sorted.map((o) =>
-    /\b(disjuntor(es)?|desova)\b/i.test(`${o.sku} ${o.title ?? ""}`) && !skuNames[o.sku]?.trim()
+    (/\b(disjuntor(es)?|desova)\b/i.test(`${o.sku} ${o.title ?? ""}`) || (!String(o.sku ?? "").trim() && !o.is_cancelled && o.g3_cost != null && Number(o.g3_cost) === 0)) && !skuNames[o.sku]?.trim()
       ? "Produto de Desova"
       : skuNames[o.sku]?.trim() || skuNames[canonicalSku(o.sku ?? "")]?.trim() || o.title || "").filter(Boolean);
   const distinctTitles = [...new Set(displayNames)];

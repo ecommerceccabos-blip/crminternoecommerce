@@ -79,6 +79,13 @@ export function isAdjustableSale(packages: Order[]): boolean {
  * de cadastro (SKU, LANCE/metragem, cupom fiscal (NF-e), Pedido G3). 2024/2025
  * blindados retornam sem problema. Cancelada limpa fecha em R$ 0.
  */
+/** Venda sem SKU com custo G3 zero gravado é Desova (2026-12-18):
+ *  fora dos avisos de SKU/LANCE/custo. Sem SKU e custo vazio continua
+ *  problema, para ele cadastrar a venda nova. */
+export function isNoSkuDesova(p: Pick<Order, "sku" | "g3_cost" | "is_cancelled">): boolean {
+  return !p.is_cancelled && !String(p.sku ?? "").trim() && p.g3_cost != null && Number(p.g3_cost) === 0;
+}
+
 export function saleProblems(packages: Order[], costs: CostMap = {}): string[] {
   if (!isAdjustableSale(packages)) return [];
   const active = packages.filter((p) => !p.is_cancelled);
@@ -89,8 +96,8 @@ export function saleProblems(packages: Order[], costs: CostMap = {}): string[] {
   if (active.some((p) => isMissingG3(p, costs))) problems.push("Sem Custo G3");
   if (isNegativeSale(packages, costs)) problems.push("Negativa");
   if (active.length > 0) {
-    if (active.some((p) => !String(p.sku ?? "").trim())) problems.push("Sem SKU");
-    if (active.some((p) => !(Number(p.total_meters) > 0))) problems.push("Sem LANCE");
+    if (active.some((p) => !String(p.sku ?? "").trim() && !isNoSkuDesova(p))) problems.push("Sem SKU");
+    if (active.some((p) => !(Number(p.total_meters) > 0) && !isNoSkuDesova(p) && !isDesovaSku(String(p.sku ?? "")))) problems.push("Sem LANCE");
     if (!packages.some((p) => String(p.invoice_number ?? "").trim())) problems.push("Sem cupom fiscal (NF-e)");
     if (!packages.some((p) => String(p.internal_order_id ?? "").trim())) problems.push("Sem Pedido G3");
   }

@@ -156,6 +156,13 @@ describe("venda com problema (linha vermelha)", () => {
     expect(saleProblems([cancelada])).toEqual([]);
     const desova = o({ sale_date: "2026-12-10T10:00:00-03:00", gross: 100, g3_cost: 0, sku: "Desova", total_meters: 10, invoice_number: "1", internal_order_id: "2" });
     expect(saleProblems([desova])).toEqual([]);
+    for (const sku of ["104059", "101143"]) {
+      expect(saleProblems([{ ...desova, sku, g3_cost: null }])).toEqual([]);
+    }
+    // Sem SKU com custo zero gravado é Desova; custo vazio continua problema.
+    const semSkuDesova = o({ sale_date: "2026-06-10T10:00:00-03:00", gross: 100, g3_cost: 0, sku: "", total_meters: 0, invoice_number: "1", internal_order_id: "2" });
+    expect(saleProblems([semSkuDesova])).toEqual([]);
+    expect(saleProblems([{ ...semSkuDesova, g3_cost: null }])).toContain("Sem SKU");
   });
   it("Kit Solar antigo (kitsolar6/kitsolar4) é problema em 2026+, blindado e cancelada fora", () => {
     const kit = o({ sale_date: "2026-06-10T10:00:00-03:00", gross: 500, g3_cost: 200, sku: "KitSolar6", total_meters: 10, invoice_number: "1", internal_order_id: "2" });
