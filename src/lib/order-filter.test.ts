@@ -153,6 +153,17 @@ describe("venda com problema (linha vermelha)", () => {
     const desova = o({ sale_date: "2026-12-10T10:00:00-03:00", gross: 100, g3_cost: 0, sku: "Desova", total_meters: 10, invoice_number: "1", internal_order_id: "2" });
     expect(saleProblems([desova])).toEqual([]);
   });
+  it("Kit Solar antigo (kitsolar6/kitsolar4) é problema em 2026+, blindado e cancelada fora", () => {
+    const kit = o({ sale_date: "2026-06-10T10:00:00-03:00", gross: 500, g3_cost: 200, sku: "KitSolar6", total_meters: 10, invoice_number: "1", internal_order_id: "2" });
+    expect(saleProblems([kit])).toEqual(["SKU Kit Solar antigo"]);
+    expect(saleProblems([{ ...kit, sku: "kitsolar4" }])).toEqual(["SKU Kit Solar antigo"]);
+    expect(countProblemSales([sale([kit])])).toBe(1);
+    expect(saleMatchesFilters(sale([kit]), { withProblem: true })).toBe(true);
+    // Blindado 2025: número não muda, não vira problema.
+    expect(saleProblems([{ ...kit, sale_date: "2025-06-10T10:00:00-03:00" }])).toEqual([]);
+    // Cancelada limpa não é problema.
+    expect(saleProblems([{ ...kit, is_cancelled: true, refunds: 500, g3_cost: 0 }])).toEqual([]);
+  });
   it("filtro COM PROBLEMA isola as vermelhas e contador bate", () => {
     const problema = sale([o({ sale_date: "2026-12-10T10:00:00-03:00", gross: 100, g3_cost: null, total_meters: 30, invoice_number: "1", internal_order_id: "2" })]);
     const ok = sale([ok2026]);

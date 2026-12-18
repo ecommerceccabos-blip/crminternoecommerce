@@ -2,7 +2,7 @@ import { formatInvoiceNumber, isMissingG3Cost, lineProfit, type CostMap, type Or
 import { saleYear } from "./locked-years";
 import { fiscalCouponFromNotes } from "./fiscal-coupon";
 import { mlDaughterIdFromNotes } from "./ml-pack";
-import { canonicalSku, DESOVA_ALIASES, isDesovaSku } from "./sku-costs";
+import { canonicalSku, DESOVA_ALIASES, isDesovaSku, isExcludedSku, KIT_SOLAR_PROBLEM } from "./sku-costs";
 
 /**
  * Busca e filtros da lista de Pedidos.
@@ -81,6 +81,9 @@ export function saleProblems(packages: Order[], costs: CostMap = {}): string[] {
   if (!isAdjustableSale(packages)) return [];
   const active = packages.filter((p) => !p.is_cancelled);
   const problems: string[] = [];
+  // Kit Solar antigo (kitsolar6/kitsolar4) excluído do cadastro:
+  // venda fica pendente até ajustar para o SKU novo.
+  if (active.some((p) => isExcludedSku(String(p.sku ?? "")))) problems.push(KIT_SOLAR_PROBLEM);
   if (active.some((p) => isMissingG3(p, costs))) problems.push("Sem Custo G3");
   if (isNegativeSale(packages, costs)) problems.push("Negativa");
   if (active.length > 0) {

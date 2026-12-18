@@ -285,6 +285,8 @@ describe("O que resolver mostra o motivo específico, sem frase genérica", () =
     expect(problemNoteFor("shopee", ["Sem SKU", "Negativa"])).toBe(
       "Falta SKU: a bruta Shopee não trouxe o SKU desta venda; completar pela manual/complemento. " +
       "Resultado negativo: conferir taxas, frete e custo dentro da venda.");
+    expect(problemNoteFor("shopee", ["SKU Kit Solar antigo"])).toBe(
+      "SKU Kit Solar antigo (kitsolar6/kitsolar4) excluído — ajustar para o SKU novo.");
     expect(problemNoteFor("mercadolivre", ["Sem Pedido G3"])).toBe(
       "Pedido G3 também não vem do Mercado Livre; completar pela manual/Novo Pedido.");
     // Nota manual dele não é reescrita.

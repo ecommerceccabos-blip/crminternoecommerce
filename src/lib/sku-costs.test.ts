@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isMissingG3Cost, lineCmv, meterPriceTotal } from "./finance";
-import { buildCostMap, buildSkuNameMap, canonicalSku, DESOVA_TITLE, isDesovaSku, mergeSkuCostRows, skuCostWrite } from "./sku-costs";
+import { buildCostMap, buildSkuNameMap, canonicalSku, DESOVA_TITLE, isDesovaSku, isExcludedSku, mergeSkuCostRows, skuCostWrite } from "./sku-costs";
 
 describe("buildCostMap", () => {
   it("preço zerado (linha só com título) fica fora do mapa", () => {
@@ -157,5 +157,27 @@ describe("disjuntor excluído como produto, Desova é o cadastro certo", () => {
     expect(rows[0]).toMatchObject({ sku: "Desova", description: "Produto de Desova", unit_cost: 0, locked: true });
     expect(buildSkuNameMap([])["Disjuntor"]).toBe("Produto de Desova");
     expect(buildCostMap([])["Disjuntor"]).toBe(0);
+  });
+});
+
+describe("Kit Solar antigo excluído do cadastro (kitsolar6/kitsolar4)", () => {
+  it("cadastro não é usado para nome nem preço, sem custo inventado", () => {
+    for (const sku of ["kitsolar6", "kitsolar4", "KITSOLAR6", " KitSolar4 "]) {
+      expect(isExcludedSku(sku)).toBe(true);
+    }
+    expect(isExcludedSku("kitsolar")).toBe(false);
+    const saved = [
+      { sku: "kitsolar6", description: "Kit Solar 6", unit_cost: 9 },
+      { sku: "KITSOLAR4", description: "Kit Solar 4", unit_cost: 7 },
+      { sku: "104002", description: "Cabo manga", unit_cost: 1.04 },
+    ];
+    expect(buildSkuNameMap(saved)).toEqual(expect.objectContaining({ "104002": "Cabo manga" }));
+    expect(buildSkuNameMap(saved)["kitsolar6"]).toBeUndefined();
+    expect(buildCostMap(saved)["kitsolar6"]).toBeUndefined();
+    expect(buildCostMap(saved)["KITSOLAR4"]).toBeUndefined();
+    const rows = mergeSkuCostRows(saved, new Map([["kitsolar6", "Kit Solar"], ["104002", "Cabo"]]));
+    expect(rows.map((r) => r.sku)).not.toContain("kitsolar6");
+    expect(rows.map((r) => r.sku.toLowerCase())).not.toContain("kitsolar4");
+    expect(skuCostWrite("kitsolar6", "Kit Solar", 9)).toEqual({ action: "delete", sku: "kitsolar6" });
   });
 });

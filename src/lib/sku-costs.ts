@@ -34,6 +34,26 @@ export function isDesovaSku(sku: string): boolean {
   return DESOVA_ALIAS_SET.has(v) || /\bdisjuntor(es)?\b/.test(v);
 }
 
+/**
+ * SKUs excluídos do cadastro (2026-12-18): "kitsolar6" e
+ * "kitsolar4" são o Kit Solar antigo — Kah mandou excluir esse SKU
+ * e deixar as vendas dele pendentes para ajustar para o SKU novo.
+ * O cadastro deles não é usado para nome nem preço (sem custo
+ * inventado e sem linha na aba Custo G3); nenhuma venda é apagada
+ * nem tem o SKU gravado alterado, e blindados 2024/2025 seguem só
+ * com o custo gravado. Venda 2026+ com esse SKU é problema/
+ * Pendências até ele trocar pelo SKU novo.
+ */
+export const EXCLUDED_SKUS = ["kitsolar6", "kitsolar4"] as const;
+const EXCLUDED_SKU_SET = new Set<string>(EXCLUDED_SKUS);
+export const KIT_SOLAR_PROBLEM = "SKU Kit Solar antigo";
+export const KIT_SOLAR_NOTE =
+  "SKU Kit Solar antigo (kitsolar6/kitsolar4) excluído — ajustar para o SKU novo.";
+
+export function isExcludedSku(sku: string): boolean {
+  return EXCLUDED_SKU_SET.has(String(sku ?? "").trim().toLowerCase());
+}
+
 /** SKU canônico do cadastro: todo alias de desova vira "Desova". */
 export function canonicalSku(sku: string): string {
   return isDesovaSku(sku) ? DESOVA_SKU : sku;
@@ -63,7 +83,7 @@ export type SkuNameMap = Record<string, string>;
 export function buildSkuNameMap(rows: SkuCostRow[]): SkuNameMap {
   const map: SkuNameMap = {};
   for (const r of rows) {
-    if (isDesovaSku(r.sku)) continue;
+    if (isDesovaSku(r.sku) || isExcludedSku(r.sku)) continue;
     const name = (r.description ?? "").trim();
     if (name) map[r.sku] = name;
   }
@@ -74,7 +94,7 @@ export function buildSkuNameMap(rows: SkuCostRow[]): SkuNameMap {
 export function buildCostMap(rows: SkuCostRow[]): CostMap {
   const map: CostMap = {};
   for (const r of rows) {
-    if (isDesovaSku(r.sku)) continue;
+    if (isDesovaSku(r.sku) || isExcludedSku(r.sku)) continue;
     const price = Number(r.unit_cost);
     if (isFinite(price) && price > 0) map[r.sku] = price;
   }
@@ -99,6 +119,7 @@ export function mergeSkuCostRows(saved: SkuCostRow[], soldTitles: Map<string, st
   }
   const all = new Map<string, SkuCostDisplayRow>();
   const add = (rawSku: string) => {
+    if (isExcludedSku(rawSku)) return; // Kit Solar antigo: fora do cadastro
     const sku = canonicalSku(rawSku);
     if (all.has(sku)) {
       const row = all.get(sku)!;
@@ -151,6 +172,8 @@ export function skuCostWrite(sku: string, description: string, unitCost: number 
   if (isDesovaSku(sku)) {
     return { action: "upsert", row: { sku: DESOVA_SKU, description: DESOVA_TITLE, unit_cost: 0 } };
   }
+  // SKU excluído não cadastra nome/preço: editar apaga a linha dele.
+  if (isExcludedSku(sku)) return { action: "delete", sku };
   const title = description.trim();
   const price = unitCost != null && isFinite(unitCost) && unitCost > 0 ? unitCost : null;
   if (!title && price === null) return { action: "delete", sku };

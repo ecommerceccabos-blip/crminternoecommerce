@@ -1,5 +1,6 @@
 import { saleIdentityKey, type Order } from "@/lib/finance";
 import { mlDaughterIdFromNotes } from "@/lib/ml-pack";
+import { KIT_SOLAR_NOTE, KIT_SOLAR_PROBLEM } from "@/lib/sku-costs";
 
 /**
  * Pendências marcadas pelo usuário.
@@ -442,7 +443,7 @@ const joinPt = (items: string[]): string =>
  */
 export function problemNoteFor(channel: string, problems: string[]): string {
   const platform = channel === "shopee" ? "Shopee" : channel === "mercadolivre" ? "Mercado Livre" : "plataforma";
-  const missing = problems.filter((p) => p !== "Negativa").map((p) => PROBLEM_LABEL[p] ?? p.replace(/^Sem /, ""));
+  const missing = problems.filter((p) => p !== "Negativa" && p !== KIT_SOLAR_PROBLEM).map((p) => PROBLEM_LABEL[p] ?? p.replace(/^Sem /, ""));
   const parts: string[] = [];
   const fromSheet = missing.filter((m) => ["Custo G3", "LANCE", "SKU"].includes(m));
   const fiscal = missing.filter((m) => ["NF-e", "Pedido G3"].includes(m));
@@ -460,6 +461,7 @@ export function problemNoteFor(channel: string, problems: string[]): string {
     parts.push(`${joinPt(fiscal)} também não ${fiscal.length > 1 ? "vêm" : "vem"} ${from}; completar pela manual/Novo Pedido.`);
   }
   if (other.length) parts.push(`Falta ${joinPt(other)}: completar pela manual/complemento.`);
+  if (problems.includes(KIT_SOLAR_PROBLEM)) parts.push(KIT_SOLAR_NOTE);
   if (problems.includes("Negativa")) {
     parts.push("Resultado negativo: conferir taxas, frete e custo dentro da venda.");
   }

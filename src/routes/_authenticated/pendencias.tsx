@@ -5,9 +5,9 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { channelLabel, consolidateSale, fmtBRL, fmtDate, type Order } from "@/lib/finance";
+import { channelLabel, consolidateSale, fmtBRL, fmtDate, groupSales, saleIdentityKey, type Order } from "@/lib/finance";
 import { OrderDrawer } from "@/components/app/OrderDrawer";
-import { buildCostMap, buildSkuNameMap } from "@/lib/sku-costs";
+import { buildCostMap, buildSkuNameMap, KIT_SOLAR_NOTE } from "@/lib/sku-costs";
 import {
   importFlagExternalId, loadImportFlags, loadPendencias, packagesForIdentity, persistPendencias,
   rejectedExternalId, removeImportFlag, resolveSaleIdentity, saleIdentityFromOrderKey, specificProblemNote,
@@ -149,7 +149,37 @@ function Pendencias() {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }, [items, filter, search]);
 
-  const openCount = items.filter((p) => !p.resolved).length;
+  // Kit Solar antigo (kitsolar6/kitsolar4) excluído do cadastro:
+  // as vendas 2026+ dele ficam pendentes pelo estado real (sem
+  // marcação local) até Kah ajustar para o SKU novo. Abrir é ali
+  // mesmo, pelo mesmo card. Blindados 2024/2025 não entram.
+  const kitSolar = useQuery({
+    queryKey: ["pendencias-kitsolar"],
+    staleTime: 60_000,
+    queryFn: async (): Promise<Order[]> => {
+      const { data, error } = await supabase
+        .from("orders").select("*")
+        .or("sku.ilike.kitsolar6,sku.ilike.kitsolar4")
+        .eq("is_cancelled", false)
+        .gte("sale_date", "2026-01-01T03:00:00Z")
+        .order("sale_date", { ascending: true })
+        .range(0, 999);
+      if (error) throw error;
+      return (data ?? []) as Order[];
+    },
+  });
+  const markedIdentities = new Set(items.filter((p) => !p.resolved)
+    .map((p) => saleIdentityFromOrderKey(p.order_key)).filter(Boolean));
+  const kitSolarSales = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return groupSales(kitSolar.data ?? [])
+      .filter((pkgs) => !markedIdentities.has(saleIdentityKey(pkgs[0]!)))
+      .filter((pkgs) => !q || pkgs.some((o) => o.external_id.toLowerCase().includes(q) ||
+        String(o.sku ?? "").toLowerCase().includes(q) || String(o.title ?? "").toLowerCase().includes(q)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kitSolar.data, search, items]);
+  const openCount = items.filter((p) => !p.resolved).length +
+    (filter === "resolvidas" ? 0 : kitSolarSales.length);
 
   // Confere no banco quais pendências/marcas têm venda registrada, para
   // o botão abrir a venda certa — e para a linha rejeitada sem venda
@@ -319,6 +349,40 @@ function Pendencias() {
         </div>
       )}
 
+      {filter !== "resolvidas" && kitSolarSales.length > 0 && (
+        <div className="space-y-2 rounded-md border border-destructive/40 p-3">
+          <h2 className="font-medium">SKU Kit Solar antigo ({kitSolarSales.length})</h2>
+          <p className="text-xs text-muted-foreground">
+            Vendas com kitsolar6/kitsolar4: SKU excluído do cadastro, pendentes para ajustar para o SKU novo.
+            Apertar a venda abre o card aqui mesmo; ao trocar o SKU e salvar, ela sai desta lista.
+          </p>
+          <div className="space-y-2">
+            {kitSolarSales.map((pkgs) => {
+              const first = pkgs[0]!;
+              const identity = saleIdentityKey(first);
+              return (
+                <div key={identity} className="space-y-1 rounded-md border p-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                    <button type="button" className="font-mono font-medium underline decoration-dotted underline-offset-4 hover:opacity-70"
+                      title="Abrir a venda aqui mesmo" onClick={() => setOpenIdentity(identity)}>
+                      {channelLabel(first.channel) ? `${channelLabel(first.channel)} · ` : ""}{first.external_id}
+                    </button>
+                    {pkgs.length > 1 && <span className="rounded bg-muted px-2 py-0.5 text-xs">{pkgs.length} pacotes</span>}
+                    <span className="text-muted-foreground">{first.sale_date ? fmtDate(first.sale_date) : "—"}</span>
+                    <span className="ml-auto font-medium">{fmtBRL(pkgs.reduce((sum, o) => sum + (Number(o.gross) || 0), 0))}</span>
+                  </div>
+                  <p className="text-sm">{first.title || "—"} <span className="font-mono text-xs text-muted-foreground">· {first.sku}</span></p>
+                  <p className="text-sm"><span className="font-medium">O que resolver: </span>{KIT_SOLAR_NOTE}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <OpenSaleButton identity={identity} onOpen={setOpenIdentity} opening={openIdentity === identity} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {importFlags.length > 0 && (
         <div className="space-y-2 rounded-md border p-3">
           <h2 className="font-medium">Marcadas na importação ({importFlags.length})</h2>
@@ -387,6 +451,7 @@ function Pendencias() {
           void qc.invalidateQueries({ queryKey: ["orders"] });
           void qc.invalidateQueries({ queryKey: ["pendencias-vendas-existentes"] });
           void qc.invalidateQueries({ queryKey: ["pendencia-venda"] });
+          void qc.invalidateQueries({ queryKey: ["pendencias-kitsolar"] });
         }}
       />
     </div>
