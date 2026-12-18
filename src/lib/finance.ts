@@ -1,5 +1,6 @@
 import type { Tables } from "@/integrations/supabase/types";
 import { isImmutableSaleDate, isLockedSaleDate, saleYear } from "./locked-years";
+import { canonicalSku } from "./sku-costs";
 
 export { EXISTING_LOCKED_YEARS, LOCKED_YEARS, existingLockedReason, existingLockedYearOf, isExistingLockedSaleDate, isImmutableSaleDate, isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
 
@@ -458,7 +459,7 @@ export function consolidateSale(packages: Order[], costs: CostMap, skuNames: Rec
   const totalG3 = sum((o) => lineCmv(o, costs));
   const cancelled = sorted.find((o) => o.is_cancelled);
   const distinctSkus = [...new Set(sorted.map((o) =>
-    /\b(disjuntor(es)?|desova)\b/i.test(o.sku ?? "") ? "Desova" : o.sku).filter(Boolean))];
+    /\b(disjuntor(es)?|desova)\b/i.test(o.sku ?? "") ? "Desova" : canonicalSku(o.sku ?? "")).filter(Boolean))];
   // Nome exibido = cadastrado por SKU (sku_costs.description);
   // título gravado na venda (planilha) só entra sem cadastro.
   // Disjuntor foi excluído como produto: nome exibido é sempre
@@ -466,7 +467,7 @@ export function consolidateSale(packages: Order[], costs: CostMap, skuNames: Rec
   const displayNames = sorted.map((o) =>
     /\b(disjuntor(es)?|desova)\b/i.test(`${o.sku} ${o.title ?? ""}`) && !skuNames[o.sku]?.trim()
       ? "Produto de Desova"
-      : skuNames[o.sku]?.trim() || o.title || "").filter(Boolean);
+      : skuNames[o.sku]?.trim() || skuNames[canonicalSku(o.sku ?? "")]?.trim() || o.title || "").filter(Boolean);
   const distinctTitles = [...new Set(displayNames)];
   return {
     key: saleIdentityKey(first),
@@ -540,7 +541,7 @@ export function computeDre(orders: Order[], costs: CostMap, adExpenses: AdExpens
     sales.add(saleIdentityKey(o));
     // Sem custo = sem total gravado e sem conta possível pelo preço
     // do metro (sem preço cadastrado ou sem LANCE na venda).
-    if (!o.is_cancelled && !isImmutableSaleDate(o.sale_date) && o.sku && isMissingG3Cost(o, costs)) missing.add(o.sku);
+    if (!o.is_cancelled && !isImmutableSaleDate(o.sale_date) && o.sku && isMissingG3Cost(o, costs)) missing.add(canonicalSku(o.sku));
   }
   // Lançamentos da aba ADS só contam de 2026 em diante (antes, a regra
   // é os 10% por venda publicidade; somar os dois duplicaria o custo).

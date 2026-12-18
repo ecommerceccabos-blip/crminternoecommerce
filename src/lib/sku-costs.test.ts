@@ -181,3 +181,25 @@ describe("Kit Solar antigo excluído do cadastro (kitsolar6/kitsolar4)", () => {
     expect(skuCostWrite("kitsolar6", "Kit Solar", 9)).toEqual({ action: "delete", sku: "kitsolar6" });
   });
 });
+
+describe("104001I eliminado, venda passa para o 104001", () => {
+  it("canônico, nome e preço pelo cadastro do 104001", () => {
+    expect(canonicalSku("104001I")).toBe("104001");
+    expect(canonicalSku("104001i")).toBe("104001");
+    expect(canonicalSku("104001")).toBe("104001");
+    const saved = [
+      { sku: "104001I", description: "Nome antigo", unit_cost: 9 },
+      { sku: "104001", description: "Cabo certo", unit_cost: 2.5 },
+    ];
+    expect(buildSkuNameMap(saved)["104001I"]).toBe("Cabo certo");
+    expect(buildSkuNameMap(saved)["104001"]).toBe("Cabo certo");
+    expect(buildCostMap(saved)["104001I"]).toBe(2.5);
+    expect(buildCostMap(saved)["104001i"]).toBe(2.5);
+    const rows = mergeSkuCostRows(saved, new Map([["104001I", "titulo venda"]]));
+    expect(rows.map((r) => r.sku)).toEqual(["104001"]);
+    expect(rows[0]).toMatchObject({ description: "Cabo certo", unit_cost: 2.5 });
+    expect(skuCostWrite("104001I", "Cabo certo", 2.5)).toEqual({
+      action: "upsert", row: { sku: "104001", description: "Cabo certo", unit_cost: 2.5 },
+    });
+  });
+});

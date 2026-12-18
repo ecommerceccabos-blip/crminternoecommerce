@@ -179,6 +179,12 @@ describe("dashboard aggregates", () => {
     expect(topClients(misto)).toEqual([]);
     // Top SKU sem SKU/título também não inventa linha em branco.
     expect(topSkus([o({ sku: "", title: "", gross: 10 })])).toEqual([]);
+    // 104001I eliminado agrupa no 104001 no Top 10.
+    const alias = topSkus([
+      o({ sku: "104001I", title: "Cabo", quantity: 2, gross: 100 }),
+      o({ sku: "104001", title: "Cabo", quantity: 3, gross: 150 }),
+    ]);
+    expect(alias).toEqual([{ sku: "104001", title: "Cabo", qty: 5, gross: 250 }]);
     // Disjuntor/desova agrupa só como Desova no Top 10.
     const desova = topSkus([
       o({ external_id: "d1", sku: "Disjuntor", title: "Disjuntor 32A", quantity: 2, gross: 50 }),

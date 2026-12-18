@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { canonicalSku, DESOVA_TITLE, isDesovaSku } from "./sku-costs";
+import { canonicalSku, DESOVA_TITLE, isDesovaSku, isSkuAlias } from "./sku-costs";
 
 export type CostRow = { sku: string; description: string; unit_cost: number };
 
@@ -29,6 +29,8 @@ export function parseCostRows(rows: unknown[][]): { items: CostRow[]; skipped: n
     if (!rawSku || cost === null) { if (rawSku || r.some((c) => String(c).trim())) skipped++; continue; }
     // Todo alias de desova junta no cadastro único Desova R$ 0.
     const sku = canonicalSku(rawSku);
+    // Linha do alias eliminado não sobrescreve a do SKU certo.
+    if (isSkuAlias(rawSku) && map.has(sku)) continue;
     map.set(sku, isDesovaSku(rawSku)
       ? { sku, description: DESOVA_TITLE, unit_cost: 0 }
       : { sku, description: iDesc >= 0 ? String(r[iDesc] ?? "").trim() : "", unit_cost: cost });

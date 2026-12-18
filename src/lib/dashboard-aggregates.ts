@@ -281,10 +281,11 @@ export function topSkus(orders: Order[], limit = 10): { sku: string; title: stri
     // Disjuntor/desova agrupa no SKU canônico Desova: nunca aparece
     // como produto próprio no Top 10.
     const desova = isDesovaSku(o.sku) || /\bdisjuntor(es)?\b/i.test(o.title ?? "");
-    const key = desova ? DESOVA_SKU : (o.sku || o.title);
+    // SKU eliminado (104001I) agrupa no SKU certo (104001).
+    const key = desova ? DESOVA_SKU : (canonicalSku(o.sku ?? "") || o.title);
     const entry = map.get(key) ?? (desova
       ? { sku: DESOVA_SKU, title: DESOVA_TITLE, qty: 0, gross: 0 }
-      : { sku: o.sku, title: o.title, qty: 0, gross: 0 });
+      : { sku: canonicalSku(o.sku ?? ""), title: o.title, qty: 0, gross: 0 });
     entry.qty += Number(o.quantity) || 0;
     entry.gross += Number(o.gross) || 0;
     map.set(key, entry);

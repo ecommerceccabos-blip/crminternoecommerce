@@ -21,6 +21,8 @@ export function matchesOrderSearch(o: SearchablePackage, query: string): boolean
   return (
     o.external_id.toLowerCase().includes(s) ||
     String(o.sku ?? "").toLowerCase().includes(s) ||
+    // Busca pelo alias eliminado (104001I) acha a venda 104001 e vice-versa.
+    canonicalSku(String(o.sku ?? "")).toLowerCase().includes(canonicalSku(s).toLowerCase()) ||
     // Busca por disjuntor/desova acha a venda Desova (alias único).
     (isDesovaSku(String(o.sku ?? "")) && DESOVA_ALIASES.some((a) => a.toLowerCase().includes(s))) ||
     (!!o.invoice_number && formatInvoiceNumber(o.invoice_number, o.channel).toLowerCase().includes(s)) ||

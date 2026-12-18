@@ -54,9 +54,34 @@ export function isExcludedSku(sku: string): boolean {
   return EXCLUDED_SKU_SET.has(String(sku ?? "").trim().toLowerCase());
 }
 
-/** SKU canônico do cadastro: todo alias de desova vira "Desova". */
+/**
+ * Alias de SKU eliminado (2026-12-18): "104001I" (com I) é
+ * eliminado como cadastro e toda venda dele passa a ser tratada
+ * como SKU "104001" — exibição, busca, nome/preço pelo cadastro do
+ * 104001, dashboard e Top 10. Sem apagar venda, sem alterar o SKU
+ * gravado na venda nem números blindados 2024/2025 (custo gravado
+ * continua mandando; alias só resolve cadastro/exibição).
+ */
+export const SKU_ALIASES: Record<string, string> = { "104001i": "104001" };
+
+export function isSkuAlias(sku: string): boolean {
+  return String(sku ?? "").trim().toLowerCase() in SKU_ALIASES;
+}
+
+/** SKU canônico do cadastro: alias de desova vira "Desova" e
+ *  SKU eliminado (104001I) vira o SKU certo (104001). */
 export function canonicalSku(sku: string): string {
-  return isDesovaSku(sku) ? DESOVA_SKU : sku;
+  if (isDesovaSku(sku)) return DESOVA_SKU;
+  return SKU_ALIASES[String(sku ?? "").trim().toLowerCase()] ?? sku;
+}
+
+/** Chaves do mapa para um SKU canônico: ele e os aliases dele. */
+function aliasKeys(canonical: string): string[] {
+  const keys = [canonical];
+  for (const [alias, target] of Object.entries(SKU_ALIASES)) {
+    if (target === canonical) keys.push(alias, alias.toUpperCase());
+  }
+  return keys;
 }
 
 export type SkuCostRow = { sku: string; description: string; unit_cost: number };
@@ -82,10 +107,17 @@ export type SkuNameMap = Record<string, string>;
  *  desova exibem sempre o título canônico, sem tocar na venda. */
 export function buildSkuNameMap(rows: SkuCostRow[]): SkuNameMap {
   const map: SkuNameMap = {};
-  for (const r of rows) {
-    if (isDesovaSku(r.sku) || isExcludedSku(r.sku)) continue;
-    const name = (r.description ?? "").trim();
-    if (name) map[r.sku] = name;
+  // Cadastro do SKU certo manda; linha do alias eliminado só entra
+  // se o certo não tiver nome. Mapa responde pelo alias também,
+  // para a venda 104001I exibir o nome do 104001.
+  for (const pass of [false, true]) {
+    for (const r of rows) {
+      if (isDesovaSku(r.sku) || isExcludedSku(r.sku)) continue;
+      if (isSkuAlias(r.sku) !== pass) continue;
+      const name = (r.description ?? "").trim();
+      if (!name) continue;
+      for (const key of aliasKeys(canonicalSku(r.sku))) if (!map[key]) map[key] = name;
+    }
   }
   for (const alias of DESOVA_ALIASES) map[alias] = DESOVA_TITLE;
   return map;
@@ -93,10 +125,16 @@ export function buildSkuNameMap(rows: SkuCostRow[]): SkuNameMap {
 
 export function buildCostMap(rows: SkuCostRow[]): CostMap {
   const map: CostMap = {};
-  for (const r of rows) {
-    if (isDesovaSku(r.sku) || isExcludedSku(r.sku)) continue;
-    const price = Number(r.unit_cost);
-    if (isFinite(price) && price > 0) map[r.sku] = price;
+  // Preço do SKU certo manda sobre o alias eliminado (104001I usa
+  // o preço do 104001); mapa responde pelo alias também.
+  for (const pass of [false, true]) {
+    for (const r of rows) {
+      if (isDesovaSku(r.sku) || isExcludedSku(r.sku)) continue;
+      if (isSkuAlias(r.sku) !== pass) continue;
+      const price = Number(r.unit_cost);
+      if (!isFinite(price) || price <= 0) continue;
+      for (const key of aliasKeys(canonicalSku(r.sku))) if (map[key] === undefined) map[key] = price;
+    }
   }
   // Desova é R$ 0 cadastrado de propósito: entra no mapa com 0 para
   // a venda de ano aberto sem custo gravado fechar em R$ 0 e sair
@@ -113,9 +151,12 @@ export function buildCostMap(rows: SkuCostRow[]): CostMap {
  *  lista de sem título/sem preço. */
 export function mergeSkuCostRows(saved: SkuCostRow[], soldTitles: Map<string, string>): SkuCostDisplayRow[] {
   const savedBySku = new Map<string, SkuCostRow>();
-  for (const r of saved) {
-    const sku = canonicalSku(r.sku);
-    if (!savedBySku.has(sku)) savedBySku.set(sku, r);
+  for (const pass of [false, true]) {
+    for (const r of saved) {
+      if (isSkuAlias(r.sku) !== pass) continue;
+      const sku = canonicalSku(r.sku);
+      if (!savedBySku.has(sku)) savedBySku.set(sku, r);
+    }
   }
   const all = new Map<string, SkuCostDisplayRow>();
   const add = (rawSku: string) => {
@@ -174,8 +215,10 @@ export function skuCostWrite(sku: string, description: string, unitCost: number 
   }
   // SKU excluído não cadastra nome/preço: editar apaga a linha dele.
   if (isExcludedSku(sku)) return { action: "delete", sku };
+  // Alias eliminado grava no SKU certo (104001I -> 104001).
+  const canonical = canonicalSku(sku);
   const title = description.trim();
   const price = unitCost != null && isFinite(unitCost) && unitCost > 0 ? unitCost : null;
-  if (!title && price === null) return { action: "delete", sku };
-  return { action: "upsert", row: { sku, description: title, unit_cost: price ?? 0 } };
+  if (!title && price === null) return { action: "delete", sku: canonical };
+  return { action: "upsert", row: { sku: canonical, description: title, unit_cost: price ?? 0 } };
 }
