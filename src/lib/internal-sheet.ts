@@ -3,7 +3,7 @@ import { cancelledCleanFields, cleanCancelledRow, dedupeOrderWrites, docType, fm
 import { assumedSaleDate, buildDateFromParts, currentYearSaoPaulo, isCancelledStatus, num, parseDate, parseMonth, parsePtDate, predominantYear, toUF } from "./parsers";
 import { regionStates } from "./sales-geography";
 import { existingLockedReason, existingLockedYearOf, lockedYearOf, lockedYearReason } from "./locked-years";
-import { ALREADY_REGISTERED_REASON, fillOnlyEmpty, isPreserveYear, sheetDateOverride } from "./import-preserve";
+import { ALREADY_REGISTERED_REASON, appendNotes, estadoNote, fillOnlyEmpty, isPreserveYear, sheetDateOverride } from "./import-preserve";
 
 /** One line of the Ccabos internal control sheet (complemento). */
 export type InternalRow = {
@@ -19,6 +19,8 @@ export type InternalRow = {
    *  toca no valor já gravado). */
   stock_source: string | null; is_repeat_customer: boolean;
   buyer_name: string; document: string; doc_type: string; city: string; is_ad_sale: boolean | null;
+  /** Coluna Estado integral, para as Observações da venda (nunca UF). */
+  notes?: string;
   /** Planilha de complemento (N.º de venda + METRAGEM + N° Pedido G3): só localiza e acrescenta. */
   compact?: boolean;
   /** Verdadeiro quando a data veio das colunas Dia/Mês/Ano sem coluna Hora (assume 00:00). */
@@ -228,6 +230,11 @@ export function parseInternalRowsDetailed(rows: unknown[][], defaultYear?: numbe
     const origin = norm(at(r, c.origin));
     const city = str(at(r, c.city));
     const destination = str(at(r, c.dest)) || (regionStates(city) ? city : "");
+    const estadoCol = h.indexOf("estado");
+    const estadoText = estadoCol >= 0 ? str(at(r, estadoCol)) : "";
+    // Estado não é UF: só completa `state` quando é UF/região válida.
+    const destUF = toUF(destination);
+    const validState = /^[A-Z]{2}$/.test(destUF) || regionStates(destination) ? destUF : "";
     const purpose = str(at(r, c.purpose));
     const row: InternalRow = {
       external_id: id, sku: str(at(r, c.sku)), channel: /amazon/.test(norm(at(r, c.plat))) || /amazon/.test(origin) ? "amazon" : channelOf(at(r, c.plat)),
@@ -236,12 +243,13 @@ export function parseInternalRowsDetailed(rows: unknown[][], defaultYear?: numbe
       // "Não Possui" na coluna não cancela a venda.
       status, is_cancelled: isCancelledStatus(status), refunds: abs(at(r, c.refund)),
       sale_date: saleDate,
-      purpose, state: toUF(destination), quantity,
+      purpose, state: validState, quantity,
       gross: num(at(r, c.gross)), discounts: abs(at(r, c.disc)), platform_fees: abs(at(r, c.fee)),
       shipping_fees: abs(at(r, c.ship)), bonuses: num(at(r, c.bonus)), total_meters: meters,
       g3_cost: g3, g3_unit_cost: c.unitG3 >= 0 && str(at(r, c.unitG3)) ? unit : null, is_ad_sale: c.origin >= 0 ? /public|ads|anunc|patroc/.test(origin) : null, stock_source: c.stock >= 0 ? stockOf(at(r, c.stock)) : null, is_repeat_customer: yes(at(r, c.rep)), compact,
       buyer_name: "", document: "", doc_type: docType(str(at(r, c.doc))) || (norm(purpose) === "cpf" ? "CPF" : norm(purpose) === "cnpj" ? "CNPJ" : ""), city: regionStates(city) ? "" : city,
       hour_assumed_midnight: hourAssumedMidnight,
+      ...(estadoText ? { notes: estadoNote(estadoText) } : {}),
       ...(separator ? { separator: true } : {}),
     };
     if (needsAssumedDate) pendingDate.push({ row, raw: assumedRaw });
@@ -484,7 +492,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
     // Origem do estoque sem assumir Ccabos: venda nova grava "" quando
     // a planilha não preenche; atualização só toca no campo quando a
     // planilha tem a coluna (null = sem coluna, preserva o gravado).
-    const insertExtra = { ...extra, stock_source: r.stock_source ?? "" };
+    const insertExtra = { ...extra, stock_source: r.stock_source ?? "", ...(r.notes ? { notes: r.notes } : {}) };
     const updateExtra = { ...extra, ...(r.stock_source !== null ? { stock_source: r.stock_source } : {}) };
     // Cancelada limpa (regra 2026-12-15): bruto mantido, estorno =
     // bruto, taxas/frete/cupons/bônus/Custo G3 zerados. Do complemento
@@ -534,8 +542,10 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         const grossFinal = Number(cand.gross) || (cand === e ? Number(r.gross) || 0 : 0);
         totalGross += grossFinal;
         const d = sheetDateOverride(cand.sale_date, r.sale_date, r.date_assumed_note);
+        const cancelNotes = appendNotes(cand.notes, r.notes);
         updates.push({
           order_key: cand.order_key, channel: cand.channel, external_id: cand.external_id, ...cancelExtra,
+          ...(cancelNotes ? { notes: cancelNotes } : {}),
           is_cancelled: true, status: r.status || "Cancelado", gross: grossFinal,
           ...cancelledCleanFields(grossFinal),
           ...(d ? { sale_date: d } : {}),
@@ -558,7 +568,8 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
           let dateApplied = false;
           for (const cand of cands) {
             const d = sheetDateOverride(cand.sale_date, r.sale_date, r.date_assumed_note);
-            if (d) { updates.push({ order_key: cand.order_key, channel: cand.channel, external_id: cand.external_id, sale_date: d }); dateApplied = true; }
+            const n = cand === e ? appendNotes(cand.notes, r.notes) : null;
+            if (d || n) { updates.push({ order_key: cand.order_key, channel: cand.channel, external_id: cand.external_id, ...(d ? { sale_date: d } : {}), ...(n ? { notes: n } : {}) }); dateApplied = true; }
           }
           details.push({ ...base(r, e.order_key), category: "ignorada", reason: `Já cancelada — a planilha antiga não desfaz o cancelamento.${dateApplied ? " Data/hora da planilha aplicada." : ""}`, row: r });
           continue;
@@ -570,7 +581,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
           buyer_name: "", document: "", doc_type: r.doc_type, city: r.city, state: r.state,
           total_meters: r.total_meters, g3_cost: r.g3_cost, g3_unit_cost: r.g3_unit_cost,
           invoice_number: r.invoice_number, cancel_invoice_number: r.cancel_invoice_number,
-          internal_order_id: r.internal_order_id, purpose: r.purpose,
+          internal_order_id: r.internal_order_id, purpose: r.purpose, notes: r.notes,
           stock_source: r.stock_source ?? undefined,
           is_ad_sale: r.is_ad_sale ?? undefined, status: r.status,
         };
@@ -584,6 +595,8 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
            ["invoice_number", "NF-e"], ["cancel_invoice_number", "NF-e de devolução"],
            ["internal_order_id", "Pedido G3"], ["purpose", "finalidade"], ["stock_source", "estoque"],
            ["is_ad_sale", "publicidade"], ["status", "status"]]);
+        const appendedNotes = appendNotes(e.notes, r.notes);
+        if (appendedNotes && patch["notes"] === undefined) { patch["notes"] = appendedNotes; filled.push("observação (Estado)"); }
         const dateOverride = sheetDateOverride(e.sale_date, r.sale_date, r.date_assumed_note);
         if (dateOverride) { patch["sale_date"] = dateOverride; filled.push("data/hora"); }
         if (!filled.length) {
@@ -618,8 +631,10 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
         // Pré-cadastro sem bruto: o bruto da linha de cancelamento
         // entra no pacote casado (senão a venda some do fechamento).
         const grossFinal = Number(cand.gross) || (cand === e ? Number(r.gross) || 0 : 0);
+        const candNotes = appendNotes(cand.notes, r.notes);
         updates.push({
           order_key: cand.order_key, channel: cand.channel, external_id: cand.external_id, ...cancelExtra, is_cancelled: true,
+          ...(candNotes ? { notes: candNotes } : {}),
           ...(r.sale_date && !r.date_assumed_note ? { sale_date: r.sale_date } : {}),
           ...(r.state ? { state: r.state } : {}),
           ...(r.city ? { city: r.city } : {}),
@@ -665,6 +680,8 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       if (r.internal_order_id) { add["internal_order_id"] = r.internal_order_id; received.push(`Pedido G3 ${r.internal_order_id}`); }
       if (r.total_meters) { add["total_meters"] = r.total_meters; received.push(`metragem ${r.total_meters} m`); }
       if (r.invoice_number) { add["invoice_number"] = r.invoice_number; received.push(`NF-e ${r.invoice_number}`); }
+      const compactNotes = appendNotes(e.notes, r.notes);
+      if (compactNotes) { add["notes"] = compactNotes; received.push("observação (Estado)"); }
       // Venda já cancelada: complemento não reintroduz custo — só
       // LANCE, NF-e e Pedido G3 entram; a limpeza é reaplicada.
       if (!e.is_cancelled && r.g3_cost != null) { add["g3_cost"] = r.g3_cost; received.push(`Total G3 ${fmtBRL(r.g3_cost)}`); }
@@ -755,8 +772,10 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       const becomesCancelled = r.is_cancelled && !e.is_cancelled;
       if (becomesCancelled) {
         cancelled++;
+        const singleCancelNotes = appendNotes(e.notes, r.notes);
         updates.push({
           order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...cancelExtra, is_cancelled: true,
+          ...(singleCancelNotes ? { notes: singleCancelNotes } : {}),
           ...(r.sale_date && !r.date_assumed_note ? { sale_date: r.sale_date } : {}),
           ...(r.state ? { state: r.state } : {}),
           ...(r.city ? { city: r.city } : {}),
@@ -781,6 +800,8 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       if (r.state) received.push(`região/UF ${r.state}`);
       if (r.city) received.push(`cidade ${r.city}`);
       if (r.purpose) received.push(`finalidade ${r.purpose}`);
+      const mergedNotes = appendNotes(e.notes, r.notes);
+      if (mergedNotes) received.push("observação (Estado)");
       if (!received.length) {
         details.push({ ...base(r, e.order_key), category: "ignorada", reason: "Já complementada, sem mudança.", row: r });
         continue;
@@ -791,6 +812,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       const sparseExtra = Object.fromEntries(Object.entries(updateExtra).filter(([, v]) => v !== "" && v !== null && v !== undefined && v !== 0));
       updates.push({
         order_key: e.order_key, channel: e.channel, external_id: e.external_id, ...sparseExtra, is_cancelled: isC,
+        ...(mergedNotes ? { notes: mergedNotes } : {}),
         ...(r.sale_date && !r.date_assumed_note ? { sale_date: r.sale_date } : {}),
         ...(r.state ? { state: r.state } : {}),
         ...(r.city ? { city: r.city } : {}),
@@ -899,7 +921,7 @@ export function planInternal(rows: InternalRow[], existing: Existing[]) {
       total_meters: r.total_meters, g3_cost: r.g3_cost,
       ...(r.g3_unit_cost != null ? { g3_unit_cost: r.g3_unit_cost } : {}),
       stock_source: r.stock_source ?? "", is_repeat_customer: r.is_repeat_customer,
-      purpose: r.purpose, is_ad_sale: !!r.is_ad_sale,
+      purpose: r.purpose, is_ad_sale: !!r.is_ad_sale, ...(r.notes ? { notes: r.notes } : {}),
     }));
     writtenKeys.add(key);
   }

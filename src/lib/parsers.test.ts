@@ -576,3 +576,32 @@ describe("data/hora da planilha prevalece (exceção ao preservar)", () => {
     expect(plan.toWrite[0]).toMatchObject({ order_key: "manual|900|A|vol1", sale_date: "2026-10-10T23:45:00-03:00" });
   });
 });
+
+describe("Estado da bruta ML vai para as Observações (2026-12-18)", () => {
+  const header = ["N.º de venda", "Data de venda", "Estado", "Descrição do status", "Unidades",
+    "Receita por produtos (BRL)", "Tarifa de venda e impostos (BRL)", "Tarifas de envio (BRL)",
+    "Cancelamentos e reembolsos (BRL)", "SKU", "Cidade", "Estado", "CEP"];
+  const row = ["2000010000000009", "02/01/2026 10:00", "Entregue", "Chegou", 1, 100, -10, -5, "", "104095", "Campinas", "São Paulo", "13000000"];
+  it("primeira coluna Estado (status) vai pra observação; última é UF", () => {
+    const rows = parseMercadoLivreRows([header, row]);
+    expect(rows[0]).toMatchObject({ notes: "Estado: Entregue", state: "SP", city: "Campinas", status: "Entregue" });
+  });
+  it("re-subida acrescenta sem sobrescrever observação nem UF cadastradas", () => {
+    const incoming = parseMercadoLivreRows([header, row]);
+    const existing = new Map([[incoming[0]!.order_key, {
+      is_cancelled: false, status: "Entregue", gross: 100, refunds: 0, title: "Cabo", sku: "104095",
+      sale_date: incoming[0]!.sale_date, notes: "obs dele", city: "Campinas", state: "SP",
+      platform_fees: 10, shipping_fees: 5, discounts: 0, bonuses: 0, other_fees: 0, reverse_shipping: 0,
+      quantity: 1, doc_type: "CPF",
+    }]]);
+    const plan = planSync(incoming, existing as never);
+    expect(plan.updated).toBe(1);
+    expect(plan.toWrite[0]).toMatchObject({ notes: "obs dele\nEstado: Entregue" });
+    expect(plan.toWrite[0]).not.toHaveProperty("state");
+    // Segunda re-subida, já com a linha: nada muda, sem duplicar.
+    const again = planSync(incoming, new Map([[incoming[0]!.order_key, {
+      ...(existing.get(incoming[0]!.order_key) as object), notes: "obs dele\nEstado: Entregue",
+    }]]) as never);
+    expect(again.toWrite.filter((w) => "notes" in w)).toHaveLength(0);
+  });
+});

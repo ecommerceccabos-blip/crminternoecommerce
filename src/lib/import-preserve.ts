@@ -72,3 +72,27 @@ export function sheetDateOverride(
   if (!Number.isNaN(a) && !Number.isNaN(b)) return a === b ? null : incomingDate;
   return existingDate === incomingDate ? null : incomingDate;
 }
+
+/** Coluna "Estado" da planilha (status da venda no ML, texto livre
+ *  nas demais) vai integral para as Observações da venda — pedido de
+ *  Kah em 2026-12-18. Estado não é UF: nunca grava em `state`. */
+export function estadoNote(estado: unknown): string {
+  const t = String(estado ?? "").trim();
+  return t ? `Estado: ${t}` : "";
+}
+
+/** Acrescenta linhas de observação sem sobrescrever o que já está
+ *  cadastrado e sem duplicar em re-subida. Retorna null quando nada
+ *  muda (linha já presente ou vazia). */
+export function appendNotes(existing: string | null | undefined, incoming: string | null | undefined): string | null {
+  const base = String(existing ?? "").trim();
+  const lines = String(incoming ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const fresh = lines.filter((l) => !base.split("\n").map((x) => x.trim()).includes(l));
+  if (!fresh.length) return null;
+  return base ? `${base}\n${fresh.join("\n")}` : fresh.join("\n");
+}
+
+/** Mescla observações cadastradas + importadas (acrescenta, nunca apaga). */
+export function mergeNotes(existing: string | null | undefined, incoming: string | null | undefined): string {
+  return appendNotes(existing, incoming) ?? String(existing ?? "").trim();
+}

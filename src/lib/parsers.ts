@@ -1,7 +1,7 @@
 import * as XLSX from "xlsx";
 import { cancelledCleanFields, cleanCancelledRow, dedupeOrderWrites, docType, fmtBRL, orderKeyWithVolume, saleIdentitySegment, type OrderInput } from "./finance";
 import { existingLockedReason, existingLockedYearOf, isLockedSaleDate, lockedYearOf, lockedYearReason } from "./locked-years";
-import { ALREADY_REGISTERED_REASON, fillOnlyEmpty, isPreserveYear, sheetDateOverride } from "./import-preserve";
+import { ALREADY_REGISTERED_REASON, appendNotes, estadoNote, fillOnlyEmpty, isPreserveYear, mergeNotes, sheetDateOverride } from "./import-preserve";
 import { mlDaughterIdFromNotes, mlDaughterMarker } from "./ml-pack";
 
 const CANCEL_RE = /cancelad|reembols|devolvid|devolu[cç][aã]o (conclu|finaliz|aprovad)|devolução$/i;
@@ -601,7 +601,7 @@ export function parseMercadoLivreRowsDetailed(rows: unknown[][]): { rows: Platfo
       // Depósito ML: preenchido = Ccabos; vazio fica vazio e a
       // interpretação central mostra Full (sem inventar na gravação).
       ...(c.warehouse >= 0 ? { stock_source: /^(-|—|–|n\/i|nao informado|não informado)$/i.test(str(at(r, c.warehouse))) || !str(at(r, c.warehouse)) ? "" : (/full/i.test(str(at(r, c.warehouse))) ? "full" : "ccabos") } : {}),
-      ...(daughterId ? { notes: mlDaughterMarker(daughterId) } : {}),
+      notes: mergeNotes(estadoNote(status), daughterId ? mlDaughterMarker(daughterId) : ""),
       document: "", doc_type: docType(document), city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))),
       cep: "",
     };
@@ -679,7 +679,7 @@ export function parseShopeeRowsDetailed(rows: unknown[][]): { rows: PlatformOrde
     incentiveAdjust: ix("Ajuste por participação em ação comercial"),
     incentiveCoupon: ix("Incentivo de cupom"), incentivePix: ix("Incentivo Pix Shopee"),
     coins: ix("Compensar Moedas Shopee"),
-    cpf: ix("CPF do Comprador"), name: ix("Nome do destinatário"),
+    cpf: ix("CPF do Comprador"), name: ix("Nome do destinatário"), estado: ix("Estado"),
     city: ix("Cidade", "last"), uf: ix("UF"), cep: ix("CEP"),
   };
   const seen = new Set<string>();
@@ -733,7 +733,8 @@ export function parseShopeeRowsDetailed(rows: unknown[][]): { rows: PlatformOrde
       refunds: cancelled ? gross : 0,
       discounts: first ? round2(abs(at(r, c.discount)) + abs(at(r, c.couponSeller)) + abs(at(r, c.coupon))) : 0,
       is_ad_sale: false, buyer_name: "", document: "", doc_type: docType(document),
-      city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))), cep: "",
+      city: str(at(r, c.city)), state: toUF(str(at(r, c.uf))) || (/^[A-Za-z]{2}$/.test(str(at(r, c.estado))) ? toUF(str(at(r, c.estado))) : ""), cep: "",
+      ...(c.estado >= 0 && str(at(r, c.estado)) ? { notes: estadoNote(at(r, c.estado)) } : {}),
     };
     if (!saleDate) pendingDate.push({ row, raw: at(r, c.date) });
     out.push(cleanCancelledRow(row));
@@ -975,10 +976,12 @@ export function planSync(
           const grossFinal = Number(x.gross) || (target && x.order_key === target.order_key ? Number(o.gross) || 0 : 0);
           totalGross += grossFinal;
           const d = sheetDateOverride(x.sale_date, o.sale_date, o.date_assumed_note);
+          const cancelNotes = appendNotes(x.notes, o.notes);
           plan.toWrite.push({
             order_key: x.order_key,
             channel: x.channel ?? x.order_key.split("|")[0],
             external_id: o.external_id,
+            ...(cancelNotes ? { notes: cancelNotes } : {}),
             status: o.status || "Cancelado", is_cancelled: true,
             gross: grossFinal, ...cancelledCleanFields(grossFinal),
             ...(d ? { sale_date: d } : {}),
@@ -992,6 +995,8 @@ export function planSync(
       if (target) {
         if (target.is_cancelled && !o.is_cancelled) {
           const dateApplied = pushDateOnly(sameSale.length ? sameSale : [target]);
+          const notesApplied = appendNotes(target.notes, o.notes);
+          if (notesApplied) plan.toWrite.push({ order_key: target.order_key, channel: target.channel ?? target.order_key.split("|")[0], external_id: o.external_id, notes: notesApplied } as unknown as PlatformOrderInput);
           plan.skipped++;
           plan.details.push({ ...base, category: "ignorada", reason: `Já cancelada — a planilha antiga não desfaz o cancelamento.${dateApplied ? " Data/hora da planilha aplicada." : ""}` });
           continue;
@@ -1034,6 +1039,8 @@ export function planSync(
           patch["sku"] = o.sku;
           if (!filled.includes("SKU")) filled.push("SKU");
         }
+        const appendedNotes = appendNotes(target.notes, o.notes);
+        if (appendedNotes && patch["notes"] === undefined) { patch["notes"] = appendedNotes; filled.push("observação (Estado)"); }
         const dateOverride = sheetDateOverride(target.sale_date, o.sale_date, o.date_assumed_note);
         if (dateOverride) { patch["sale_date"] = dateOverride; filled.push("data/hora"); }
         const targetChannel = target.channel ?? target.order_key.split("|")[0];
@@ -1158,7 +1165,7 @@ export function planSync(
           ...(ph.g3_unit_cost != null ? { g3_unit_cost: ph.g3_unit_cost } : {}),
           ...(ph.invoice_number ? { invoice_number: ph.invoice_number } : {}),
           ...(ph.internal_order_id ? { internal_order_id: ph.internal_order_id } : {}),
-          ...(ph.notes ? { notes: ph.notes } : {}),
+          notes: mergeNotes(ph.notes, clean.notes),
         };
         // Cancelada não herda Custo G3/taxas do pré-cadastro: limpa
         // com o bruto final (o do manual, se a planilha veio zerada).
@@ -1196,13 +1203,16 @@ export function planSync(
     }
     if (e.is_cancelled && !o.is_cancelled) {
       const d = sheetDateOverride(e.sale_date, o.sale_date, o.date_assumed_note);
-      if (d) plan.toWrite.push({ order_key: o.order_key, channel: o.channel, external_id: o.external_id, sale_date: d } as unknown as PlatformOrderInput);
+      const notesApplied = appendNotes(e.notes, o.notes);
+      if (d || notesApplied) plan.toWrite.push({ order_key: o.order_key, channel: o.channel, external_id: o.external_id, ...(d ? { sale_date: d } : {}), ...(notesApplied ? { notes: notesApplied } : {}) } as unknown as PlatformOrderInput);
       plan.skipped++;
       plan.details.push({ ...base, category: "ignorada", reason: `Já cancelada — a planilha antiga não desfaz o cancelamento.${d ? " Data/hora da planilha aplicada." : ""}` });
       continue;
     }
     // Data assumida nunca sobrescreve a cadastrada nas escritas abaixo.
     if (o.date_assumed_note && e.sale_date) clean.sale_date = e.sale_date;
+    // Observação cadastrada nunca é apagada: Estado acrescenta.
+    clean.notes = mergeNotes(e.notes, clean.notes);
     if (!e.is_cancelled && o.is_cancelled) {
       plan.cancelled++;
       plan.toWrite.push(clean);
@@ -1210,6 +1220,7 @@ export function planSync(
       continue;
     }
     const changes: string[] = [];
+    if (appendNotes(e.notes, o.notes)) changes.push("Observação (Estado) acrescentada");
     if (sheetDateOverride(e.sale_date, o.sale_date, o.date_assumed_note)) changes.push(`Data/hora ${e.sale_date ?? "—"} → ${o.sale_date}`);
     if (e.status !== o.status) changes.push(`Status "${e.status || "—"}" → "${o.status || "—"}"`);
     if (Number(e.gross) !== Number(o.gross)) changes.push(`Bruto ${fmtBRL(Number(e.gross))} → ${fmtBRL(Number(o.gross))}`);

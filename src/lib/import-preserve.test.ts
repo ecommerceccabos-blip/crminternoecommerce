@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fillOnlyEmpty, isEmptyValue, isPreserveYear, sheetDateOverride } from "./import-preserve";
+import { appendNotes, estadoNote, fillOnlyEmpty, isEmptyValue, isPreserveYear, mergeNotes, sheetDateOverride } from "./import-preserve";
 
 describe("padrão 2026/2027+ — importação só completa vazio", () => {
   it("vale de 2026 em diante, não em 2024/2025", () => {
@@ -32,5 +32,23 @@ describe("padrão 2026/2027+ — importação só completa vazio", () => {
     expect(sheetDateOverride("2026-10-01T08:00:00-03:00", "2026-10-10T23:45:00-03:00", "data assumida")).toBeNull();
     expect(sheetDateOverride("2026-10-10T23:45:00-03:00", "2026-10-11T02:45:00+00:00")).toBeNull();
     expect(sheetDateOverride("2026-10-01T08:00:00-03:00", null)).toBeNull();
+  });
+});
+
+describe("coluna Estado vai para as Observações", () => {
+  it("Estado integral vira linha de observação; vazio não inventa", () => {
+    expect(estadoNote("Entregue")).toBe("Estado: Entregue");
+    expect(estadoNote("  Cancelada pelo comprador ")).toBe("Estado: Cancelada pelo comprador");
+    expect(estadoNote("")).toBe("");
+    expect(estadoNote(null)).toBe("");
+  });
+  it("acrescenta sem sobrescrever observação cadastrada", () => {
+    expect(appendNotes("conferir nota", "Estado: Entregue")).toBe("conferir nota\nEstado: Entregue");
+    expect(mergeNotes("conferir nota", "Estado: Entregue")).toBe("conferir nota\nEstado: Entregue");
+    expect(mergeNotes("", "Estado: Entregue")).toBe("Estado: Entregue");
+  });
+  it("re-subida não duplica a linha do Estado", () => {
+    expect(appendNotes("conferir nota\nEstado: Entregue", "Estado: Entregue")).toBeNull();
+    expect(mergeNotes("Estado: Entregue", "Estado: Entregue")).toBe("Estado: Entregue");
   });
 });
